@@ -90,10 +90,24 @@ fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
         object.remove("$schema");
         object.remove("title");
     }
+    remove_number_formats(&mut input_schema);
     ToolSpec {
         name: name.into(),
         description: description.into(),
         input_schema,
+    }
+}
+
+fn remove_number_formats(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            if fields.get("type").is_some_and(|kind| kind == "integer") {
+                fields.remove("format");
+            }
+            fields.values_mut().for_each(remove_number_formats);
+        }
+        Value::Array(items) => items.iter_mut().for_each(remove_number_formats),
+        _ => {}
     }
 }
 

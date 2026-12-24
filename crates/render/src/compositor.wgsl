@@ -1,0 +1,163 @@
+struct Layer {
+    origin: vec2<f32>,
+    axis_x: vec2<f32>,
+    axis_y: vec2<f32>,
+    uv_origin: vec2<f32>,
+    uv_x: vec2<f32>,
+    uv_y: vec2<f32>,
+    grade: vec4<f32>,
+    red_weight: f32,
+    blue_weight: f32,
+    transfer: f32,
+    full_range: f32,
+    opacity: f32,
+    wide_gamut: f32,
+    padding: vec2<f32>,
+};
+
+@group(0) @binding(0) var<uniform> layer: Layer;
+@group(0) @binding(1) var linear_sampler: sampler;
+@group(1) @binding(0) var first: texture_2d<f32>;
+@group(1) @binding(1) var second: texture_2d<f32>;
+@group(1) @binding(2) var third: texture_2d<f32>;
+
+struct Varying {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn quad(@builtin(vertex_index) index: u32) -> Varying {
+    let corner = vec2<f32>(f32(index & 1u), f32(index >> 1u));
+    var out: Varying;
+    out.position = vec4<f32>(layer.origin + layer.axis_x * corner.x + layer.axis_y * corner.y, 0.0, 1.0);
+    out.uv = layer.uv_origin + layer.uv_x * corner.x + layer.uv_y * corner.y;
+    return out;
+}
+
+fn srgb_to_linear(value: vec3<f32>) -> vec3<f32> {
+    let low = value / 12.92;
+    let high = pow((value + 0.055) / 1.055, vec3<f32>(2.4));
+    return select(high, low, value <= vec3<f32>(0.04045));
+}
+
+fn linear_to_srgb(value: vec3<f32>) -> vec3<f32> {
+    let low = value * 12.92;
+    let high = 1.055 * pow(value, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(high, low, value <= vec3<f32>(0.0031308));
+}
+
+fn hlg_to_display(value: vec3<f32>) -> vec3<f32> {
+    let low = value * value / 3.0;
+    let high = (exp((value - 0.55991073) / 0.17883277) + 0.28466892) / 12.0;
+    let scene = select(high, low, value <= vec3<f32>(0.5));
+    let luminance = max(dot(scene, vec3<f32>(0.2627, 0.6780, 0.0593)), 0.00001);
+    return scene * pow(luminance, 0.2) * (1000.0 / 203.0);
+}
+
+fn pq_to_display(value: vec3<f32>) -> vec3<f32> {
+    let power = pow(value, vec3<f32>(1.0 / 78.84375));
+    let ratio = max(power - 0.8359375, vec3<f32>(0.0)) / (18.8515625 - 18.6875 * power);
+    return pow(ratio, vec3<f32>(1.0 / 0.1593017578125)) * (10000.0 / 203.0);
+}
+
+fn roll_off(color: vec3<f32>) -> vec3<f32> {
+    let peak = max(max(color.r, color.g), color.b);
+    let knee = 0.7;
+    if (peak <= knee) {
+        return color;
+    }
+    let over = (peak - knee) / (1.0 - knee);
+    let mapped = knee + (1.0 - knee) * over / (1.0 + over);
+    return color * (mapped / peak);
+}
+
+fn wide_to_709(color: vec3<f32>) -> vec3<f32> {
+    return max(vec3<f32>(
+        dot(color, vec3<f32>(1.6605, -0.5876, -0.0728)),
+        dot(color, vec3<f32>(-0.1246, 1.1329, -0.0083)),
+        dot(color, vec3<f32>(-0.0182, -0.1006, 1.1187)),
+    ), vec3<f32>(0.0));
+}
+
+fn graded(color: vec3<f32>) -> vec3<f32> {
+    let exposed = color * exp2(layer.grade.x);
+    let warmed = exposed * vec3<f32>(1.0 + layer.grade.w, 1.0, 1.0 - layer.grade.w);
+    let contrasted = max((warmed - 0.18) * layer.grade.y + 0.18, vec3<f32>(0.0));
+    let gray = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return max(mix(vec3<f32>(gray), contrasted, layer.grade.z), vec3<f32>(0.0));
+}
+
+@fragment
+fn video(in: Varying) -> @location(0) vec4<f32> {
+    let raw = vec3<f32>(
+        textureSample(first, linear_sampler, in.uv).r,
+        textureSample(second, linear_sampler, in.uv).r,
+        textureSample(third, linear_sampler, in.uv).r,
+    );
+    let limited = vec3<f32>(
+        (raw.x - 16.0 / 255.0) * (255.0 / 219.0),
+        (raw.yz - 128.0 / 255.0) * (255.0 / 224.0),
+    );
+    let full = vec3<f32>(raw.x, raw.yz - 128.0 / 255.0);
+    let yuv = mix(limited, full, layer.full_range);
+    let kr = layer.red_weight;
+    let kb = layer.blue_weight;
+    let red = yuv.x + 2.0 * (1.0 - kr) * yuv.z;
+    let blue = yuv.x + 2.0 * (1.0 - kb) * yuv.y;
+    let green = (yuv.x - kr * red - kb * blue) / (1.0 - kr - kb);
+    let signal = clamp(vec3<f32>(red, green, blue), vec3<f32>(0.0), vec3<f32>(1.0));
+    var color: vec3<f32>;
+    if (layer.transfer > 1.5) {
+        color = pq_to_display(signal);
+    } else if (layer.transfer > 0.5) {
+        color = hlg_to_display(signal);
+    } else {
+        color = srgb_to_linear(signal);
+    }
+    if (layer.wide_gamut > 0.5) {
+        color = wide_to_709(color);
+    }
+    if (layer.transfer > 0.5) {
+        color = roll_off(color);
+    }
+    return vec4<f32>(graded(color) * layer.opacity, layer.opacity);
+}
+
+@fragment
+fn pixels(in: Varying) -> @location(0) vec4<f32> {
+    let color = textureSample(first, linear_sampler, in.uv);
+    return color * layer.opacity;
+}
+
+@vertex
+fn screen(@builtin(vertex_index) index: u32) -> Varying {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: Varying;
+    out.uv = uv;
+    out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    return out;
+}
+
+@group(0) @binding(0) var composed: texture_2d<f32>;
+@group(0) @binding(1) var composed_sampler: sampler;
+
+fn encoded(uv: vec2<f32>) -> vec3<f32> {
+    let color = textureSample(composed, composed_sampler, uv).rgb;
+    return linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+@fragment
+fn luma(in: Varying) -> @location(0) f32 {
+    let y = dot(encoded(in.uv), vec3<f32>(0.2126, 0.7152, 0.0722));
+    return (16.0 + 219.0 * y) / 255.0;
+}
+
+@fragment
+fn chroma(in: Varying) -> @location(0) vec2<f32> {
+    let color = encoded(in.uv);
+    let y = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let blue = (color.b - y) / 1.8556;
+    let red = (color.r - y) / 1.5748;
+    return (vec2<f32>(blue, red) * 224.0 + 128.0) / 255.0;
+}

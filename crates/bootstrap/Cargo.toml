@@ -1,0 +1,19 @@
+[package]
+name = "bootstrap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ai-providers.workspace = true
+application.workspace = true
+dirs = "6"
+domain.workspace = true
+media-io.workspace = true
+pipeline.workspace = true
+storage.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

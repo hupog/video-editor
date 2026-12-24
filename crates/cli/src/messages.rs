@@ -1,0 +1,28 @@
+use contracts::ServiceError;
+
+pub(crate) fn explain(error: &ServiceError) -> String {
+    match error {
+        ServiceError::NotFound { entity } => format!("no existe: {entity}"),
+        ServiceError::Invalid { reason } => format!("petición no válida: {reason}"),
+        ServiceError::Conflict { current_revision } => {
+            format!("el proyecto ha cambiado; va por la revisión {current_revision}")
+        }
+        ServiceError::Cancelled => "cancelado".into(),
+        ServiceError::Unavailable { service, .. } => format!("no disponible: {service}"),
+        ServiceError::Timeout => "la operación ha tardado demasiado".into(),
+        ServiceError::VersionMismatch { expected, found } => {
+            format!("versión {found} no compatible, se esperaba {expected}")
+        }
+        ServiceError::ConsentRequired => {
+            "hace falta tu permiso para enviar texto y miniaturas a la nube: ejecuta «consent true»"
+                .into()
+        }
+        ServiceError::Unauthorized => "el proveedor de IA ha rechazado las credenciales".into(),
+        ServiceError::AssistantFailed { reason } => {
+            format!("la IA no ha logrado un montaje válido: {reason}")
+        }
+        ServiceError::Internal { diagnostic_id } => {
+            format!("error interno; búscalo en el registro con {diagnostic_id}")
+        }
+    }
+}

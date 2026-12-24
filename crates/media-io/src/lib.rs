@@ -1,0 +1,65 @@
+mod probe;
+mod sound;
+mod video;
+mod writer;
+
+pub use probe::Probe;
+pub use sound::{AudioFormat, read_audio};
+pub use video::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
+pub use writer::{Mp4Writer, Nv12, VideoFormat};
+
+use domain::{MediaError, TICKS_PER_SECOND, TimeCode};
+use ffmpeg_next as ffmpeg;
+use std::path::Path;
+
+fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
+    move |error| MediaError::Failed {
+        context: context.into(),
+        source: Box::new(error),
+    }
+}
+
+fn open(path: &Path) -> Result<ffmpeg::format::context::Input, MediaError> {
+    ffmpeg::init().map_err(failed("start the media library"))?;
+    ffmpeg::format::input(path).map_err(|error| match error {
+        ffmpeg::Error::InvalidData => MediaError::Unsupported(path.display().to_string()),
+        other => failed("open the file")(other),
+    })
+}
+
+fn to_time(value: i64, base: ffmpeg::Rational) -> TimeCode {
+    let ticks = i128::from(value) * i128::from(base.numerator()) * i128::from(TICKS_PER_SECOND)
+        / i128::from(base.denominator().max(1));
+    TimeCode::from_ticks(i64::try_from(ticks).unwrap_or(i64::MAX))
+}
+
+fn is_cover_art(stream: &ffmpeg::format::stream::Stream<'_>) -> bool {
+    stream
+        .disposition()
+        .contains(ffmpeg::format::stream::Disposition::ATTACHED_PIC)
+}
+
+fn origin(input: &ffmpeg::format::context::Input) -> TimeCode {
+    input
+        .streams()
+        .filter(|stream| {
+            matches!(
+                stream.parameters().medium(),
+                ffmpeg::media::Type::Video | ffmpeg::media::Type::Audio
+            ) && !is_cover_art(stream)
+        })
+        .filter_map(|stream| {
+            let start = stream.start_time();
+            (start != ffmpeg::ffi::AV_NOPTS_VALUE).then(|| to_time(start, stream.time_base()))
+        })
+        .min()
+        .unwrap_or(TimeCode::ZERO)
+}
+
+fn seek(input: &mut ffmpeg::format::context::Input, target: TimeCode) -> Result<(), MediaError> {
+    let microseconds = target.as_millis() * 1000;
+    input
+        .seek(microseconds, ..microseconds + 1)
+        .or_else(|_| input.seek(microseconds, ..))
+        .map_err(failed("move to a position of the file"))
+}

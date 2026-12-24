@@ -1,0 +1,384 @@
+mod messages;
+
+use clap::{Args, Parser, Subcommand};
+use contracts::{
+    AiEditService, AnalysisService, BriefDto, ClipKind, EditorialProfileDto, ExportService, JobId,
+    JobOutcome, JobService, JobState, MediaLibraryService, ProjectService, ServiceError,
+    SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+};
+use futures_util::StreamExt;
+use std::io::Write;
+use std::time::Instant;
+use thiserror::Error;
+use uuid::Uuid;
+
+pub trait Services:
+    ProjectService
+    + MediaLibraryService
+    + AnalysisService
+    + AiEditService
+    + TimelineService
+    + ExportService
+    + JobService
+    + SettingsService
+{
+}
+
+impl<T> Services for T where
+    T: ProjectService
+        + MediaLibraryService
+        + AnalysisService
+        + AiEditService
+        + TimelineService
+        + ExportService
+        + JobService
+        + SettingsService
+{
+}
+
+#[derive(Debug, Error)]
+pub enum CliError {
+    #[error("{}", messages::explain(.0))]
+    Service(#[from] ServiceError),
+    #[error("no se pudo escribir el resultado")]
+    Output(#[from] std::io::Error),
+}
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "video-editor",
+    about = "Editor de vídeo asistido por IA",
+    version
+)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Clone, Debug, Args)]
+pub struct Brief {
+    #[arg(long, help = "Qué vídeo quieres")]
+    pub brief: String,
+    #[arg(long, default_value_t = 20, help = "Duración mínima en segundos")]
+    pub min: u32,
+    #[arg(long, default_value_t = 40, help = "Duración máxima en segundos")]
+    pub max: u32,
+}
+
+impl From<Brief> for BriefDto {
+    fn from(brief: Brief) -> Self {
+        Self {
+            text: brief.brief,
+            min_seconds: brief.min,
+            max_seconds: brief.max,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    #[command(about = "Hace todo: crea, importa, analiza, genera y exporta")]
+    Make {
+        #[arg(required = true, help = "Vídeos de origen")]
+        files: Vec<String>,
+        #[command(flatten)]
+        brief: Brief,
+        #[arg(long, help = "MP4 de salida")]
+        output: String,
+        #[arg(long, default_value = "Sin título")]
+        name: String,
+    },
+    #[command(about = "Crea un proyecto")]
+    New { name: String },
+    #[command(about = "Lista los proyectos")]
+    List,
+    #[command(about = "Importa y analiza vídeos")]
+    Import {
+        project: Uuid,
+        #[arg(required = true)]
+        files: Vec<String>,
+    },
+    #[command(about = "Muestra la transcripción")]
+    Transcript { project: Uuid },
+    #[command(about = "Genera un borrador con IA")]
+    Draft {
+        project: Uuid,
+        #[command(flatten)]
+        brief: Brief,
+    },
+    #[command(about = "Muestra lo que se enviaría a la IA")]
+    Preview {
+        project: Uuid,
+        #[command(flatten)]
+        brief: Brief,
+    },
+    #[command(about = "Pide un cambio sobre el montaje actual")]
+    Refine { project: Uuid, request: String },
+    #[command(about = "Muestra el timeline")]
+    Show { project: Uuid },
+    #[command(about = "Corta un clip en un punto, en milisegundos del timeline")]
+    Split { project: Uuid, clip: Uuid, at: i64 },
+    #[command(about = "Borra clips y cierra el hueco")]
+    Remove {
+        project: Uuid,
+        #[arg(required = true)]
+        clips: Vec<Uuid>,
+    },
+    #[command(about = "Deshace el último cambio")]
+    Undo { project: Uuid },
+    #[command(about = "Rehace el último cambio")]
+    Redo { project: Uuid },
+    #[command(about = "Exporta a MP4")]
+    Export { project: Uuid, output: String },
+    #[command(about = "Guarda el perfil editorial")]
+    Profile {
+        #[arg(long, default_value = "")]
+        role: String,
+        #[arg(long, default_value = "")]
+        audience: String,
+        #[arg(long, default_value = "")]
+        tone: String,
+        #[arg(long)]
+        call_to_action: Vec<String>,
+    },
+    #[command(about = "Permite o prohíbe enviar texto y miniaturas a la nube")]
+    Consent {
+        #[arg(value_parser = clap::value_parser!(bool), action = clap::ArgAction::Set)]
+        allow: bool,
+    },
+}
+
+pub async fn run<S: Services>(
+    services: &S,
+    command: Command,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    match command {
+        Command::Make {
+            files,
+            brief,
+            output,
+            name,
+        } => make(services, name, files, brief.into(), output, out).await?,
+        Command::New { name } => {
+            let project = services.create(name).await?;
+            writeln!(out, "{}", project.id)?;
+        }
+        Command::List => {
+            for project in services.list().await? {
+                writeln!(out, "{}  {}", project.id, project.name)?;
+            }
+        }
+        Command::Import { project, files } => import(services, project, files, out).await?,
+        Command::Transcript { project } => transcript(services, project, out).await?,
+        Command::Draft { project, brief } => {
+            let job = services.generate_draft(project, brief.into()).await?;
+            finish(services, job, "Borrador", out).await?;
+            show(&*services.snapshot(project).await?, out)?;
+        }
+        Command::Preview { project, brief } => {
+            let text = services.preview_outbound(project, brief.into()).await?;
+            writeln!(out, "{text}")?;
+        }
+        Command::Refine { project, request } => {
+            let job = services.refine(project, request).await?;
+            finish(services, job, "Cambio", out).await?;
+            show(&*services.snapshot(project).await?, out)?;
+        }
+        Command::Show { project } => show(&*services.snapshot(project).await?, out)?,
+        Command::Split { project, clip, at } => {
+            let command = TimelineCommandDto::Split {
+                clip,
+                at_ticks: at.saturating_mul(TICKS_PER_SECOND / 1000),
+            };
+            edit(services, project, command, out).await?;
+        }
+        Command::Remove { project, clips } => {
+            let command = TimelineCommandDto::RemoveClips {
+                clips,
+                ripple: true,
+            };
+            edit(services, project, command, out).await?;
+        }
+        Command::Undo { project } => show(&*services.undo(project).await?, out)?,
+        Command::Redo { project } => show(&*services.redo(project).await?, out)?,
+        Command::Export { project, output } => {
+            let job = services.export(project, output).await?;
+            finish(services, job, "Exportación", out).await?;
+        }
+        Command::Profile {
+            role,
+            audience,
+            tone,
+            call_to_action,
+        } => {
+            let profile = EditorialProfileDto {
+                role,
+                audience,
+                tone,
+                calls_to_action: call_to_action,
+                ..services.profile().await?.unwrap_or_default()
+            };
+            services.save_profile(profile).await?;
+        }
+        Command::Consent { allow } => services.set_cloud_consent(allow).await?,
+    }
+    Ok(())
+}
+
+async fn make<S: Services>(
+    services: &S,
+    name: String,
+    files: Vec<String>,
+    brief: BriefDto,
+    output: String,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let project = services.create(name).await?.id;
+    writeln!(out, "Proyecto {project}")?;
+    import(services, project, files, out).await?;
+    let job = services.generate_draft(project, brief).await?;
+    finish(services, job, "Borrador", out).await?;
+    show(&*services.snapshot(project).await?, out)?;
+    let job = services.export(project, output).await?;
+    finish(services, job, "Exportación", out).await?;
+    Ok(())
+}
+
+async fn import<S: Services>(
+    services: &S,
+    project: Uuid,
+    files: Vec<String>,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let job = services.import(project, files).await?;
+    let outcome = finish(services, job, "Importación", out).await?;
+    let JobOutcome::AssetsImported { assets } = outcome else {
+        return Ok(());
+    };
+    for asset in assets {
+        let job = services.analyze(project, asset).await?;
+        finish(services, job, "Análisis", out).await?;
+    }
+    Ok(())
+}
+
+async fn edit<S: Services>(
+    services: &S,
+    project: Uuid,
+    command: TimelineCommandDto,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let revision = services.snapshot(project).await?.revision;
+    show(
+        &*services.apply(project, revision, vec![command]).await?,
+        out,
+    )
+}
+
+async fn finish<S: Services>(
+    services: &S,
+    job: JobId,
+    name: &str,
+    out: &mut (dyn Write + Send),
+) -> Result<JobOutcome, CliError> {
+    let started = Instant::now();
+    let mut updates = services.watch(job).await?;
+    let mut interrupted = false;
+    loop {
+        let update = tokio::select! {
+            update = updates.next() => update,
+            result = tokio::signal::ctrl_c(), if !interrupted => {
+                result?;
+                interrupted = true;
+                services.cancel(job).await?;
+                continue;
+            }
+        };
+        let Some(status) = update else {
+            return Err(ServiceError::Cancelled.into());
+        };
+        match status.state {
+            JobState::Queued | JobState::Running { .. } => {}
+            JobState::Succeeded { outcome } => {
+                let seconds = started.elapsed().as_secs_f32();
+                writeln!(out, "{name}: {seconds:.1} s")?;
+                if let JobOutcome::TimelineEdited { summary, .. } = &outcome {
+                    writeln!(out, "{summary}")?;
+                }
+                return Ok(outcome);
+            }
+            JobState::Failed { error } => return Err(error.into()),
+            JobState::Cancelled => return Err(ServiceError::Cancelled.into()),
+        }
+    }
+}
+
+async fn transcript<S: Services>(
+    services: &S,
+    project: Uuid,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    for asset in services.assets(project).await? {
+        writeln!(out, "{}  {}", asset.id, asset.path)?;
+        if !asset.analyzed {
+            continue;
+        }
+        let analysis = services.analysis(asset.id).await?;
+        writeln!(
+            out,
+            "idioma {}, {} silencios, {} cambios de plano",
+            analysis.language, analysis.silences, analysis.scene_cuts
+        )?;
+        for segment in analysis.segments {
+            writeln!(
+                out,
+                "[{} - {}] {}",
+                clock(segment.start_ticks),
+                clock(segment.end_ticks),
+                segment.text
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn clock(ticks: i64) -> String {
+    let millis = ticks / (TICKS_PER_SECOND / 1000);
+    format!(
+        "{:02}:{:02}.{:03}",
+        millis / 60_000,
+        millis / 1000 % 60,
+        millis % 1000
+    )
+}
+
+fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliError> {
+    writeln!(
+        out,
+        "Revisión {}, {}x{}, {}",
+        timeline.revision,
+        timeline.width,
+        timeline.height,
+        clock(timeline.duration_ticks)
+    )?;
+    for track in &timeline.tracks {
+        writeln!(out, "{}", track.name)?;
+        for clip in &track.clips {
+            let content = match &clip.kind {
+                ClipKind::Asset {
+                    source_start_ticks, ..
+                } => format!("origen {}", clock(*source_start_ticks)),
+                ClipKind::Title { text } | ClipKind::Caption { text } => text.clone(),
+            };
+            writeln!(
+                out,
+                "  {}  {} - {}  {content}",
+                clip.id,
+                clock(clip.start_ticks),
+                clock(clip.start_ticks + clip.duration_ticks)
+            )?;
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,290 @@
+use crate::probe::rotation;
+use crate::{failed, open, origin, seek, to_time};
+use domain::{MediaError, TimeCode};
+use ffmpeg::format::Pixel;
+use ffmpeg::software::scaling;
+use ffmpeg::util::color;
+use ffmpeg_next as ffmpeg;
+use std::path::Path;
+
+const SEEK_AHEAD: TimeCode = TimeCode::from_millis(2000);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Depth {
+    Eight,
+    Ten,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorMatrix {
+    Bt601,
+    Bt709,
+    Bt2020,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Sdr,
+    Hlg,
+    Pq,
+}
+
+pub(crate) fn is_hdr(transfer: color::TransferCharacteristic) -> bool {
+    transfer_of(transfer) != Transfer::Sdr
+}
+
+fn transfer_of(transfer: color::TransferCharacteristic) -> Transfer {
+    match transfer {
+        color::TransferCharacteristic::ARIB_STD_B67 => Transfer::Hlg,
+        color::TransferCharacteristic::SMPTE2084 => Transfer::Pq,
+        _ => Transfer::Sdr,
+    }
+}
+
+pub struct Picture {
+    frame: ffmpeg::frame::Video,
+    pub time: TimeCode,
+    pub depth: Depth,
+    pub matrix: ColorMatrix,
+    pub transfer: Transfer,
+    pub full_range: bool,
+}
+
+impl Picture {
+    pub fn width(&self) -> u32 {
+        self.frame.width()
+    }
+
+    pub fn height(&self) -> u32 {
+        self.frame.height()
+    }
+
+    pub fn plane(&self, index: usize) -> &[u8] {
+        self.frame.data(index)
+    }
+
+    pub fn stride(&self, index: usize) -> usize {
+        self.frame.stride(index)
+    }
+}
+
+pub struct VideoReader {
+    input: ffmpeg::format::context::Input,
+    index: usize,
+    base: ffmpeg::Rational,
+    origin: TimeCode,
+    rotation: i32,
+    decoder: ffmpeg::decoder::Video,
+    scaler: Option<scaling::Context>,
+    current: Option<Picture>,
+    next: Option<Picture>,
+    draining: bool,
+}
+
+impl VideoReader {
+    pub fn open(path: &Path) -> Result<Self, MediaError> {
+        let input = open(path)?;
+        let stream = input
+            .streams()
+            .best(ffmpeg::media::Type::Video)
+            .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
+        let mut context = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+            .map_err(failed("read the video format"))?;
+        context.set_threading(ffmpeg::threading::Config {
+            kind: ffmpeg::threading::Type::Frame,
+            count: 0,
+        });
+        let decoder = context
+            .decoder()
+            .video()
+            .map_err(failed("start the video decoder"))?;
+        Ok(Self {
+            index: stream.index(),
+            base: stream.time_base(),
+            origin: origin(&input),
+            rotation: rotation(&stream),
+            decoder,
+            scaler: None,
+            current: None,
+            next: None,
+            draining: false,
+            input,
+        })
+    }
+
+    pub const fn rotation(&self) -> i32 {
+        self.rotation
+    }
+
+    pub const fn current(&self) -> Option<&Picture> {
+        self.current.as_ref()
+    }
+
+    pub fn picture_at(&mut self, time: TimeCode) -> Result<Option<&Picture>, MediaError> {
+        let position = self
+            .next
+            .as_ref()
+            .or(self.current.as_ref())
+            .map(|picture| picture.time);
+        let behind = self
+            .current
+            .as_ref()
+            .is_some_and(|picture| time < picture.time);
+        let far_ahead = position.map_or(time > SEEK_AHEAD, |at| time - at > SEEK_AHEAD);
+        if !self.draining && far_ahead || behind {
+            self.jump(time)?;
+        }
+        loop {
+            if self.next.is_none() {
+                self.next = self.decode()?;
+            }
+            match &self.next {
+                Some(next) if next.time <= time || self.current.is_none() => {
+                    self.current = self.next.take();
+                }
+                _ => return Ok(self.current.as_ref()),
+            }
+        }
+    }
+
+    pub fn next_picture(&mut self) -> Result<Option<&Picture>, MediaError> {
+        self.current = match self.next.take() {
+            Some(picture) => Some(picture),
+            None => self.decode()?,
+        };
+        Ok(self.current.as_ref())
+    }
+
+    fn jump(&mut self, time: TimeCode) -> Result<(), MediaError> {
+        seek(&mut self.input, time + self.origin)?;
+        self.decoder.flush();
+        self.current = None;
+        self.next = None;
+        self.draining = false;
+        Ok(())
+    }
+
+    fn decode(&mut self) -> Result<Option<Picture>, MediaError> {
+        let mut frame = ffmpeg::frame::Video::empty();
+        loop {
+            match self.decoder.receive_frame(&mut frame) {
+                Ok(()) => return self.picture(frame).map(Some),
+                Err(ffmpeg::Error::Eof) => return Ok(None),
+                Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => {}
+                Err(error) => return Err(failed("decode the video")(error)),
+            }
+            if self.draining {
+                return Ok(None);
+            }
+            self.feed()?;
+        }
+    }
+
+    fn feed(&mut self) -> Result<(), MediaError> {
+        let mut packet = ffmpeg::Packet::empty();
+        loop {
+            match packet.read(&mut self.input) {
+                Ok(()) if packet.stream() == self.index => break,
+                Ok(()) => {}
+                Err(ffmpeg::Error::Eof) => {
+                    self.draining = true;
+                    return self
+                        .decoder
+                        .send_eof()
+                        .map_err(failed("finish decoding the video"));
+                }
+                Err(error) => return Err(failed("read the file")(error)),
+            }
+        }
+        match self.decoder.send_packet(&packet) {
+            Ok(()) => Ok(()),
+            Err(ffmpeg::Error::InvalidData) => {
+                tracing::warn!("skipped a damaged video packet");
+                Ok(())
+            }
+            Err(error) => Err(failed("decode the video")(error)),
+        }
+    }
+
+    fn picture(&mut self, frame: ffmpeg::frame::Video) -> Result<Picture, MediaError> {
+        let timestamp = frame.timestamp().or(frame.pts()).unwrap_or(0);
+        let matrix = matrix_of(&frame);
+        let transfer = transfer_of(frame.color_transfer_characteristic());
+        let source = frame.format();
+        let full_range = frame.color_range() == color::Range::JPEG || source == Pixel::YUVJ420P;
+        let depth = match source {
+            Pixel::YUV420P | Pixel::YUVJ420P => Depth::Eight,
+            Pixel::YUV420P10LE => Depth::Ten,
+            _ if transfer == Transfer::Sdr => Depth::Eight,
+            _ => Depth::Ten,
+        };
+        let native = matches!(
+            source,
+            Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE
+        );
+        let frame = if native {
+            frame
+        } else {
+            self.convert(&frame, depth)?
+        };
+        Ok(Picture {
+            time: to_time(timestamp, self.base) - self.origin,
+            frame,
+            depth,
+            matrix,
+            transfer,
+            full_range,
+        })
+    }
+
+    fn convert(
+        &mut self,
+        frame: &ffmpeg::frame::Video,
+        depth: Depth,
+    ) -> Result<ffmpeg::frame::Video, MediaError> {
+        let target = match depth {
+            Depth::Eight => Pixel::YUV420P,
+            Depth::Ten => Pixel::YUV420P10LE,
+        };
+        let (format, width, height) = (frame.format(), frame.width(), frame.height());
+        let convert = failed("convert the pixel format");
+        let scaler = match &mut self.scaler {
+            Some(scaler) => {
+                scaler.cached(
+                    format,
+                    width,
+                    height,
+                    target,
+                    width,
+                    height,
+                    scaling::Flags::BILINEAR,
+                );
+                scaler
+            }
+            empty => empty.insert(
+                scaling::Context::get(
+                    format,
+                    width,
+                    height,
+                    target,
+                    width,
+                    height,
+                    scaling::Flags::BILINEAR,
+                )
+                .map_err(&convert)?,
+            ),
+        };
+        let mut output = ffmpeg::frame::Video::empty();
+        scaler.run(frame, &mut output).map_err(convert)?;
+        Ok(output)
+    }
+}
+
+fn matrix_of(frame: &ffmpeg::frame::Video) -> ColorMatrix {
+    match frame.color_space() {
+        color::Space::BT2020NCL | color::Space::BT2020CL => ColorMatrix::Bt2020,
+        color::Space::BT709 => ColorMatrix::Bt709,
+        color::Space::Unspecified if frame.width().min(frame.height()) >= 720 => ColorMatrix::Bt709,
+        _ => ColorMatrix::Bt601,
+    }
+}

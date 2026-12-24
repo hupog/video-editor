@@ -1,7 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "xtask"]
 exclude = ["spikes"]
+default-members = ["crates/ai-providers", "crates/application", "crates/audio", "crates/cli", "crates/contracts", "crates/domain", "crates/contract-tests", "crates/storage", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,13 +11,22 @@ rust-version = "1.100"
 publish = false
 
 [workspace.dependencies]
+ai-providers = { path = "crates/ai-providers" }
 application = { path = "crates/application" }
+audio = { path = "crates/audio" }
+media-analysis = { path = "crates/media-analysis" }
+media-io = { path = "crates/media-io" }
 async-trait = "0.1"
+bootstrap = { path = "crates/bootstrap" }
+cli = { path = "crates/cli" }
+contract-tests = { path = "crates/contract-tests" }
 contracts = { path = "crates/contracts" }
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 domain = { path = "crates/domain" }
+pipeline = { path = "crates/pipeline" }
+render = { path = "crates/render" }
 storage = { path = "crates/storage" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }

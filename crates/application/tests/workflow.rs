@@ -346,3 +346,16 @@ async fn an_export_never_replaces_a_source_file() {
         .await;
     assert!(matches!(result, Err(ServiceError::Invalid { .. })));
 }
+
+#[tokio::test]
+async fn the_core_follows_the_shared_contract() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup {
+        core,
+        project,
+        folder: _folder,
+    } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    contract_tests::check(&core, project, job).await;
+}

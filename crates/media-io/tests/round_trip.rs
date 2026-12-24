@@ -1,0 +1,114 @@
+#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
+
+use domain::{CancelFlag, FrameRate, MediaKind, MediaProbe, TimeCode, TimeRange};
+use media_io::{AudioFormat, Mp4Writer, Nv12, Probe, VideoFormat, VideoReader, read_audio};
+use std::path::{Path, PathBuf};
+
+const SIZE: (u32, u32) = (320, 640);
+
+fn folder(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("media-io-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn write_seconds(writer: &mut Mp4Writer, seconds: usize) {
+    let chroma = vec![128_u8; (SIZE.0 * SIZE.1 / 2) as usize];
+    for frame in 0..seconds * 30 {
+        let level = if frame % 30 < 3 { 235 } else { 16 };
+        let luma = vec![level; (SIZE.0 * SIZE.1) as usize];
+        writer
+            .write_video(&Nv12 {
+                luma: &luma,
+                chroma: &chroma,
+                stride: SIZE.0 as usize,
+            })
+            .unwrap();
+        let sound: Vec<[f32; 2]> = (0..1600)
+            .map(|index| {
+                let loud = frame % 30 < 3 && index % 48 < 24;
+                [if loud { 0.5 } else { 0.0 }; 2]
+            })
+            .collect();
+        writer.write_audio(&sound).unwrap();
+    }
+}
+
+fn create(path: &Path) -> Mp4Writer {
+    Mp4Writer::create(
+        path,
+        VideoFormat {
+            width: SIZE.0,
+            height: SIZE.1,
+            frame_rate: FrameRate::FPS_30,
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn flashes_and_beeps_stay_together_after_encoding() {
+    let folder = folder("sync");
+    let path = folder.join("out.mp4");
+    let mut writer = create(&path);
+    write_seconds(&mut writer, 4);
+    writer.finish().unwrap();
+
+    let info = Probe.probe(&path).unwrap();
+    assert_eq!(
+        (info.kind, info.width, info.height),
+        (MediaKind::Video, SIZE.0, SIZE.1)
+    );
+    let length = info.duration.unwrap().as_millis();
+    assert!((3990..=4040).contains(&length), "duration {length} ms");
+
+    let mut reader = VideoReader::open(&path).unwrap();
+    for second in [2_i64, 0, 3, 1] {
+        for (offset, bright) in [(0, true), (90, true), (110, false), (900, false)] {
+            let time = TimeCode::from_millis(second * 1000 + offset);
+            let picture = reader.picture_at(time).unwrap().unwrap();
+            assert_eq!(
+                picture.plane(0)[0] > 120,
+                bright,
+                "{second} s + {offset} ms"
+            );
+        }
+    }
+
+    let format = AudioFormat {
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    let range = TimeRange::new(TimeCode::from_millis(1500), TimeCode::from_millis(2500)).unwrap();
+    let sound = read_audio(&path, Some(range), format, &CancelFlag::default()).unwrap();
+    assert_eq!(sound.len(), 96_000);
+    let onset = sound.iter().position(|value| value.abs() > 0.2).unwrap() / 2;
+    assert!(
+        (23_800..=24_200).contains(&onset),
+        "beep starts at sample {onset}"
+    );
+    drop(reader);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn an_abandoned_export_leaves_no_files() {
+    let folder = folder("abandoned");
+    let mut writer = create(&folder.join("out.mp4"));
+    write_seconds(&mut writer, 1);
+    drop(writer);
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn a_text_file_is_reported_as_unsupported() {
+    let folder = folder("text");
+    let path = folder.join("notes.mp4");
+    std::fs::write(&path, "this is not a video").unwrap();
+    assert!(matches!(
+        Probe.probe(&path),
+        Err(domain::MediaError::Unsupported(_))
+    ));
+    std::fs::remove_dir_all(folder).unwrap();
+}

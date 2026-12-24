@@ -1,0 +1,294 @@
+use async_trait::async_trait;
+use contracts::{
+    BoxStream, CONTRACT_VERSION, ClipDto, ClipKind, EditorialProfileDto, EventEnvelope,
+    EventStream, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
+    ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType,
+};
+use futures_util::StreamExt;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
+use uuid::Uuid;
+
+struct State {
+    projects: Vec<ProjectSummary>,
+    timeline: TimelineDto,
+    done: Vec<Vec<TrackDto>>,
+    undone: Vec<Vec<TrackDto>>,
+    job: JobStatusDto,
+    profile: Option<EditorialProfileDto>,
+    consent: bool,
+    sequence: u64,
+}
+
+pub struct FakeServices {
+    pub project: Uuid,
+    pub job: JobId,
+    state: Mutex<State>,
+    events: broadcast::Sender<EventEnvelope>,
+}
+
+impl Default for FakeServices {
+    fn default() -> Self {
+        let project = Uuid::now_v7();
+        let job = JobId(Uuid::now_v7());
+        let clip = ClipDto {
+            id: Uuid::now_v7(),
+            start_ticks: 0,
+            duration_ticks: 5 * TICKS_PER_SECOND,
+            kind: ClipKind::Title {
+                text: "Demo".into(),
+            },
+            link_id: None,
+            disabled: false,
+        };
+        let timeline = TimelineDto {
+            project_id: project,
+            revision: 1,
+            width: 1080,
+            height: 1920,
+            duration_ticks: clip.duration_ticks,
+            tracks: vec![TrackDto {
+                id: Uuid::now_v7(),
+                kind: TrackType::Video,
+                name: "V1".into(),
+                locked: false,
+                clips: vec![clip],
+            }],
+            can_undo: false,
+            can_redo: false,
+        };
+        Self {
+            project,
+            job,
+            events: broadcast::channel(64).0,
+            state: Mutex::new(State {
+                projects: vec![ProjectSummary {
+                    id: project,
+                    name: "Demo".into(),
+                }],
+                timeline,
+                done: Vec::new(),
+                undone: Vec::new(),
+                job: JobStatusDto {
+                    id: job,
+                    kind: JobKind::Draft,
+                    state: JobState::Succeeded {
+                        outcome: JobOutcome::TimelineEdited {
+                            revision: 1,
+                            summary: "Demo".into(),
+                        },
+                    },
+                },
+                profile: None,
+                consent: false,
+                sequence: 0,
+            }),
+        }
+    }
+}
+
+fn missing(entity: &str) -> ServiceError {
+    ServiceError::NotFound {
+        entity: entity.into(),
+    }
+}
+
+fn invalid(reason: &str) -> ServiceError {
+    ServiceError::Invalid {
+        reason: reason.into(),
+    }
+}
+
+fn edit(tracks: &mut [TrackDto], command: TimelineCommandDto) -> Result<()> {
+    match command {
+        TimelineCommandDto::Split { clip, at_ticks } => {
+            for track in tracks {
+                if let Some(index) = track.clips.iter().position(|found| found.id == clip) {
+                    let left = &mut track.clips[index];
+                    let length = at_ticks - left.start_ticks;
+                    if length <= 0 || length >= left.duration_ticks {
+                        return Err(invalid("the cut must be inside the clip"));
+                    }
+                    let mut right = left.clone();
+                    right.id = Uuid::now_v7();
+                    right.start_ticks = at_ticks;
+                    right.duration_ticks -= length;
+                    left.duration_ticks = length;
+                    track.clips.insert(index + 1, right);
+                    return Ok(());
+                }
+            }
+            Err(invalid("unknown clip"))
+        }
+        TimelineCommandDto::RemoveClips { clips, .. } => {
+            let known = |id: &Uuid| {
+                tracks
+                    .iter()
+                    .any(|track| track.clips.iter().any(|clip| clip.id == *id))
+            };
+            if !clips.iter().all(known) {
+                return Err(invalid("unknown clip"));
+            }
+            for track in tracks {
+                track.clips.retain(|clip| !clips.contains(&clip.id));
+            }
+            Ok(())
+        }
+        _ => Err(invalid("the fake only splits and removes clips")),
+    }
+}
+
+impl FakeServices {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
+        if project == self.project {
+            Ok(self.state())
+        } else {
+            Err(missing("project"))
+        }
+    }
+
+    fn changed(&self, state: &mut State) -> Arc<TimelineDto> {
+        state.timeline.revision += 1;
+        state.timeline.can_undo = !state.done.is_empty();
+        state.timeline.can_redo = !state.undone.is_empty();
+        state.sequence += 1;
+        if self.events.receiver_count() > 0 {
+            self.events
+                .send(EventEnvelope {
+                    version: CONTRACT_VERSION,
+                    sequence: state.sequence,
+                    timestamp_ms: 0,
+                    event: IntegrationEvent::TimelineChanged {
+                        project_id: self.project,
+                        revision: state.timeline.revision,
+                    },
+                })
+                .unwrap();
+        }
+        Arc::new(state.timeline.clone())
+    }
+}
+
+#[async_trait]
+impl ProjectService for FakeServices {
+    async fn create(&self, name: String) -> Result<ProjectSummary> {
+        if name.trim().is_empty() {
+            return Err(invalid("the project needs a name"));
+        }
+        let project = ProjectSummary {
+            id: Uuid::now_v7(),
+            name,
+        };
+        self.state().projects.push(project.clone());
+        Ok(project)
+    }
+
+    async fn list(&self) -> Result<Vec<ProjectSummary>> {
+        Ok(self.state().projects.clone())
+    }
+}
+
+#[async_trait]
+impl TimelineService for FakeServices {
+    async fn snapshot(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        Ok(Arc::new(self.known(project)?.timeline.clone()))
+    }
+
+    async fn apply(
+        &self,
+        project: Uuid,
+        expected_revision: u64,
+        commands: Vec<TimelineCommandDto>,
+    ) -> Result<Arc<TimelineDto>> {
+        let mut state = self.known(project)?;
+        if state.timeline.revision != expected_revision {
+            return Err(ServiceError::Conflict {
+                current_revision: state.timeline.revision,
+            });
+        }
+        let mut tracks = state.timeline.tracks.clone();
+        for command in commands {
+            edit(&mut tracks, command)?;
+        }
+        let before = std::mem::replace(&mut state.timeline.tracks, tracks);
+        state.done.push(before);
+        state.undone.clear();
+        Ok(self.changed(&mut state))
+    }
+
+    async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        let mut state = self.known(project)?;
+        let Some(before) = state.done.pop() else {
+            return Ok(Arc::new(state.timeline.clone()));
+        };
+        let after = std::mem::replace(&mut state.timeline.tracks, before);
+        state.undone.push(after);
+        Ok(self.changed(&mut state))
+    }
+
+    async fn redo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        let mut state = self.known(project)?;
+        let Some(after) = state.undone.pop() else {
+            return Ok(Arc::new(state.timeline.clone()));
+        };
+        let before = std::mem::replace(&mut state.timeline.tracks, after);
+        state.done.push(before);
+        Ok(self.changed(&mut state))
+    }
+}
+
+#[async_trait]
+impl JobService for FakeServices {
+    async fn status(&self, job: JobId) -> Result<JobStatusDto> {
+        if job == self.job {
+            Ok(self.state().job.clone())
+        } else {
+            Err(missing("job"))
+        }
+    }
+
+    async fn cancel(&self, job: JobId) -> Result<()> {
+        self.status(job).await.map(|_| ())
+    }
+
+    async fn watch(&self, job: JobId) -> Result<BoxStream<JobStatusDto>> {
+        let status = self.status(job).await?;
+        Ok(Box::pin(futures_util::stream::iter([status])))
+    }
+}
+
+#[async_trait]
+impl SettingsService for FakeServices {
+    async fn profile(&self) -> Result<Option<EditorialProfileDto>> {
+        Ok(self.state().profile.clone())
+    }
+
+    async fn save_profile(&self, profile: EditorialProfileDto) -> Result<()> {
+        self.state().profile = Some(profile);
+        Ok(())
+    }
+
+    async fn cloud_consent(&self) -> Result<bool> {
+        Ok(self.state().consent)
+    }
+
+    async fn set_cloud_consent(&self, granted: bool) -> Result<()> {
+        self.state().consent = granted;
+        Ok(())
+    }
+}
+
+impl EventStream for FakeServices {
+    fn subscribe(&self) -> BoxStream<EventEnvelope> {
+        Box::pin(
+            BroadcastStream::new(self.events.subscribe())
+                .filter_map(|event| std::future::ready(event.ok())),
+        )
+    }
+}

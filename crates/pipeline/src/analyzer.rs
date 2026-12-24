@@ -1,0 +1,137 @@
+use domain::{Analysis, Asset, CancelFlag, MediaAnalyzer, MediaError, MediaKind, TimeCode};
+use media_analysis::{SAMPLE_RATE, SceneDetector, Transcriber, silences};
+use media_io::{AudioFormat, Depth, VideoReader, read_audio};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::ScopedJoinHandle;
+use std::time::{Duration, Instant};
+
+const SPEECH: AudioFormat = AudioFormat {
+    sample_rate: SAMPLE_RATE,
+    channels: 1,
+};
+const REPORT_EVERY: Duration = Duration::from_millis(100);
+
+pub struct LocalAnalyzer {
+    model: PathBuf,
+    transcriber: Mutex<Option<Arc<Transcriber>>>,
+}
+
+impl LocalAnalyzer {
+    pub const fn new(model: PathBuf) -> Self {
+        Self {
+            model,
+            transcriber: Mutex::new(None),
+        }
+    }
+
+    fn transcriber(&self) -> Result<Arc<Transcriber>, MediaError> {
+        let mut loaded = self
+            .transcriber
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(transcriber) = &*loaded {
+            return Ok(Arc::clone(transcriber));
+        }
+        let transcriber = Arc::new(Transcriber::load(&self.model)?);
+        *loaded = Some(Arc::clone(&transcriber));
+        Ok(transcriber)
+    }
+
+    fn listen(
+        &self,
+        path: &Path,
+        cancel: &CancelFlag,
+        percent: &Arc<AtomicU32>,
+    ) -> Result<Analysis, MediaError> {
+        let started = Instant::now();
+        let samples = read_audio(path, None, SPEECH, cancel)?;
+        let decoded = started.elapsed();
+        let transcriber = self.transcriber()?;
+        let loaded = started.elapsed();
+        let percent = Arc::clone(percent);
+        let transcript = transcriber.transcribe(&samples, cancel, move |value| {
+            percent.store(value.to_bits(), Ordering::Relaxed);
+        })?;
+        tracing::info!(?decoded, ?loaded, total = ?started.elapsed(), "speech analyzed");
+        Ok(Analysis {
+            silences: silences(&samples),
+            transcript,
+            scene_cuts: Vec::new(),
+        })
+    }
+}
+
+fn watch(path: &Path, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
+    let started = Instant::now();
+    let mut reader = VideoReader::open(path)?;
+    let mut detector = SceneDetector::default();
+    while let Some(picture) = reader.next_picture()? {
+        if cancel.is_cancelled() {
+            return Err(MediaError::Cancelled);
+        }
+        let width = picture.width() as usize;
+        match picture.depth {
+            Depth::Eight => {
+                detector.push(picture.time, picture.plane(0), picture.stride(0), width);
+            }
+            Depth::Ten => {
+                let reduced: Vec<u8> = picture
+                    .plane(0)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|sample| (u16::from_le_bytes(*sample) >> 2).to_le_bytes()[0])
+                    .collect();
+                detector.push(picture.time, &reduced, picture.stride(0) / 2, width);
+            }
+        }
+    }
+    tracing::info!(total = ?started.elapsed(), "scenes analyzed");
+    Ok(detector.finish())
+}
+
+fn join<T>(thread: ScopedJoinHandle<'_, Result<T, MediaError>>) -> Result<T, MediaError> {
+    thread.join().unwrap_or_else(|_| {
+        Err(MediaError::Failed {
+            context: "analyze the file".into(),
+            source: "an analysis thread stopped unexpectedly".into(),
+        })
+    })
+}
+
+impl MediaAnalyzer for LocalAnalyzer {
+    fn analyze(
+        &self,
+        asset: &Asset,
+        cancel: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<Analysis, MediaError> {
+        let percent = Arc::new(AtomicU32::new(0));
+        std::thread::scope(|scope| {
+            let speech = scope.spawn(|| {
+                if asset.info.has_audio {
+                    self.listen(&asset.path, cancel, &percent)
+                } else {
+                    Ok(Analysis::default())
+                }
+            });
+            let scenes = scope.spawn(|| {
+                if asset.info.kind == MediaKind::Video {
+                    watch(&asset.path, cancel)
+                } else {
+                    Ok(Vec::new())
+                }
+            });
+            while !(speech.is_finished() && scenes.is_finished()) {
+                progress(f32::from_bits(percent.load(Ordering::Relaxed)) * 0.99);
+                std::thread::sleep(REPORT_EVERY);
+            }
+            let scene_cuts = join(scenes);
+            let mut analysis = join(speech)?;
+            analysis.scene_cuts = scene_cuts?;
+            Ok(analysis)
+        })
+    }
+}

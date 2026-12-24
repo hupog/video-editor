@@ -1,0 +1,20 @@
+[package]
+name = "app-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "video-editor"
+path = "src/main.rs"
+
+[dependencies]
+bootstrap.workspace = true
+clap = { version = "4", features = ["derive"] }
+cli.workspace = true
+tokio.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints]
+workspace = true
