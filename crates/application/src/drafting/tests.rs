@@ -1,0 +1,192 @@
+use super::*;
+use domain::{AssetFacts, Canvas, SequenceId, Transcript, TranscriptSegment, TranscriptWord};
+use serde_json::json;
+
+fn ms(value: i64) -> TimeCode {
+    TimeCode::from_millis(value)
+}
+
+fn analysis() -> Analysis {
+    let words = (0..60)
+        .map(|second| TranscriptWord {
+            text: format!("w{second}"),
+            range: TimeRange::new(ms(second * 1000), ms(second * 1000 + 900)).unwrap(),
+        })
+        .collect();
+    Analysis {
+        transcript: Transcript {
+            language: "es".into(),
+            segments: vec![TranscriptSegment {
+                text: "hola".into(),
+                range: TimeRange::new(ms(0), ms(60_000)).unwrap(),
+                words,
+            }],
+        },
+        ..Analysis::default()
+    }
+}
+
+fn base() -> Timeline {
+    Timeline::new(SequenceId::generate(), Canvas::VERTICAL).unwrap()
+}
+
+fn drafting_on(timeline: &Timeline, asset: AssetId, brief: Option<&Brief>) -> Drafting {
+    let facts = AssetFacts {
+        duration: Some(ms(60_000)),
+        has_video: true,
+        has_audio: true,
+    };
+    let source = Source {
+        name: "talk.mp4".into(),
+        duration: Some(ms(60_000)),
+        has_audio: true,
+        analysis: Some(analysis()),
+    };
+    let catalog = Arc::new(AssetCatalog::from([(asset, facts)]));
+    Drafting::new(timeline, catalog, vec![(asset, source)], brief).unwrap()
+}
+
+fn brief() -> Brief {
+    Brief {
+        text: "algo".into(),
+        duration: TimeRange::new(ms(5000), ms(10_000)).unwrap(),
+    }
+}
+
+fn add(draft: &mut Drafting, name: &str, from: i64, to: i64, before: &str) {
+    draft
+        .call(
+            "add_clip",
+            &json!({"ref": name, "asset_ref": "a1", "source_in_ms": from,
+                "source_out_ms": to, "before_ref": before}),
+        )
+        .unwrap();
+}
+
+fn order(draft: &Drafting) -> Vec<(i64, i64)> {
+    draft
+        .timeline
+        .track(draft.main)
+        .unwrap()
+        .clips
+        .iter()
+        .map(|clip| {
+            (
+                clip.start.as_millis(),
+                clip.source_range().unwrap().start().as_millis(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn clips_are_added_with_linked_sound_and_captions() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 10_000, 13_000, "");
+    add(&mut draft, "c2", 2000, 4000, "c1");
+    assert_eq!(order(&draft), [(0, 2000), (2000, 10_000)]);
+    let sound = draft.timeline.track(draft.sound).unwrap();
+    assert_eq!(sound.clips.len(), 2);
+    let captions = draft.timeline.track(draft.captions).unwrap();
+    assert_eq!(captions.end(), ms(4900));
+}
+
+#[test]
+fn moving_and_trimming_keep_the_main_track_contiguous_and_titles_attached() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000, "");
+    add(&mut draft, "c2", 20_000, 24_000, "");
+    draft
+        .call("add_title", &json!({"clip_ref": "c2", "text": "Oferta"}))
+        .unwrap();
+    draft
+        .call("move_clip", &json!({"ref": "c2", "before_ref": "c1"}))
+        .unwrap();
+    assert_eq!(order(&draft), [(0, 20_000), (4000, 0)]);
+    draft
+        .call(
+            "trim_clip",
+            &json!({"ref": "c2", "source_in_ms": 21_000, "source_out_ms": 23_000}),
+        )
+        .unwrap();
+    assert_eq!(order(&draft), [(0, 21_000), (2000, 0)]);
+    let titles = &draft.timeline.track(draft.titles).unwrap().clips;
+    assert_eq!(titles.len(), 1);
+    assert_eq!((titles[0].start, titles[0].end()), (ms(0), ms(2000)));
+}
+
+#[test]
+fn a_failed_call_leaves_the_draft_as_it_was() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000, "");
+    let before = (draft.timeline.clone(), draft.commands.len());
+    for (tool, input) in [
+        (
+            "trim_clip",
+            json!({"ref": "c1", "source_in_ms": 50_000, "source_out_ms": 90_000}),
+        ),
+        ("move_clip", json!({"ref": "c1", "before_ref": "c9"})),
+        ("remove_clip", json!({"ref": "c9"})),
+        ("remove_clip", json!({"ref": "c1", "extra": 1})),
+        ("unknown", json!({})),
+    ] {
+        assert!(draft.call(tool, &input).is_err(), "{tool} must fail");
+    }
+    assert_eq!((draft.timeline.clone(), draft.commands.len()), before);
+    assert!(draft.find("c1").is_ok());
+}
+
+#[test]
+fn finishing_requires_the_requested_duration() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    let finish = json!({"summary": "Listo"});
+    assert!(draft.call("finish_draft", &finish).is_err());
+    add(&mut draft, "c1", 0, 3000, "");
+    let error = draft.call("finish_draft", &finish).unwrap_err();
+    assert!(error.contains("3.0s"), "{error}");
+    add(&mut draft, "c2", 5000, 8000, "");
+    draft.call("finish_draft", &finish).unwrap();
+    assert_eq!(draft.summary(), Some("Listo"));
+}
+
+#[test]
+fn refining_sees_existing_clips_and_a_new_draft_replaces_them() {
+    let asset = AssetId::generate();
+    let mut first = drafting_on(&base(), asset, Some(&brief()));
+    add(&mut first, "c1", 0, 6000, "");
+    let edited = first.timeline.clone();
+
+    let refined = drafting_on(&edited, asset, None);
+    assert!(refined.describe_timeline().contains("source 0-6000 ms"));
+    assert_eq!(refined.commands, []);
+
+    let restarted = drafting_on(&edited, asset, Some(&brief()));
+    assert_eq!(restarted.main_end(), TimeCode::ZERO);
+    assert_eq!(restarted.timeline.tracks().len(), 4);
+}
+
+#[test]
+fn replaying_the_commands_gives_the_same_timeline() {
+    let start = base();
+    let mut draft = drafting_on(&start, AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 1000, 4000, "");
+    add(&mut draft, "c2", 7000, 9000, "c1");
+    draft
+        .call("set_caption_style", &json!({"style": "karaoke"}))
+        .unwrap();
+    draft.call("remove_clip", &json!({"ref": "c1"})).unwrap();
+    let catalog = Arc::clone(&draft.catalog);
+    let expected = draft.timeline.clone();
+    assert_eq!(
+        apply(&start, &draft.into_commands(), &catalog).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn tool_schemas_are_closed_objects() {
+    for tool in tools() {
+        assert_eq!(tool.input_schema["additionalProperties"], json!(false));
+        assert_eq!(tool.input_schema["type"], json!("object"));
+    }
+}

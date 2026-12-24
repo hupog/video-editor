@@ -1,0 +1,702 @@
+use crate::assistant;
+use crate::drafting::{Drafting, Source};
+use crate::jobs::{JobHandle, Jobs, Lane};
+use crate::mapping;
+use async_trait::async_trait;
+use contracts::{
+    AiEditService, AnalysisDto, AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION,
+    EditorialProfileDto, EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId,
+    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, ProjectService,
+    ProjectSummary, Result, SegmentDto, ServiceError, SettingsService, TimelineCommandDto,
+    TimelineDto, TimelineService,
+};
+use domain::{
+    AiProvider, Asset, AssetCatalog, AssetId, Brief, Canvas, DraftRecord, EditCommand,
+    ExportRequest, History, HistoryChange, MediaAnalyzer, MediaProbe, Origin, Project, ProjectId,
+    ProjectRepository, Revision, SequenceId, SettingsRepository, Timeline, VideoExporter,
+};
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::broadcast;
+use tokio_stream::wrappers::BroadcastStream;
+use uuid::Uuid;
+
+const FINGERPRINT_BLOCK: u64 = 1 << 20;
+
+pub struct Ports {
+    pub projects: Arc<dyn ProjectRepository>,
+    pub settings: Arc<dyn SettingsRepository>,
+    pub probe: Arc<dyn MediaProbe>,
+    pub analyzer: Arc<dyn MediaAnalyzer>,
+    pub exporter: Arc<dyn VideoExporter>,
+    pub assistant: Option<Arc<dyn AiProvider>>,
+}
+
+pub(crate) struct Events {
+    sender: broadcast::Sender<EventEnvelope>,
+    sequence: AtomicU64,
+}
+
+impl Events {
+    fn new() -> Self {
+        Self {
+            sender: broadcast::channel(256).0,
+            sequence: AtomicU64::new(0),
+        }
+    }
+
+    fn envelope(&self, event: IntegrationEvent) -> EventEnvelope {
+        let elapsed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        EventEnvelope {
+            version: CONTRACT_VERSION,
+            sequence: self.sequence.fetch_add(1, Ordering::Relaxed),
+            timestamp_ms: u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            event,
+        }
+    }
+
+    pub(crate) fn publish(&self, event: IntegrationEvent) {
+        if self.sender.send(self.envelope(event)).is_err() {
+            tracing::trace!("no event subscribers");
+        }
+    }
+}
+
+struct Shared {
+    ports: Ports,
+    open: Mutex<HashMap<ProjectId, History>>,
+    events: Arc<Events>,
+}
+
+#[derive(Clone)]
+pub struct Core {
+    shared: Arc<Shared>,
+    jobs: Arc<Jobs>,
+}
+
+impl Core {
+    pub fn new(ports: Ports) -> Self {
+        let events = Arc::new(Events::new());
+        Self {
+            jobs: Arc::new(Jobs::new(Arc::clone(&events))),
+            shared: Arc::new(Shared {
+                ports,
+                open: Mutex::default(),
+                events,
+            }),
+        }
+    }
+}
+
+impl Shared {
+    fn open(&self) -> MutexGuard<'_, HashMap<ProjectId, History>> {
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn with_history<T>(
+        &self,
+        id: ProjectId,
+        action: impl FnOnce(&mut History) -> Result<T>,
+    ) -> Result<T> {
+        let mut open = self.open();
+        let mut history = if let Some(history) = open.remove(&id) {
+            history
+        } else {
+            let stored = self
+                .ports
+                .projects
+                .load(id)
+                .map_err(mapping::storage("project"))?;
+            History::restore(
+                stored.timeline,
+                stored.revision,
+                stored.steps,
+                stored.cursor,
+            )
+        };
+        let before = history.revision();
+        let result = action(&mut history);
+        if result.is_ok() || history.revision() == before {
+            open.insert(id, history);
+        }
+        result
+    }
+
+    fn save(
+        &self,
+        id: ProjectId,
+        expected: Revision,
+        history: &History,
+        change: &HistoryChange,
+    ) -> Result<()> {
+        self.ports
+            .projects
+            .commit(id, expected, history.timeline(), history.cursor(), change)
+            .map_err(mapping::storage("project"))?;
+        self.events.publish(IntegrationEvent::TimelineChanged {
+            project_id: *id.as_uuid(),
+            revision: history.revision().0,
+        });
+        Ok(())
+    }
+
+    fn edit(
+        &self,
+        id: ProjectId,
+        expected: Revision,
+        commands: &[EditCommand],
+        origin: Origin,
+    ) -> Result<Arc<TimelineDto>> {
+        let catalog = catalog(&self.assets(id)?);
+        self.with_history(id, |history| {
+            if history.revision() != expected {
+                return Err(ServiceError::Conflict {
+                    current_revision: history.revision().0,
+                });
+            }
+            let step = history
+                .apply(commands, &catalog)
+                .map_err(|error| mapping::edit(&error))?;
+            if let Some((forward, backward)) = step {
+                self.save(
+                    id,
+                    expected,
+                    history,
+                    &HistoryChange::Applied {
+                        forward: Box::new(forward),
+                        backward: Box::new(backward),
+                        origin,
+                    },
+                )?;
+            }
+            Ok(Arc::new(mapping::timeline(id, history)))
+        })
+    }
+
+    fn step(&self, id: ProjectId, advance: fn(&mut History) -> bool) -> Result<Arc<TimelineDto>> {
+        self.with_history(id, |history| {
+            let expected = history.revision();
+            if advance(history) {
+                self.save(id, expected, history, &HistoryChange::CursorMoved)?;
+            }
+            Ok(Arc::new(mapping::timeline(id, history)))
+        })
+    }
+
+    fn assets(&self, id: ProjectId) -> Result<Vec<Asset>> {
+        self.ports
+            .projects
+            .assets(id)
+            .map_err(mapping::storage("project"))
+    }
+
+    fn assistant(&self) -> Result<Arc<dyn AiProvider>> {
+        let provider = self
+            .ports
+            .assistant
+            .clone()
+            .ok_or_else(|| ServiceError::Unavailable {
+                service: "assistant".into(),
+                retry_after_ms: None,
+            })?;
+        let consent = || {
+            self.ports
+                .settings
+                .cloud_consent()
+                .map_err(mapping::storage("settings"))
+        };
+        if provider.is_remote() && !consent()? {
+            return Err(ServiceError::ConsentRequired);
+        }
+        Ok(provider)
+    }
+
+    fn drafting(&self, id: ProjectId, brief: Option<&Brief>) -> Result<(Drafting, Revision)> {
+        let assets = self.assets(id)?;
+        let mut sources = Vec::with_capacity(assets.len());
+        for asset in &assets {
+            let analysis = self
+                .ports
+                .projects
+                .analysis(asset.id)
+                .map_err(mapping::storage("asset"))?;
+            let facts = asset.facts();
+            if !facts.has_video {
+                continue;
+            }
+            sources.push((
+                asset.id,
+                Source {
+                    name: asset
+                        .path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                    duration: facts.duration,
+                    has_audio: facts.has_audio,
+                    analysis,
+                },
+            ));
+        }
+        if sources.iter().all(|(_, source)| source.analysis.is_none()) {
+            return Err(mapping::invalid("analyze at least one video first"));
+        }
+        let (base, revision) = self.with_history(id, |history| {
+            Ok((Arc::clone(history.timeline()), history.revision()))
+        })?;
+        let drafting = Drafting::new(&base, Arc::new(catalog(&assets)), sources, brief)
+            .map_err(mapping::invalid)?;
+        Ok((drafting, revision))
+    }
+
+    fn draft_message(&self, drafting: &Drafting, brief: &Brief) -> Result<String> {
+        let profile = self
+            .ports
+            .settings
+            .profile()
+            .map_err(mapping::storage("profile"))?;
+        Ok(assistant::draft_message(drafting, brief, profile.as_ref()))
+    }
+
+    async fn generate(&self, id: ProjectId, brief: Brief, job: &JobHandle) -> Result<JobOutcome> {
+        let provider = self.assistant()?;
+        let started = Instant::now();
+        let (mut drafting, base) = self.drafting(id, Some(&brief))?;
+        let message = self.draft_message(&drafting, &brief)?;
+        let usage = assistant::run(
+            provider.as_ref(),
+            &mut drafting,
+            message,
+            &job.cancel,
+            |value| job.progress(value),
+        )
+        .await?;
+        let (revision, summary) = self.accept(id, base, drafting)?;
+        self.ports
+            .projects
+            .record_draft(
+                id,
+                &DraftRecord {
+                    brief,
+                    model: provider.model().into(),
+                    revision: Revision(revision),
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                    latency_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                },
+            )
+            .map_err(mapping::storage("project"))?;
+        Ok(JobOutcome::TimelineEdited { revision, summary })
+    }
+
+    async fn refine(&self, id: ProjectId, request: &str, job: &JobHandle) -> Result<JobOutcome> {
+        let provider = self.assistant()?;
+        let (mut drafting, base) = self.drafting(id, None)?;
+        let profile = self
+            .ports
+            .settings
+            .profile()
+            .map_err(mapping::storage("profile"))?;
+        let message = assistant::refine_message(&drafting, request, profile.as_ref());
+        assistant::run(
+            provider.as_ref(),
+            &mut drafting,
+            message,
+            &job.cancel,
+            |value| job.progress(value),
+        )
+        .await?;
+        let (revision, summary) = self.accept(id, base, drafting)?;
+        Ok(JobOutcome::TimelineEdited { revision, summary })
+    }
+
+    fn accept(&self, id: ProjectId, base: Revision, drafting: Drafting) -> Result<(u64, String)> {
+        let summary = drafting.summary().unwrap_or_default().to_owned();
+        let edited = self.edit(id, base, &drafting.into_commands(), Origin::Assistant)?;
+        Ok((edited.revision, summary))
+    }
+
+    fn import(&self, id: ProjectId, paths: &[String], job: &JobHandle) -> Result<JobOutcome> {
+        let mut found = Vec::with_capacity(paths.len());
+        for (path, done) in paths.iter().zip(0_u16..) {
+            if job.cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let path = std::path::absolute(path).map_err(|error| mapping::internal(&error))?;
+            let content_hash = fingerprint(&path)
+                .map_err(|error| mapping::invalid(format!("{}: {error}", path.display())))?;
+            let info = self.ports.probe.probe(&path).map_err(mapping::media)?;
+            found.push(Asset {
+                id: AssetId::generate(),
+                path,
+                content_hash,
+                info,
+            });
+            let total = f32::from(u16::try_from(paths.len()).unwrap_or(u16::MAX));
+            job.progress(f32::from(done + 1) / total);
+        }
+        let assets = found
+            .iter()
+            .map(|asset| {
+                self.ports
+                    .projects
+                    .add_asset(id, asset)
+                    .map(|id| *id.as_uuid())
+                    .map_err(mapping::storage("project"))
+            })
+            .collect::<Result<_>>()?;
+        Ok(JobOutcome::AssetsImported { assets })
+    }
+
+    fn analyze(&self, asset: &Asset, job: &JobHandle) -> Result<JobOutcome> {
+        let analysis = self
+            .ports
+            .analyzer
+            .analyze(asset, &job.cancel, &|value| job.progress(value))
+            .map_err(mapping::media)?;
+        self.ports
+            .projects
+            .save_analysis(asset.id, &analysis)
+            .map_err(mapping::storage("asset"))?;
+        let asset = *asset.id.as_uuid();
+        self.events
+            .publish(IntegrationEvent::AssetAnalyzed { asset_id: asset });
+        Ok(JobOutcome::AssetAnalyzed { asset })
+    }
+
+    fn export_request(&self, id: ProjectId, output: &str) -> Result<ExportRequest> {
+        let output = std::path::absolute(output).map_err(|error| mapping::internal(&error))?;
+        let assets = self.assets(id)?;
+        if assets.iter().any(|asset| same_file(&asset.path, &output)) {
+            return Err(mapping::invalid("the output would replace a source file"));
+        }
+        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        if timeline.clips().next().is_none() {
+            return Err(mapping::invalid("the timeline is empty"));
+        }
+        Ok(ExportRequest {
+            timeline,
+            assets: assets.into_iter().map(|asset| (asset.id, asset)).collect(),
+            output,
+        })
+    }
+}
+
+fn catalog(assets: &[Asset]) -> AssetCatalog {
+    assets
+        .iter()
+        .map(|asset| (asset.id, asset.facts()))
+        .collect()
+}
+
+fn same_file(source: &Path, output: &Path) -> bool {
+    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    resolve(source) == resolve(output)
+}
+
+fn fingerprint(path: &PathBuf) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    let mut hasher = Sha256::new();
+    hasher.update(length.to_le_bytes());
+    let last = length.saturating_sub(FINGERPRINT_BLOCK);
+    for offset in [0, last / 2, last] {
+        file.seek(SeekFrom::Start(offset))?;
+        let mut block = Vec::new();
+        file.by_ref()
+            .take(FINGERPRINT_BLOCK)
+            .read_to_end(&mut block)?;
+        hasher.update(&block);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .unwrap_or_else(|error| Err(mapping::internal(&error)))
+}
+
+#[async_trait]
+impl ProjectService for Core {
+    async fn create(&self, name: String) -> Result<ProjectSummary> {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            return Err(mapping::invalid("the project needs a name"));
+        }
+        let project = Project {
+            id: ProjectId::generate(),
+            name,
+        };
+        let timeline = Timeline::new(SequenceId::generate(), Canvas::VERTICAL)
+            .map_err(|error| mapping::internal(&error))?;
+        self.shared
+            .ports
+            .projects
+            .create(&project, &timeline)
+            .map_err(mapping::storage("project"))?;
+        Ok(summary(project))
+    }
+
+    async fn list(&self) -> Result<Vec<ProjectSummary>> {
+        let projects = self
+            .shared
+            .ports
+            .projects
+            .list()
+            .map_err(mapping::storage("project"))?;
+        Ok(projects.into_iter().map(summary).collect())
+    }
+}
+
+fn summary(project: Project) -> ProjectSummary {
+    ProjectSummary {
+        id: *project.id.as_uuid(),
+        name: project.name,
+    }
+}
+
+#[async_trait]
+impl MediaLibraryService for Core {
+    async fn import(&self, project: Uuid, paths: Vec<String>) -> Result<JobId> {
+        let id = ProjectId::from_uuid(project);
+        self.shared.assets(id)?;
+        if paths.is_empty() {
+            return Err(mapping::invalid("choose at least one file"));
+        }
+        let shared = Arc::clone(&self.shared);
+        Ok(self.jobs.spawn(JobKind::Import, Lane::Network, move |job| {
+            blocking(move || shared.import(id, &paths, &job))
+        }))
+    }
+
+    async fn assets(&self, project: Uuid) -> Result<Vec<AssetDto>> {
+        self.shared
+            .assets(ProjectId::from_uuid(project))?
+            .iter()
+            .map(|asset| {
+                let analysis = self
+                    .shared
+                    .ports
+                    .projects
+                    .analysis(asset.id)
+                    .map_err(mapping::storage("asset"))?;
+                Ok(mapping::asset(asset, analysis.is_some()))
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl AnalysisService for Core {
+    async fn analyze(&self, project: Uuid, asset: Uuid) -> Result<JobId> {
+        let asset = self
+            .shared
+            .assets(ProjectId::from_uuid(project))?
+            .into_iter()
+            .find(|candidate| *candidate.id.as_uuid() == asset)
+            .ok_or_else(|| ServiceError::NotFound {
+                entity: "asset".into(),
+            })?;
+        let shared = Arc::clone(&self.shared);
+        Ok(self.jobs.spawn(JobKind::Analysis, Lane::Heavy, move |job| {
+            blocking(move || shared.analyze(&asset, &job))
+        }))
+    }
+
+    async fn analysis(&self, asset: Uuid) -> Result<AnalysisDto> {
+        let analysis = self
+            .shared
+            .ports
+            .projects
+            .analysis(AssetId::from_uuid(asset))
+            .map_err(mapping::storage("asset"))?
+            .ok_or_else(|| ServiceError::NotFound {
+                entity: "analysis".into(),
+            })?;
+        Ok(AnalysisDto {
+            language: analysis.transcript.language,
+            segments: analysis
+                .transcript
+                .segments
+                .into_iter()
+                .map(|segment| SegmentDto {
+                    start_ticks: segment.range.start().ticks(),
+                    end_ticks: segment.range.end().ticks(),
+                    text: segment.text,
+                })
+                .collect(),
+            silences: analysis.silences.len(),
+            scene_cuts: analysis.scene_cuts.len(),
+        })
+    }
+}
+
+#[async_trait]
+impl AiEditService for Core {
+    async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId> {
+        let id = ProjectId::from_uuid(project);
+        let brief = mapping::brief(brief)?;
+        self.shared.assistant()?;
+        self.shared.drafting(id, Some(&brief))?;
+        let shared = Arc::clone(&self.shared);
+        Ok(self
+            .jobs
+            .spawn(JobKind::Draft, Lane::Network, move |job| async move {
+                shared.generate(id, brief, &job).await
+            }))
+    }
+
+    async fn refine(&self, project: Uuid, request: String) -> Result<JobId> {
+        let id = ProjectId::from_uuid(project);
+        if request.trim().is_empty() {
+            return Err(mapping::invalid("the request is empty"));
+        }
+        self.shared.assistant()?;
+        self.shared.drafting(id, None)?;
+        let shared = Arc::clone(&self.shared);
+        Ok(self
+            .jobs
+            .spawn(JobKind::Refinement, Lane::Network, move |job| async move {
+                shared.refine(id, &request, &job).await
+            }))
+    }
+
+    async fn preview_outbound(&self, project: Uuid, brief: BriefDto) -> Result<String> {
+        let brief = mapping::brief(brief)?;
+        let (drafting, _) = self
+            .shared
+            .drafting(ProjectId::from_uuid(project), Some(&brief))?;
+        self.shared.draft_message(&drafting, &brief)
+    }
+}
+
+#[async_trait]
+impl TimelineService for Core {
+    async fn snapshot(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        let id = ProjectId::from_uuid(project);
+        self.shared
+            .with_history(id, |history| Ok(Arc::new(mapping::timeline(id, history))))
+    }
+
+    async fn apply(
+        &self,
+        project: Uuid,
+        expected_revision: u64,
+        commands: Vec<TimelineCommandDto>,
+    ) -> Result<Arc<TimelineDto>> {
+        let commands: Vec<_> = commands.into_iter().map(mapping::command).collect();
+        self.shared.edit(
+            ProjectId::from_uuid(project),
+            Revision(expected_revision),
+            &commands,
+            Origin::User,
+        )
+    }
+
+    async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        self.shared
+            .step(ProjectId::from_uuid(project), History::undo)
+    }
+
+    async fn redo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
+        self.shared
+            .step(ProjectId::from_uuid(project), History::redo)
+    }
+}
+
+#[async_trait]
+impl ExportService for Core {
+    async fn export(&self, project: Uuid, output: String) -> Result<JobId> {
+        let request = self
+            .shared
+            .export_request(ProjectId::from_uuid(project), &output)?;
+        let shared = Arc::clone(&self.shared);
+        Ok(self.jobs.spawn(JobKind::Export, Lane::Heavy, move |job| {
+            blocking(move || {
+                shared
+                    .ports
+                    .exporter
+                    .export(&request, &job.cancel, &|value| job.progress(value))
+                    .map_err(mapping::media)?;
+                Ok(JobOutcome::Exported {
+                    path: request.output.to_string_lossy().into_owned(),
+                })
+            })
+        }))
+    }
+}
+
+#[async_trait]
+impl JobService for Core {
+    async fn status(&self, job: JobId) -> Result<JobStatusDto> {
+        self.jobs.status(job)
+    }
+
+    async fn cancel(&self, job: JobId) -> Result<()> {
+        self.jobs.cancel(job)
+    }
+
+    async fn watch(&self, job: JobId) -> Result<BoxStream<JobStatusDto>> {
+        self.jobs.watch(job)
+    }
+}
+
+#[async_trait]
+impl SettingsService for Core {
+    async fn profile(&self) -> Result<Option<EditorialProfileDto>> {
+        let profile = self
+            .shared
+            .ports
+            .settings
+            .profile()
+            .map_err(mapping::storage("profile"))?;
+        Ok(profile.map(mapping::profile_to))
+    }
+
+    async fn save_profile(&self, profile: EditorialProfileDto) -> Result<()> {
+        self.shared
+            .ports
+            .settings
+            .save_profile(&mapping::profile_from(profile))
+            .map_err(mapping::storage("profile"))
+    }
+
+    async fn cloud_consent(&self) -> Result<bool> {
+        self.shared
+            .ports
+            .settings
+            .cloud_consent()
+            .map_err(mapping::storage("settings"))
+    }
+
+    async fn set_cloud_consent(&self, granted: bool) -> Result<()> {
+        self.shared
+            .ports
+            .settings
+            .set_cloud_consent(granted)
+            .map_err(mapping::storage("settings"))
+    }
+}
+
+impl EventStream for Core {
+    fn subscribe(&self) -> BoxStream<EventEnvelope> {
+        let shared = Arc::clone(&self.shared);
+        Box::pin(
+            BroadcastStream::new(self.shared.events.sender.subscribe()).map(move |event| {
+                event.unwrap_or_else(|_| shared.events.envelope(IntegrationEvent::Resync))
+            }),
+        )
+    }
+}

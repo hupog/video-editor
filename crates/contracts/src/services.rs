@@ -1,0 +1,75 @@
+use crate::error::Result;
+use crate::events::EventEnvelope;
+use crate::model::{
+    AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto, ProjectSummary,
+    TimelineCommandDto, TimelineDto,
+};
+use async_trait::async_trait;
+use futures_core::Stream;
+use std::pin::Pin;
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub type BoxStream<T> = Pin<Box<dyn Stream<Item = T> + Send>>;
+
+#[async_trait]
+pub trait ProjectService: Send + Sync {
+    async fn create(&self, name: String) -> Result<ProjectSummary>;
+    async fn list(&self) -> Result<Vec<ProjectSummary>>;
+}
+
+#[async_trait]
+pub trait MediaLibraryService: Send + Sync {
+    async fn import(&self, project: Uuid, paths: Vec<String>) -> Result<JobId>;
+    async fn assets(&self, project: Uuid) -> Result<Vec<AssetDto>>;
+}
+
+#[async_trait]
+pub trait AnalysisService: Send + Sync {
+    async fn analyze(&self, project: Uuid, asset: Uuid) -> Result<JobId>;
+    async fn analysis(&self, asset: Uuid) -> Result<AnalysisDto>;
+}
+
+#[async_trait]
+pub trait AiEditService: Send + Sync {
+    async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId>;
+    async fn refine(&self, project: Uuid, request: String) -> Result<JobId>;
+    async fn preview_outbound(&self, project: Uuid, brief: BriefDto) -> Result<String>;
+}
+
+#[async_trait]
+pub trait TimelineService: Send + Sync {
+    async fn snapshot(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
+    async fn apply(
+        &self,
+        project: Uuid,
+        expected_revision: u64,
+        commands: Vec<TimelineCommandDto>,
+    ) -> Result<Arc<TimelineDto>>;
+    async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
+    async fn redo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
+}
+
+#[async_trait]
+pub trait ExportService: Send + Sync {
+    async fn export(&self, project: Uuid, output: String) -> Result<JobId>;
+}
+
+#[async_trait]
+pub trait JobService: Send + Sync {
+    async fn status(&self, job: JobId) -> Result<JobStatusDto>;
+    async fn cancel(&self, job: JobId) -> Result<()>;
+    async fn watch(&self, job: JobId) -> Result<BoxStream<JobStatusDto>>;
+}
+
+#[async_trait]
+pub trait SettingsService: Send + Sync {
+    async fn profile(&self) -> Result<Option<EditorialProfileDto>>;
+    async fn save_profile(&self, profile: EditorialProfileDto) -> Result<()>;
+    async fn cloud_consent(&self) -> Result<bool>;
+    async fn set_cloud_consent(&self, granted: bool) -> Result<()>;
+}
+
+pub trait EventStream: Send + Sync {
+    fn subscribe(&self) -> BoxStream<EventEnvelope>;
+}

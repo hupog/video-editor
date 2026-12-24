@@ -1,0 +1,373 @@
+use domain::{
+    Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange, Origin, Project,
+    ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject,
+    Timeline,
+};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use uuid::Uuid;
+
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const DOCUMENT_VERSION: u32 = 1;
+
+type Result<T> = std::result::Result<T, StorageError>;
+
+fn failed(error: impl std::error::Error + Send + Sync + 'static) -> StorageError {
+    StorageError::Failed(Box::new(error))
+}
+
+#[derive(Serialize)]
+struct Envelope<'a, T> {
+    schema_version: u32,
+    data: &'a T,
+}
+
+#[derive(Deserialize)]
+struct Header {
+    schema_version: u32,
+}
+
+#[derive(Deserialize)]
+struct Opened<T> {
+    data: T,
+}
+
+fn encode<T: Serialize>(data: &T) -> Result<String> {
+    let envelope = Envelope {
+        schema_version: DOCUMENT_VERSION,
+        data,
+    };
+    serde_json::to_string(&envelope).map_err(failed)
+}
+
+fn decode<T: DeserializeOwned>(json: &str) -> Result<T> {
+    let header: Header = serde_json::from_str(json).map_err(failed)?;
+    if header.schema_version != DOCUMENT_VERSION {
+        return Err(StorageError::UnsupportedVersion(header.schema_version));
+    }
+    let opened: Opened<T> = serde_json::from_str(json).map_err(failed)?;
+    Ok(opened.data)
+}
+
+fn parse_id(text: &str) -> Result<Uuid> {
+    Uuid::parse_str(text).map_err(failed)
+}
+
+pub struct SqliteRepository {
+    connection: Mutex<Connection>,
+}
+
+impl SqliteRepository {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::prepare(Connection::open(path).map_err(failed)?)
+    }
+
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory().map_err(failed)?)
+    }
+
+    fn prepare(mut connection: Connection) -> Result<Self> {
+        connection
+            .execute_batch(
+                "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+            )
+            .map_err(failed)?;
+        let transaction = connection.transaction().map_err(failed)?;
+        let applied: usize = transaction
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(failed)?;
+        let pending = MIGRATIONS.get(applied..).ok_or_else(|| {
+            StorageError::UnsupportedVersion(u32::try_from(applied).unwrap_or(u32::MAX))
+        })?;
+        for migration in pending {
+            transaction.execute_batch(migration).map_err(failed)?;
+        }
+        transaction
+            .pragma_update(None, "user_version", MIGRATIONS.len())
+            .map_err(failed)?;
+        transaction.commit().map_err(failed)?;
+        Ok(Self {
+            connection: Mutex::new(connection),
+        })
+    }
+
+    fn connection(&self) -> MutexGuard<'_, Connection> {
+        self.connection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl SqliteRepository {
+    fn read_setting<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
+        let stored: Option<String> = self
+            .connection()
+            .query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(failed)?;
+        stored.as_deref().map(decode).transpose()
+    }
+
+    fn write_setting<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
+        self.connection()
+            .execute(
+                "INSERT INTO setting (name, value) VALUES (?1, ?2)
+                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+                params![name, encode(value)?],
+            )
+            .map_err(failed)?;
+        Ok(())
+    }
+}
+
+impl SettingsRepository for SqliteRepository {
+    fn profile(&self) -> Result<Option<EditorialProfile>> {
+        self.read_setting("editorial_profile")
+    }
+
+    fn save_profile(&self, profile: &EditorialProfile) -> Result<()> {
+        self.write_setting("editorial_profile", profile)
+    }
+
+    fn cloud_consent(&self) -> Result<bool> {
+        Ok(self.read_setting("cloud_consent")?.unwrap_or(false))
+    }
+
+    fn set_cloud_consent(&self, granted: bool) -> Result<()> {
+        self.write_setting("cloud_consent", &granted)
+    }
+}
+
+fn require_row(changed: usize) -> Result<()> {
+    if changed == 0 {
+        return Err(StorageError::NotFound);
+    }
+    Ok(())
+}
+
+fn store_step(
+    transaction: &Transaction<'_>,
+    project: &str,
+    position: usize,
+    (forward, backward, origin): (&Delta, &Delta, Origin),
+) -> Result<()> {
+    transaction
+        .execute(
+            "DELETE FROM history_step WHERE project_id = ?1 AND position >= ?2",
+            params![project, position],
+        )
+        .map_err(failed)?;
+    let origin = match origin {
+        Origin::User => "user",
+        Origin::Assistant => "assistant",
+    };
+    transaction
+        .execute(
+            "INSERT INTO history_step (project_id, position, origin, forward, backward) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![project, position, origin, encode(forward)?, encode(backward)?],
+        )
+        .map_err(failed)?;
+    Ok(())
+}
+
+impl ProjectRepository for SqliteRepository {
+    fn create(&self, project: &Project, timeline: &Timeline) -> Result<()> {
+        self.connection()
+            .execute(
+                "INSERT INTO project (id, name, timeline) VALUES (?1, ?2, ?3)",
+                params![project.id.to_string(), project.name, encode(timeline)?],
+            )
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<Project>> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare("SELECT id, name FROM project ORDER BY created_at DESC, id DESC")
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))
+            .map_err(failed)?;
+        rows.map(|row| {
+            let (id, name) = row.map_err(failed)?;
+            Ok(Project {
+                id: ProjectId::from_uuid(parse_id(&id)?),
+                name,
+            })
+        })
+        .collect()
+    }
+
+    fn load(&self, id: ProjectId) -> Result<StoredProject> {
+        let connection = self.connection();
+        let key = id.to_string();
+        let (name, revision, cursor, timeline): (String, u64, usize, String) = connection
+            .query_row(
+                "SELECT name, revision, cursor, timeline FROM project WHERE id = ?1",
+                [&key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(failed)?
+            .ok_or(StorageError::NotFound)?;
+        let mut statement = connection
+            .prepare(
+                "SELECT forward, backward FROM history_step WHERE project_id = ?1 ORDER BY position",
+            )
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([&key], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(failed)?;
+        let steps = rows
+            .map(|row| {
+                let (forward, backward) = row.map_err(failed)?;
+                Ok((decode(&forward)?, decode(&backward)?))
+            })
+            .collect::<Result<_>>()?;
+        Ok(StoredProject {
+            project: Project { id, name },
+            timeline: decode(&timeline)?,
+            revision: Revision(revision),
+            steps,
+            cursor,
+        })
+    }
+
+    fn commit(
+        &self,
+        id: ProjectId,
+        expected: Revision,
+        timeline: &Timeline,
+        cursor: usize,
+        change: &HistoryChange,
+    ) -> Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction().map_err(failed)?;
+        let key = id.to_string();
+        let changed = transaction
+            .execute(
+                "UPDATE project SET timeline = ?1, cursor = ?2, revision = revision + 1 WHERE id = ?3 AND revision = ?4",
+                params![encode(timeline)?, cursor, key, expected.0],
+            )
+            .map_err(failed)?;
+        if changed == 0 {
+            let exists = transaction
+                .query_row("SELECT 1 FROM project WHERE id = ?1", [&key], |_| Ok(()))
+                .optional()
+                .map_err(failed)?;
+            return Err(exists.map_or(StorageError::NotFound, |()| StorageError::Stale(expected)));
+        }
+        if let HistoryChange::Applied {
+            forward,
+            backward,
+            origin,
+        } = change
+        {
+            let position = cursor.saturating_sub(1);
+            store_step(&transaction, &key, position, (forward, backward, *origin))?;
+        }
+        transaction.commit().map_err(failed)
+    }
+
+    fn add_asset(&self, project: ProjectId, asset: &Asset) -> Result<AssetId> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction().map_err(failed)?;
+        let path = asset.path.to_string_lossy();
+        let stored: String = transaction
+            .query_row(
+                "INSERT INTO asset (id, path, content_hash, info) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (content_hash) DO UPDATE SET path = excluded.path
+                 RETURNING id",
+                params![
+                    asset.id.to_string(),
+                    path,
+                    asset.content_hash,
+                    encode(&asset.info)?
+                ],
+                |row| row.get(0),
+            )
+            .map_err(failed)?;
+        transaction
+            .execute(
+                "INSERT OR IGNORE INTO project_asset (project_id, asset_id) VALUES (?1, ?2)",
+                params![project.to_string(), stored],
+            )
+            .map_err(failed)?;
+        transaction.commit().map_err(failed)?;
+        Ok(AssetId::from_uuid(parse_id(&stored)?))
+    }
+
+    fn assets(&self, project: ProjectId) -> Result<Vec<Asset>> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare(
+                "SELECT asset.id, path, content_hash, info FROM asset
+                 JOIN project_asset ON asset_id = asset.id WHERE project_id = ?1 ORDER BY asset.id",
+            )
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([project.to_string()], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(failed)?;
+        rows.map(|row| {
+            let (id, path, content_hash, info) = row.map_err(failed)?;
+            Ok(Asset {
+                id: AssetId::from_uuid(parse_id(&id)?),
+                path: path.into(),
+                content_hash,
+                info: decode(&info)?,
+            })
+        })
+        .collect()
+    }
+
+    fn save_analysis(&self, asset: AssetId, analysis: &Analysis) -> Result<()> {
+        let changed = self
+            .connection()
+            .execute(
+                "INSERT INTO analysis (asset_id, result) VALUES (?1, ?2)
+                 ON CONFLICT (asset_id) DO UPDATE SET result = excluded.result",
+                params![asset.to_string(), encode(analysis)?],
+            )
+            .map_err(failed)?;
+        require_row(changed)
+    }
+
+    fn analysis(&self, asset: AssetId) -> Result<Option<Analysis>> {
+        let stored: Option<String> = self
+            .connection()
+            .query_row(
+                "SELECT result FROM analysis WHERE asset_id = ?1",
+                [asset.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        stored.as_deref().map(decode).transpose()
+    }
+
+    fn record_draft(&self, project: ProjectId, draft: &DraftRecord) -> Result<()> {
+        let changed = self
+            .connection()
+            .execute(
+                "INSERT INTO ai_draft (project_id, record) VALUES (?1, ?2)",
+                params![project.to_string(), encode(draft)?],
+            )
+            .map_err(failed)?;
+        require_row(changed)
+    }
+}

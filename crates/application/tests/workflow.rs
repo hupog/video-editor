@@ -1,0 +1,348 @@
+#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
+
+use application::{Core, Ports};
+use async_trait::async_trait;
+use contracts::{
+    AiEditService, AnalysisService, BriefDto, EventStream, ExportService, IntegrationEvent, JobId,
+    JobOutcome, JobService, JobState, MediaLibraryService, ProjectService, ServiceError,
+    SettingsService, TimelineCommandDto, TimelineService,
+};
+use domain::{
+    AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
+    ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaProbe, TimeCode,
+    TimeRange, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+};
+use futures_util::StreamExt;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use storage::SqliteRepository;
+use tempfile::TempDir;
+use uuid::Uuid;
+
+struct FakeMedia;
+
+impl MediaProbe for FakeMedia {
+    fn probe(&self, _: &Path) -> Result<MediaInfo, MediaError> {
+        Ok(MediaInfo {
+            kind: MediaKind::Video,
+            duration: Some(TimeCode::from_millis(60_000)),
+            width: 1920,
+            height: 1080,
+            rotation_degrees: 0,
+            frame_rate: None,
+            has_audio: true,
+            is_hdr: false,
+        })
+    }
+}
+
+impl MediaAnalyzer for FakeMedia {
+    fn analyze(
+        &self,
+        _: &Asset,
+        _: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<Analysis, MediaError> {
+        progress(0.5);
+        let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(5000)).unwrap();
+        Ok(Analysis {
+            transcript: Transcript {
+                language: "es".into(),
+                segments: vec![TranscriptSegment {
+                    text: "Hola a todos".into(),
+                    range,
+                    words: vec![TranscriptWord {
+                        text: "Hola".into(),
+                        range,
+                    }],
+                }],
+            },
+            ..Analysis::default()
+        })
+    }
+}
+
+impl VideoExporter for FakeMedia {
+    fn export(
+        &self,
+        _: &ExportRequest,
+        cancel: &CancelFlag,
+        _: &dyn Fn(f32),
+    ) -> Result<(), MediaError> {
+        while !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Err(MediaError::Cancelled)
+    }
+}
+
+struct Script {
+    remote: bool,
+    turns: Mutex<Vec<Vec<(&'static str, Value)>>>,
+    seen: Mutex<Vec<ChatRequest>>,
+}
+
+impl Script {
+    fn new(remote: bool, mut turns: Vec<Vec<(&'static str, Value)>>) -> Arc<Self> {
+        turns.reverse();
+        Arc::new(Self {
+            remote,
+            turns: Mutex::new(turns),
+            seen: Mutex::default(),
+        })
+    }
+}
+
+#[async_trait]
+impl AiProvider for Script {
+    fn model(&self) -> &'static str {
+        "script"
+    }
+
+    fn is_remote(&self) -> bool {
+        self.remote
+    }
+
+    async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
+        self.seen.lock().unwrap().push(request.clone());
+        let next = self.turns.lock().unwrap().pop();
+        let Some(turn) = next else {
+            std::future::pending::<()>().await;
+            return Err(AiError::Unavailable);
+        };
+        Ok(AssistantTurn {
+            calls: turn
+                .into_iter()
+                .enumerate()
+                .map(|(index, (name, input))| ToolCall {
+                    id: index.to_string(),
+                    name: name.into(),
+                    input,
+                })
+                .collect(),
+            native: Value::Null,
+            usage: Usage {
+                input_tokens: 10,
+                output_tokens: 5,
+            },
+        })
+    }
+}
+
+struct Setup {
+    core: Core,
+    project: Uuid,
+    folder: TempDir,
+}
+
+fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
+    let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
+    Core::new(Ports {
+        projects: storage.clone(),
+        settings: storage,
+        probe: Arc::new(FakeMedia),
+        analyzer: Arc::new(FakeMedia),
+        exporter: Arc::new(FakeMedia),
+        assistant: Some(assistant),
+    })
+}
+
+async fn setup(assistant: Arc<Script>) -> Setup {
+    let folder = TempDir::new().unwrap();
+    let source = folder.path().join("talk.mp4");
+    std::fs::write(&source, b"media").unwrap();
+    let core = core_at(&folder, assistant);
+    let project = core.create("Demo".into()).await.unwrap().id;
+    let path = source.to_string_lossy().into_owned();
+    let job = core.import(project, vec![path]).await.unwrap();
+    let JobState::Succeeded {
+        outcome: JobOutcome::AssetsImported { assets },
+    } = finish(&core, job).await
+    else {
+        panic!("the import must succeed");
+    };
+    let job = core.analyze(project, assets[0]).await.unwrap();
+    assert!(matches!(
+        finish(&core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    Setup {
+        core,
+        project,
+        folder,
+    }
+}
+
+async fn finish(core: &Core, job: JobId) -> JobState {
+    let mut updates = core.watch(job).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(status) = updates.next().await {
+            if status.state.is_final() {
+                return status.state;
+            }
+        }
+        panic!("the job ended without a final state")
+    })
+    .await
+    .unwrap()
+}
+
+fn brief() -> BriefDto {
+    BriefDto {
+        text: "Un vídeo de prueba".into(),
+        min_seconds: 3,
+        max_seconds: 6,
+    }
+}
+
+fn clip(name: &str, from: i64, to: i64) -> (&'static str, Value) {
+    (
+        "add_clip",
+        json!({"ref": name, "asset_ref": "a1", "source_in_ms": from, "source_out_ms": to, "before_ref": ""}),
+    )
+}
+
+fn done() -> (&'static str, Value) {
+    ("finish_draft", json!({"summary": "Listo"}))
+}
+
+#[tokio::test]
+async fn a_draft_is_one_undoable_step_that_survives_a_restart() {
+    let script = Script::new(
+        false,
+        vec![
+            vec![clip("c1", 0, 2000)],
+            vec![done()],
+            vec![clip("c2", 3000, 5000), done()],
+        ],
+    );
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(script.clone()).await;
+    let mut events = core.subscribe();
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    let state = finish(&core, job).await;
+    assert_eq!(
+        state,
+        JobState::Succeeded {
+            outcome: JobOutcome::TimelineEdited {
+                revision: 1,
+                summary: "Listo".into()
+            }
+        }
+    );
+    assert_eq!(
+        events.next().await.unwrap().event,
+        IntegrationEvent::TimelineChanged {
+            project_id: project,
+            revision: 1
+        }
+    );
+    let last = script.seen.lock().unwrap().last().unwrap().clone();
+    assert!(matches!(
+        last.messages.last(),
+        Some(ChatMessage::ToolResults(results)) if results[0].is_error
+    ));
+
+    let edited = core.snapshot(project).await.unwrap();
+    drop(core);
+    let core = core_at(&folder, script);
+    assert_eq!(core.snapshot(project).await.unwrap(), edited);
+    let empty = core.undo(project).await.unwrap();
+    assert_eq!((empty.tracks.len(), empty.can_undo), (0, false));
+    assert_eq!(core.redo(project).await.unwrap().tracks, edited.tracks);
+}
+
+#[tokio::test]
+async fn an_edit_on_an_old_revision_is_a_conflict() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup { core, project, .. } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let timeline = core.snapshot(project).await.unwrap();
+    let command = TimelineCommandDto::Split {
+        clip: timeline.tracks[0].clips[0].id,
+        at_ticks: contracts::TICKS_PER_SECOND,
+    };
+    let split = core.apply(project, 1, vec![command.clone()]).await.unwrap();
+    assert_eq!(split.tracks[0].clips.len(), 2);
+    assert_eq!(
+        core.apply(project, 1, vec![command]).await,
+        Err(ServiceError::Conflict {
+            current_revision: 2
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_assistant_gets_two_corrections_and_the_timeline_stays_untouched() {
+    let script = Script::new(false, vec![vec![done()], vec![done()], vec![done()]]);
+    let Setup { core, project, .. } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    assert!(matches!(
+        finish(&core, job).await,
+        JobState::Failed {
+            error: ServiceError::AssistantFailed { .. }
+        }
+    ));
+    assert_eq!(core.snapshot(project).await.unwrap().revision, 0);
+}
+
+#[tokio::test]
+async fn a_remote_assistant_needs_consent_and_the_preview_is_what_is_sent() {
+    let script = Script::new(true, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup { core, project, .. } = setup(script.clone()).await;
+    assert_eq!(
+        core.generate_draft(project, brief()).await,
+        Err(ServiceError::ConsentRequired)
+    );
+    assert!(script.seen.lock().unwrap().is_empty());
+    let preview = core.preview_outbound(project, brief()).await.unwrap();
+    core.set_cloud_consent(true).await.unwrap();
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let sent = script.seen.lock().unwrap()[0].messages.clone();
+    assert_eq!(sent, [ChatMessage::User(preview)]);
+}
+
+#[tokio::test]
+async fn cancelling_stops_a_draft_and_an_export_within_a_second() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let draft = core.generate_draft(project, brief()).await.unwrap();
+    let output = folder.path().join("out.mp4").to_string_lossy().into_owned();
+    let export = core.export(project, output).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    for job in [draft, export] {
+        core.cancel(job).await.unwrap();
+        let state = tokio::time::timeout(Duration::from_secs(1), finish(&core, job)).await;
+        assert_eq!(state.unwrap(), JobState::Cancelled);
+    }
+}
+
+#[tokio::test]
+async fn an_export_never_replaces_a_source_file() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let source = folder.path().join("talk.mp4");
+    let result = core
+        .export(project, source.to_string_lossy().into_owned())
+        .await;
+    assert!(matches!(result, Err(ServiceError::Invalid { .. })));
+}

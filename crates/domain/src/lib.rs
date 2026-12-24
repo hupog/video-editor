@@ -2,6 +2,9 @@ mod animated;
 mod edit;
 mod history;
 mod ids;
+mod media;
+mod ports;
+mod project;
 mod time;
 mod timeline;
 
@@ -9,6 +12,15 @@ pub use animated::{Animated, Easing, Keyframe};
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{AssetId, ClipId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId};
+pub use media::{
+    Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,
+};
+pub use ports::{
+    AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest, ExportRequest,
+    MediaAnalyzer, MediaError, MediaProbe, ProjectRepository, SettingsRepository, StorageError,
+    ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
+};
+pub use project::{Brief, DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, Marker, Sound, Timeline,

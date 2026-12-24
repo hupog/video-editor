@@ -1,0 +1,180 @@
+use crate::history::Revision;
+use crate::ids::{AssetId, ProjectId};
+use crate::media::{Analysis, Asset, MediaInfo};
+use crate::project::{DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
+use crate::timeline::Timeline;
+use async_trait::async_trait;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use thiserror::Error;
+
+#[derive(Clone, Debug, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("not found")]
+    NotFound,
+    #[error("the project changed since revision {0:?}")]
+    Stale(Revision),
+    #[error("stored data has unsupported version {0}")]
+    UnsupportedVersion(u32),
+    #[error("storage failed")]
+    Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+pub trait SettingsRepository: Send + Sync {
+    fn profile(&self) -> Result<Option<EditorialProfile>, StorageError>;
+    fn save_profile(&self, profile: &EditorialProfile) -> Result<(), StorageError>;
+    fn cloud_consent(&self) -> Result<bool, StorageError>;
+    fn set_cloud_consent(&self, granted: bool) -> Result<(), StorageError>;
+}
+
+pub trait ProjectRepository: Send + Sync {
+    fn create(&self, project: &Project, timeline: &Timeline) -> Result<(), StorageError>;
+    fn list(&self) -> Result<Vec<Project>, StorageError>;
+    fn load(&self, id: ProjectId) -> Result<StoredProject, StorageError>;
+    fn commit(
+        &self,
+        id: ProjectId,
+        expected: Revision,
+        timeline: &Timeline,
+        cursor: usize,
+        change: &HistoryChange,
+    ) -> Result<(), StorageError>;
+    fn add_asset(&self, project: ProjectId, asset: &Asset) -> Result<AssetId, StorageError>;
+    fn assets(&self, project: ProjectId) -> Result<Vec<Asset>, StorageError>;
+    fn save_analysis(&self, asset: AssetId, analysis: &Analysis) -> Result<(), StorageError>;
+    fn analysis(&self, asset: AssetId) -> Result<Option<Analysis>, StorageError>;
+    fn record_draft(&self, project: ProjectId, draft: &DraftRecord) -> Result<(), StorageError>;
+}
+
+#[derive(Debug, Error)]
+pub enum MediaError {
+    #[error("cancelled")]
+    Cancelled,
+    #[error("this file is not supported: {0}")]
+    Unsupported(String),
+    #[error("{context}")]
+    Failed {
+        context: String,
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
+
+pub trait MediaProbe: Send + Sync {
+    fn probe(&self, path: &Path) -> Result<MediaInfo, MediaError>;
+}
+
+pub trait MediaAnalyzer: Send + Sync {
+    fn analyze(
+        &self,
+        asset: &Asset,
+        cancel: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<Analysis, MediaError>;
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportRequest {
+    pub timeline: Arc<Timeline>,
+    pub assets: HashMap<AssetId, Asset>,
+    pub output: PathBuf,
+}
+
+pub trait VideoExporter: Send + Sync {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        cancel: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<(), MediaError>;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolSpec {
+    pub name: String,
+    pub description: String,
+    pub input_schema: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolResult {
+    pub call_id: String,
+    pub name: String,
+    pub content: String,
+    pub is_error: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Usage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssistantTurn {
+    pub calls: Vec<ToolCall>,
+    pub native: Value,
+    pub usage: Usage,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ChatMessage {
+    User(String),
+    Assistant(AssistantTurn),
+    ToolResults(Vec<ToolResult>),
+}
+
+#[derive(Clone, Debug)]
+pub struct ChatRequest {
+    pub system: String,
+    pub tools: Vec<ToolSpec>,
+    pub messages: Vec<ChatMessage>,
+}
+
+#[derive(Debug, Error)]
+pub enum AiError {
+    #[error("the provider rejected the credentials")]
+    Unauthorized,
+    #[error("the provider is busy")]
+    RateLimited { retry_after_ms: Option<u64> },
+    #[error("the provider cannot be reached")]
+    Unavailable,
+    #[error("the provider took too long")]
+    Timeout,
+    #[error("the model declined the request")]
+    Refused,
+    #[error("the reply was incomplete: {0}")]
+    Incomplete(String),
+    #[error("unexpected provider reply: {0}")]
+    Protocol(String),
+}
+
+#[async_trait]
+pub trait AiProvider: Send + Sync {
+    fn model(&self) -> &str;
+    fn is_remote(&self) -> bool;
+    async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError>;
+}
