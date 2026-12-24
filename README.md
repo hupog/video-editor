@@ -41,8 +41,9 @@ Todo son variables de entorno; `.env.example` las lista.
 | Q, W | recortar principio o final hasta el cabezal, cerrando hueco |
 | Supr, Mayús+Supr | borrar, borrar cerrando hueco |
 | Ctrl+Z, Ctrl+Mayús+Z | deshacer, rehacer |
-| Ctrl+C, Ctrl+V, Ctrl+A | copiar, pegar en el cabezal, seleccionar todo |
+| Ctrl+C, Ctrl+X, Ctrl+V | copiar, cortar, pegar en el cabezal |
+| Ctrl+D, Ctrl+A, Esc | duplicar, seleccionar todo, quitar la selección |
 | M, D | marcador, activar o desactivar clip |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
 
-**Con el ratón:** arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.
+**Con el ratón:** el clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.
