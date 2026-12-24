@@ -1,0 +1,538 @@
+use crate::animated::Animated;
+use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use thiserror::Error;
+
+const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Canvas {
+    pub width: u32,
+    pub height: u32,
+    pub frame_rate: FrameRate,
+}
+
+impl Canvas {
+    pub const VERTICAL: Self = Self {
+        width: 1080,
+        height: 1920,
+        frame_rate: FrameRate::FPS_30,
+    };
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Caption,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches that users toggle one by one"
+)]
+pub struct TrackState {
+    pub locked: bool,
+    pub muted: bool,
+    pub solo: bool,
+    pub hidden: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    #[default]
+    Cover,
+    Contain,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Transform {
+    pub fit: Fit,
+    pub x: Animated,
+    pub y: Animated,
+    pub scale: Animated,
+    pub rotation: Animated,
+    pub opacity: Animated,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            fit: Fit::Cover,
+            x: Animated::Fixed(0.0),
+            y: Animated::Fixed(0.0),
+            scale: Animated::Fixed(1.0),
+            rotation: Animated::Fixed(0.0),
+            opacity: Animated::Fixed(1.0),
+        }
+    }
+}
+
+impl Transform {
+    fn properties(&self) -> [&Animated; 5] {
+        [&self.x, &self.y, &self.scale, &self.rotation, &self.opacity]
+    }
+
+    fn properties_mut(&mut self) -> [&mut Animated; 5] {
+        [
+            &mut self.x,
+            &mut self.y,
+            &mut self.scale,
+            &mut self.rotation,
+            &mut self.opacity,
+        ]
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct ColorAdjust {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub temperature: f32,
+}
+
+impl Default for ColorAdjust {
+    fn default() -> Self {
+        Self {
+            exposure: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            temperature: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sound {
+    pub gain_db: Animated,
+    pub fade_in: TimeCode,
+    pub fade_out: TimeCode,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Self {
+            gain_db: Animated::Fixed(0.0),
+            fade_in: TimeCode::ZERO,
+            fade_out: TimeCode::ZERO,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionKind {
+    Dissolve,
+    FadeThroughBlack,
+    SlideLeft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Transition {
+    pub kind: TransitionKind,
+    pub duration: TimeCode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Word {
+    pub text: String,
+    pub start: TimeCode,
+    pub end: TimeCode,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Title {
+    pub text: String,
+    pub style: StyleId,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Asset {
+        asset_id: AssetId,
+        source_start: TimeCode,
+        speed: Speed,
+    },
+    Title {
+        title: Title,
+    },
+    Caption {
+        words: Vec<Word>,
+        style: StyleId,
+    },
+}
+
+impl Content {
+    fn fits(&self, kind: TrackKind) -> bool {
+        match self {
+            Self::Asset { .. } => matches!(kind, TrackKind::Video | TrackKind::Audio),
+            Self::Title { .. } => kind == TrackKind::Video,
+            Self::Caption { .. } => kind == TrackKind::Caption,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Clip {
+    pub id: ClipId,
+    pub start: TimeCode,
+    pub duration: TimeCode,
+    pub content: Content,
+    #[serde(default)]
+    pub link: Option<LinkId>,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub transform: Transform,
+    #[serde(default)]
+    pub color: ColorAdjust,
+    #[serde(default)]
+    pub sound: Sound,
+    #[serde(default)]
+    pub transition_in: Option<Transition>,
+}
+
+impl Clip {
+    pub fn new(id: ClipId, start: TimeCode, duration: TimeCode, content: Content) -> Self {
+        Self {
+            id,
+            start,
+            duration,
+            content,
+            link: None,
+            disabled: false,
+            transform: Transform::default(),
+            color: ColorAdjust::default(),
+            sound: Sound::default(),
+            transition_in: None,
+        }
+    }
+
+    pub fn end(&self) -> TimeCode {
+        self.start + self.duration
+    }
+
+    pub fn source_range(&self) -> Option<TimeRange> {
+        let Content::Asset {
+            source_start,
+            speed,
+            ..
+        } = &self.content
+        else {
+            return None;
+        };
+        let length = speed.timeline_to_source(self.duration);
+        TimeRange::new(*source_start, *source_start + length).ok()
+    }
+
+    pub(crate) fn trim_start(&mut self, delta: TimeCode) {
+        self.start += delta;
+        self.duration = self.duration - delta;
+        match &mut self.content {
+            Content::Asset {
+                source_start,
+                speed,
+                ..
+            } => *source_start += speed.timeline_to_source(delta),
+            Content::Title { .. } => {}
+            Content::Caption { words, .. } => {
+                for word in words.iter_mut() {
+                    word.start = (word.start - delta).max(TimeCode::ZERO);
+                    word.end = word.end - delta;
+                }
+                words.retain(|word| word.end > word.start);
+            }
+        }
+        for property in self.transform.properties_mut() {
+            property.shift(-delta);
+        }
+        self.sound.gain_db.shift(-delta);
+    }
+
+    pub(crate) fn trim_end(&mut self, delta: TimeCode) {
+        self.duration += delta;
+        if let Content::Caption { words, .. } = &mut self.content {
+            for word in words.iter_mut() {
+                word.end = word.end.min(self.duration);
+            }
+            words.retain(|word| word.end > word.start);
+        }
+    }
+
+    fn has_valid_values(&self) -> bool {
+        let color = &self.color;
+        self.transform
+            .properties()
+            .into_iter()
+            .chain([&self.sound.gain_db])
+            .all(Animated::is_valid)
+            && [
+                color.exposure,
+                color.contrast,
+                color.saturation,
+                color.temperature,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+            && !self.sound.fade_in.is_negative()
+            && !self.sound.fade_out.is_negative()
+            && self
+                .transition_in
+                .is_none_or(|transition| transition.duration > TimeCode::ZERO)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Track {
+    pub id: TrackId,
+    pub kind: TrackKind,
+    pub name: String,
+    #[serde(default)]
+    pub state: TrackState,
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn new(id: TrackId, kind: TrackKind, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            kind,
+            name: name.into(),
+            state: TrackState::default(),
+            clips: Vec::new(),
+        }
+    }
+
+    pub fn end(&self) -> TimeCode {
+        self.clips.last().map_or(TimeCode::ZERO, Clip::end)
+    }
+
+    pub fn clip_at(&self, at: TimeCode) -> Option<&Clip> {
+        let next = self.clips.partition_point(|clip| clip.start <= at);
+        self.clips
+            .get(next.checked_sub(1)?)
+            .filter(|clip| at < clip.end())
+    }
+
+    pub(crate) fn sort(&mut self) {
+        self.clips.sort_by_key(|clip| (clip.start, clip.id));
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Marker {
+    pub id: MarkerId,
+    pub at: TimeCode,
+    pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AssetFacts {
+    pub duration: Option<TimeCode>,
+    pub has_video: bool,
+    pub has_audio: bool,
+}
+
+pub type AssetCatalog = HashMap<AssetId, AssetFacts>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum Violation {
+    #[error("track {track} has overlapping clips {first} and {second}")]
+    Overlap {
+        track: TrackId,
+        first: ClipId,
+        second: ClipId,
+    },
+    #[error("clip {0} starts before zero")]
+    NegativeStart(ClipId),
+    #[error("clip {0} has no duration")]
+    EmptyClip(ClipId),
+    #[error("clip {0} does not belong in this kind of track")]
+    WrongTrackKind(ClipId),
+    #[error("clip {0} uses an unknown asset")]
+    UnknownAsset(ClipId),
+    #[error("clip {0} reads outside its source media")]
+    OutsideSource(ClipId),
+    #[error("clip {0} has an invalid value")]
+    InvalidValue(ClipId),
+    #[error("identifier {0} is used more than once")]
+    Duplicate(uuid::Uuid),
+    #[error("the canvas must have an even, non-zero size of at most 8192 pixels")]
+    InvalidCanvas,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "RawTimeline")]
+pub struct Timeline {
+    pub(crate) id: SequenceId,
+    pub(crate) canvas: Canvas,
+    pub(crate) tracks: Vec<Track>,
+    pub(crate) markers: Vec<Marker>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RawTimeline {
+    id: SequenceId,
+    canvas: Canvas,
+    tracks: Vec<Track>,
+    #[serde(default)]
+    markers: Vec<Marker>,
+}
+
+impl TryFrom<RawTimeline> for Timeline {
+    type Error = Violation;
+
+    fn try_from(raw: RawTimeline) -> Result<Self, Violation> {
+        let mut timeline = Self {
+            id: raw.id,
+            canvas: raw.canvas,
+            tracks: raw.tracks,
+            markers: raw.markers,
+        };
+        timeline.normalize();
+        timeline.validate_structure()?;
+        Ok(timeline)
+    }
+}
+
+impl Timeline {
+    pub fn new(id: SequenceId, canvas: Canvas) -> Result<Self, Violation> {
+        let timeline = Self {
+            id,
+            canvas,
+            tracks: Vec::new(),
+            markers: Vec::new(),
+        };
+        timeline.validate_structure()?;
+        Ok(timeline)
+    }
+
+    pub const fn id(&self) -> SequenceId {
+        self.id
+    }
+
+    pub const fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    pub fn markers(&self) -> &[Marker] {
+        &self.markers
+    }
+
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|track| track.id == id)
+    }
+
+    pub fn clips(&self) -> impl Iterator<Item = (&Track, &Clip)> {
+        self.tracks
+            .iter()
+            .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+    }
+
+    pub fn clip(&self, id: ClipId) -> Option<(&Track, &Clip)> {
+        self.clips().find(|(_, clip)| clip.id == id)
+    }
+
+    pub fn duration(&self) -> TimeCode {
+        self.tracks
+            .iter()
+            .map(Track::end)
+            .max()
+            .unwrap_or(TimeCode::ZERO)
+    }
+
+    pub(crate) fn normalize(&mut self) {
+        for track in &mut self.tracks {
+            track.sort();
+        }
+        self.markers.sort_by_key(|marker| (marker.at, marker.id));
+    }
+
+    pub fn validate(&self, assets: &AssetCatalog) -> Result<(), Violation> {
+        self.validate_structure()?;
+        for (track, clip) in self.clips() {
+            let Content::Asset { asset_id, .. } = &clip.content else {
+                continue;
+            };
+            let facts = assets
+                .get(asset_id)
+                .ok_or(Violation::UnknownAsset(clip.id))?;
+            let has_media = match track.kind {
+                TrackKind::Video => facts.has_video,
+                TrackKind::Audio => facts.has_audio,
+                TrackKind::Caption => false,
+            };
+            if !has_media {
+                return Err(Violation::WrongTrackKind(clip.id));
+            }
+            let source = clip.source_range().ok_or(Violation::EmptyClip(clip.id))?;
+            let past_the_end = facts
+                .duration
+                .is_some_and(|duration| source.end() > duration + SOURCE_TOLERANCE);
+            if source.start().is_negative() || past_the_end {
+                return Err(Violation::OutsideSource(clip.id));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_structure(&self) -> Result<(), Violation> {
+        let Canvas { width, height, .. } = self.canvas;
+        let valid_side = |side: u32| (2..=8192).contains(&side) && side.is_multiple_of(2);
+        if !valid_side(width) || !valid_side(height) {
+            return Err(Violation::InvalidCanvas);
+        }
+        let mut seen = HashSet::new();
+        for track in &self.tracks {
+            if !seen.insert(*track.id.as_uuid()) {
+                return Err(Violation::Duplicate(*track.id.as_uuid()));
+            }
+            for clip in &track.clips {
+                if !seen.insert(*clip.id.as_uuid()) {
+                    return Err(Violation::Duplicate(*clip.id.as_uuid()));
+                }
+                validate_clip(track.kind, clip)?;
+            }
+            for pair in track.clips.windows(2) {
+                if pair[1].start < pair[0].end() {
+                    return Err(Violation::Overlap {
+                        track: track.id,
+                        first: pair[0].id,
+                        second: pair[1].id,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_clip(kind: TrackKind, clip: &Clip) -> Result<(), Violation> {
+    if clip.start.is_negative() {
+        return Err(Violation::NegativeStart(clip.id));
+    }
+    if clip.duration <= TimeCode::ZERO {
+        return Err(Violation::EmptyClip(clip.id));
+    }
+    if !clip.content.fits(kind) {
+        return Err(Violation::WrongTrackKind(clip.id));
+    }
+    if !clip.has_valid_values() {
+        return Err(Violation::InvalidValue(clip.id));
+    }
+    Ok(())
+}
