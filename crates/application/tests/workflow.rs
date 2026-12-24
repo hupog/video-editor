@@ -3,10 +3,10 @@
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AnalysisService, BriefDto, ClipDto, ClipKind, EventStream, ExportService,
-    IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto, MediaLibraryService,
-    PlaceMode, ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackType,
+    AiEditService, AnalysisService, BriefDto, ClipDto, ClipEdge, ClipKind, EventStream,
+    ExportService, IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto,
+    MediaLibraryService, PlaceMode, ProjectService, ServiceError, SettingsService,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
 };
 use domain::{
     AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
@@ -467,4 +467,30 @@ async fn a_video_can_be_edited_from_start_to_end_without_the_assistant() {
     );
     let undone = core.undo(project).await.unwrap();
     assert_eq!(undone.tracks, first.tracks);
+}
+
+#[tokio::test]
+async fn trimming_an_edge_shortens_picture_and_sound() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 5 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let trim = TimelineCommandDto::Trim {
+        clip: clips(&placed, TrackType::Video)[0].id,
+        edge: ClipEdge::End,
+        delta_ticks: -second,
+        style: TrimStyle::Normal,
+    };
+    let trimmed = core.apply(project, 1, vec![trim]).await.unwrap();
+    for kind in [TrackType::Video, TrackType::Audio] {
+        assert_eq!(clips(&trimmed, kind)[0].duration_ticks, 4 * second);
+    }
 }

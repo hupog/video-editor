@@ -71,6 +71,9 @@ pub(crate) fn quiet(_: &Theme, status: button::Status) -> button::Style {
 }
 
 pub(crate) fn chosen(theme: &Theme, status: button::Status) -> button::Style {
+    if matches!(status, button::Status::Disabled) {
+        return quiet(theme, status);
+    }
     button::Style {
         background: Some(ACCENT.into()),
         text_color: Color::WHITE,

@@ -79,6 +79,7 @@ pub(crate) struct Scene<'a> {
 #[derive(Debug, Default)]
 pub(crate) struct Pointer {
     drag: Option<Drag>,
+    last: Option<Point>,
     modifiers: Modifiers,
 }
 
@@ -798,11 +799,13 @@ impl canvas::Program<Gesture> for Scene<'_> {
             return None;
         };
         let inside = cursor.position_in(bounds);
-        let at = inside.or_else(|| {
-            let position = cursor.position()?;
-            pointer.drag.as_ref()?;
-            Some(Point::new(position.x - bounds.x, position.y - bounds.y))
-        })?;
+        let dragged = cursor
+            .position()
+            .map(|position| Point::new(position.x - bounds.x, position.y - bounds.y))
+            .or(pointer.last)
+            .filter(|_| pointer.drag.is_some());
+        let at = inside.or(dragged)?;
+        pointer.last = Some(at);
         match event {
             mouse::Event::ButtonPressed(mouse::Button::Left) if inside.is_some() => self
                 .press(pointer, at)
