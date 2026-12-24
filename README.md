@@ -27,7 +27,7 @@ Todo son variables de entorno; `.env.example` las lista.
 | `VIDEO_EDITOR_ASSISTANT_MODEL` | Modelo de IA | `claude-opus-5-6` o `gemma4:12b` |
 | `VIDEO_EDITOR_OLLAMA_URL` | Servidor de Ollama | `http://127.0.0.1:11434` |
 | `ANTHROPIC_API_KEY` | Clave, solo con `claude` | |
-| `VIDEO_EDITOR_LOG` | Nivel de registro | `error` |
+| `VIDEO_EDITOR_LOG` | Nivel de registro; el escritorio lo guarda en `editor.log`, en la carpeta de datos | `error` (órdenes), `warn` (escritorio) |
 
 ## Atajos
 

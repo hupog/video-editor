@@ -1054,7 +1054,9 @@ impl Editor {
                 Some(handle) => iced::widget::image(handle.clone()).width(84).into(),
                 None => Space::new().width(84).height(48).into(),
             };
-            let state = if asset.analyzed {
+            let state = if !asset.available {
+                language.pick("No se encuentra el archivo", "The file is missing")
+            } else if asset.analyzed {
                 language.pick("Analizado", "Analyzed")
             } else {
                 language.pick("Sin analizar", "Not analyzed")
@@ -1067,7 +1069,11 @@ impl Editor {
                         text(name).size(12),
                         text(format!("{length}  {state}"))
                             .size(11)
-                            .color(style::MUTED),
+                            .color(if asset.available {
+                                style::MUTED
+                            } else {
+                                style::PLAYHEAD
+                            }),
                         row![
                             small(
                                 language.pick("Insertar", "Insert"),

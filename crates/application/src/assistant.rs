@@ -8,6 +8,7 @@ use std::time::Duration;
 
 const MAX_ROUNDS: usize = 60;
 const MAX_CORRECTIONS: usize = 2;
+const MAX_REPEATS: usize = 8;
 const TIME_LIMIT: Duration = Duration::from_secs(180);
 const CANCEL_POLL: Duration = Duration::from_millis(100);
 
@@ -113,6 +114,7 @@ async fn converse(
     };
     let mut usage = Usage::default();
     let mut corrections = 0;
+    let mut repeats = 0;
     let mut last_error = String::from("too many steps");
     for round in 0..MAX_ROUNDS {
         let turn = provider
@@ -127,15 +129,18 @@ async fn converse(
         let mut results: Vec<ToolResult> = Vec::with_capacity(calls.len());
         for call in calls {
             let failed_before = results.iter().any(|result| result.is_error);
-            let outcome = if failed_before && call.name == "finish_draft" {
+            let finishes = call.name == "finish_draft";
+            let outcome = if failed_before && finishes {
                 Err("another call in this reply failed; correct it before finishing".into())
             } else {
                 drafting.call(&call.name, &call.input)
             };
+            tracing::trace!(round, tool = call.name, input = %call.input, ?outcome, "tool call");
             if let Err(error) = &outcome {
                 tracing::debug!(tool = call.name, error, "tool call rejected");
+                repeats += usize::from(*error == last_error);
                 last_error.clone_from(error);
-                needs_correction |= call.name == "finish_draft";
+                needs_correction |= finishes && !failed_before;
             }
             let is_error = outcome.is_err();
             results.push(ToolResult {
@@ -147,6 +152,9 @@ async fn converse(
         }
         if drafting.summary().is_some() {
             return Ok(usage);
+        }
+        if repeats > MAX_REPEATS {
+            break;
         }
         if needs_correction {
             corrections += 1;

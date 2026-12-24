@@ -8,6 +8,7 @@ use ffmpeg_next as ffmpeg;
 use std::path::Path;
 
 const DECODER_THREADS: usize = 4;
+const MAX_SIDE: u32 = 8192;
 const SEEK_AHEAD: TimeCode = TimeCode::from_millis(2000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -221,7 +222,8 @@ impl VideoReader {
             source,
             Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE
         );
-        let frame = if native {
+        let fits = frame.width().max(frame.height()) <= MAX_SIDE;
+        let frame = if native && fits {
             frame
         } else {
             convert(&frame, depth)?
@@ -243,20 +245,30 @@ fn convert(frame: &ffmpeg::frame::Video, depth: Depth) -> Result<ffmpeg::frame::
         Depth::Ten => Pixel::YUV420P10LE,
     };
     let (format, width, height) = (frame.format(), frame.width(), frame.height());
+    let (wide, high) = fitted(width, height);
     let convert = failed("convert the pixel format");
     let mut scaler = scaling::Context::get(
         format,
         width,
         height,
         target,
-        width,
-        height,
+        wide,
+        high,
         scaling::Flags::BILINEAR,
     )
     .map_err(&convert)?;
     let mut output = ffmpeg::frame::Video::empty();
     scaler.run(frame, &mut output).map_err(convert)?;
     Ok(output)
+}
+
+fn fitted(width: u32, height: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= MAX_SIDE {
+        return (width, height);
+    }
+    let scaled = |side: u32| (side.div_ceil(2) * MAX_SIDE / longest * 2).clamp(2, MAX_SIDE);
+    (scaled(width), scaled(height))
 }
 
 pub fn thumbnail(path: &Path, at: TimeCode, height: u32) -> Result<Thumbnail, MediaError> {

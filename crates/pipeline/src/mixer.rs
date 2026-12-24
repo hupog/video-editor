@@ -1,5 +1,5 @@
 use audio::{audible_clips, frames, limit, mix_clip};
-use domain::{Asset, AssetId, CancelFlag, Content, MediaError, TimeCode, Timeline};
+use domain::{Asset, AssetId, CancelFlag, Content, MediaError, TimeCode, TimeRange, Timeline};
 use media_io::{AudioFormat, read_audio};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -9,11 +9,36 @@ const FORMAT: AudioFormat = AudioFormat {
     channels: 2,
 };
 
-type Piece = (AssetId, TimeCode, TimeCode);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unreadable {
+    Fail,
+    Silence,
+}
+
+#[derive(Clone)]
+struct Piece {
+    asset: AssetId,
+    range: TimeRange,
+    samples: Arc<Vec<f32>>,
+}
+
+impl Piece {
+    fn covers(&self, asset: AssetId, range: TimeRange) -> bool {
+        self.asset == asset
+            && self.range.start() <= range.start()
+            && range.end() <= self.range.end()
+    }
+
+    fn from(&self, start: TimeCode) -> &[[f32; 2]] {
+        let samples = self.samples.as_chunks::<2>().0;
+        let skipped = frames(start - self.range.start());
+        samples.get(skipped..).unwrap_or_default()
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Mixer {
-    decoded: HashMap<Piece, Arc<Vec<f32>>>,
+    decoded: Vec<Piece>,
 }
 
 impl Mixer {
@@ -21,10 +46,11 @@ impl Mixer {
         &mut self,
         timeline: &Timeline,
         assets: &HashMap<AssetId, Asset>,
+        unreadable: Unreadable,
         cancel: &CancelFlag,
     ) -> Result<Vec<[f32; 2]>, MediaError> {
         let mut output = vec![[0.0; 2]; frames(timeline.duration())];
-        let mut used = HashMap::new();
+        let mut used: Vec<Piece> = Vec::new();
         for clip in audible_clips(timeline) {
             let (Content::Asset { asset_id, .. }, Some(range)) =
                 (&clip.content, clip.source_range())
@@ -34,16 +60,92 @@ impl Mixer {
             let Some(asset) = assets.get(asset_id) else {
                 continue;
             };
-            let piece = (*asset_id, range.start(), range.end());
-            let samples = match self.decoded.get(&piece).or_else(|| used.get(&piece)) {
-                Some(samples) => Arc::clone(samples),
-                None => Arc::new(read_audio(&asset.path, Some(range), FORMAT, cancel)?),
+            let known = |piece: &&Piece| piece.covers(*asset_id, range);
+            if let Some(piece) = used.iter().find(known) {
+                mix_clip(clip, piece.from(range.start()), &mut output);
+                continue;
+            }
+            let piece = if let Some(piece) = self.decoded.iter().find(known) {
+                piece.clone()
+            } else {
+                let samples = match read_audio(&asset.path, Some(range), FORMAT, cancel) {
+                    Ok(samples) => samples,
+                    Err(error) if unreadable == Unreadable::Silence => {
+                        tracing::warn!(%error, "a clip will be silent");
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
+                Piece {
+                    asset: *asset_id,
+                    range,
+                    samples: Arc::new(samples),
+                }
             };
-            mix_clip(clip, samples.as_chunks::<2>().0, &mut output);
-            used.insert(piece, samples);
+            mix_clip(clip, piece.from(range.start()), &mut output);
+            used.push(piece);
         }
         self.decoded = used;
         limit(&mut output);
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::{
+        Canvas, Clip, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed,
+        TrackId, TrackKind, apply,
+    };
+
+    #[test]
+    fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {
+        let id = AssetId::generate();
+        let second = TimeCode::from_millis(1000);
+        let asset = Asset {
+            id,
+            path: "missing.mp4".into(),
+            content_hash: String::new(),
+            info: MediaInfo {
+                kind: MediaKind::Audio,
+                duration: Some(second),
+                width: 0,
+                height: 0,
+                has_audio: true,
+                frame_rate: None,
+                is_hdr: false,
+                rotation_degrees: 0,
+            },
+        };
+        let track = TrackId::generate();
+        let content = Content::Asset {
+            asset_id: id,
+            source_start: TimeCode::ZERO,
+            speed: Speed::NORMAL,
+        };
+        let commands = [
+            EditCommand::AddTrack {
+                id: track,
+                kind: TrackKind::Audio,
+                name: "A1".into(),
+                index: 0,
+            },
+            EditCommand::AddClips {
+                clips: vec![(
+                    track,
+                    Clip::new(ClipId::generate(), TimeCode::ZERO, second, content),
+                )],
+                placement: Placement::Strict,
+            },
+        ];
+        let base = Timeline::new(SequenceId::generate(), Canvas::VERTICAL).unwrap();
+        let facts = HashMap::from([(id, asset.facts())]);
+        let timeline = apply(&base, &commands, &facts).unwrap();
+        let assets = HashMap::from([(id, asset)]);
+        let cancel = CancelFlag::default();
+        let mix = |unreadable| Mixer::default().mix(&timeline, &assets, unreadable, &cancel);
+        assert_eq!(mix(Unreadable::Silence).unwrap().len(), 48_000);
+        assert!(mix(Unreadable::Fail).is_err());
     }
 }

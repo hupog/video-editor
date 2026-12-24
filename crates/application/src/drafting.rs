@@ -12,6 +12,9 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 const TITLE_DURATION: TimeCode = TimeCode::from_millis(3000);
+const CHECK_CHANGE: &str = "\
+Not closed yet. This is the edit as it is now. Check only that the request was done. \
+If it was, call finish_draft now without touching anything else. If it was not, correct it and call finish_draft again.";
 const SHORTEST_CLIP: TimeCode = TimeCode::from_millis(400);
 const READ_BACK: &str = "\
 Not closed yet. This is what the viewer will hear, clip by clip. \
@@ -49,7 +52,9 @@ struct TrimClip {
 #[serde(deny_unknown_fields)]
 struct MoveClip {
     r#ref: String,
-    #[schemars(description = "Move before this clip. Use an empty string to move to the end.")]
+    #[schemars(
+        description = "The clip that will come right after it: the first clip of the order to become the first one. Use an empty string to move to the end."
+    )]
     before_ref: String,
 }
 
@@ -57,6 +62,12 @@ struct MoveClip {
 #[serde(deny_unknown_fields)]
 struct RemoveClip {
     r#ref: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RemoveTitle {
+    clip_ref: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -131,6 +142,7 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
         ),
         spec::<RemoveClip>("remove_clip", "Removes a clip and closes the gap."),
         spec::<AddTitle>("add_title", "Shows a title over the start of a clip."),
+        spec::<RemoveTitle>("remove_title", "Removes the titles shown over a clip."),
         spec::<SetCaptionStyle>(
             "set_caption_style",
             "Sets the caption style for the whole video.",
@@ -190,7 +202,7 @@ impl Drafting {
             captions: missing(),
             style: StyleId::new("block"),
             limits: brief.map(|brief| brief.duration),
-            read_back: brief.is_none(),
+            read_back: false,
             summary: None,
         };
         if brief.is_some() {
@@ -315,12 +327,20 @@ impl Drafting {
                 .map_or("?", |(name, _)| name.as_str());
             let _ = writeln!(
                 text,
-                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms",
+                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms, says: {}",
                 range.start().as_millis(),
                 range.end().as_millis(),
                 clip.start.as_millis(),
-                clip.end().as_millis()
+                clip.end().as_millis(),
+                self.spoken(clip)
             );
+            for id in self.titles_over(clip) {
+                if let Some((_, title)) = self.timeline.clip(id)
+                    && let Content::Title { title } = &title.content
+                {
+                    let _ = writeln!(text, "  title over {name}: {}", title.text);
+                }
+            }
         }
         text
     }
@@ -353,6 +373,18 @@ impl Drafting {
                 Ok(self.status())
             }
             "add_title" => self.add_title(&parse(input)?),
+            "remove_title" => {
+                let request: RemoveTitle = parse(input)?;
+                let clips = self.titles_over(&self.find(&request.clip_ref)?);
+                if clips.is_empty() {
+                    return Err(format!("clip {} has no title", request.clip_ref));
+                }
+                self.edit(vec![EditCommand::RemoveClips {
+                    clips,
+                    ripple: false,
+                }])?;
+                Ok("ok".into())
+            }
             "set_caption_style" => {
                 let request: SetCaptionStyle = parse(input)?;
                 self.style = StyleId::new(match request.style {
@@ -421,7 +453,7 @@ impl Drafting {
         );
         if let Some(name) = self.clip_saying(&spoken) {
             return Err(format!(
-                "clip {name} already says the same, choose other material"
+                "not added: clip {name} already says the same; choose other material or call finish_draft"
             ));
         }
         let at = self.main_end();
@@ -752,6 +784,7 @@ impl Drafting {
 
     fn reorder(&mut self, moved: ClipId, before: Option<ClipId>) -> Result<(), String> {
         let main = self.timeline.track(self.main).ok_or("no main track")?;
+        let first = main.clips.first().ok_or("the timeline is empty")?.id;
         let mut previous_end = TimeCode::ZERO;
         let mut blocks: Vec<_> = main
             .clips
@@ -785,7 +818,11 @@ impl Drafting {
             }
         }
         if clips.is_empty() {
-            return Ok(());
+            return Err(format!(
+                "nothing changed: {}. If this is the requested order, call finish_draft now. To make a clip the first one, use before_ref {}",
+                self.status().trim_start_matches("ok, "),
+                self.name_of(first)
+            ));
         }
         self.edit(vec![
             EditCommand::RemoveClips {
@@ -844,7 +881,11 @@ impl Drafting {
         }
         if !self.read_back {
             self.read_back = true;
-            return Ok(format!("{READ_BACK}\n{}", self.script()));
+            return Ok(if self.limits.is_some() {
+                format!("{READ_BACK}\n{}", self.script())
+            } else {
+                format!("{CHECK_CHANGE}\n{}", self.describe_timeline())
+            });
         }
         self.summary = Some(request.summary);
         Ok("ok".into())

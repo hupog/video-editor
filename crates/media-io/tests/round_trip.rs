@@ -112,3 +112,15 @@ fn a_text_file_is_reported_as_unsupported() {
     ));
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn an_enormous_photo_is_reduced_to_what_the_gpu_accepts() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("panorama.ppm");
+    let mut data = b"P6\n12000 300\n255\n".to_vec();
+    data.resize(data.len() + 12_000 * 300 * 3, 200);
+    std::fs::write(&path, data).unwrap();
+    let mut reader = media_io::VideoReader::open(&path).unwrap();
+    let picture = reader.picture_at(TimeCode::ZERO).unwrap().unwrap();
+    assert_eq!((picture.width(), picture.height()), (8192, 204));
+}

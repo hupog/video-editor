@@ -10,16 +10,16 @@ Detalle en `plan-spike.md`. **Salida:** decisión sobre Iced y sobre el LLM loca
 ## 1a. Flujo completo por CLI
 Crear proyecto, importar, transcribir, detectar silencios y escenas, brief escrito, borrador con Claude y exportación 9:16 con subtítulos.
 
-- [ ] Un solo comando genera un MP4 1080×1920 reproducible a partir de 5 min de material.
-- [ ] De "Generar" a borrador: < 60 s en p90, con 10 ejecuciones en el sobremesa.
-- [ ] Al menos 9 de 10 briefs del conjunto de prueba producen un timeline válido con 2 correcciones como máximo.
-- [ ] Desfase de audio y vídeo en el MP4 ≤ 40 ms.
-- [ ] Material de iPhone con rotación, HDR y frecuencia variable se exporta bien.
-- [ ] Aplicar y deshacer cualquier secuencia de comandos devuelve el estado inicial (`proptest`).
-- [ ] Matar el proceso durante una edición no pierde cambios confirmados.
-- [ ] Cancelar cualquier trabajo surte efecto en < 1 s y no deja ficheros parciales.
-- [ ] `cargo xtask arch` falla si se añade una dependencia prohibida.
-- [ ] La suite de conformidad pasa en el núcleo y en los dobles.
+- [x] Un solo comando genera un MP4 1080×1920 reproducible a partir de 5 min de material.
+- [x] De "Generar" a borrador: < 60 s en p90, con 10 ejecuciones en el sobremesa. (24-12-2026, gemma4:12b local: 11–18 s.)
+- [x] Al menos 9 de 10 briefs del conjunto de prueba producen un timeline válido con 2 correcciones como máximo. (24-12-2026: 9 de 10.)
+- [x] Desfase de audio y vídeo en el MP4 ≤ 40 ms.
+- [ ] Material de iPhone con rotación, HDR y frecuencia variable se exporta bien. (Comprobado solo con vídeos sintéticos; falta material real.)
+- [x] Aplicar y deshacer cualquier secuencia de comandos devuelve el estado inicial (`proptest`).
+- [x] Matar el proceso durante una edición no pierde cambios confirmados.
+- [x] Cancelar cualquier trabajo surte efecto en < 1 s y no deja ficheros parciales.
+- [x] `cargo xtask arch` falla si se añade una dependencia prohibida.
+- [x] La suite de conformidad pasa en el núcleo y en los dobles.
 
 ## 1b. Interfaz
 Onboarding, proyectos, importación con diálogo y arrastre, progreso, brief, visor, refinado por chat, seguimiento de caras y exportación.
@@ -45,7 +45,7 @@ Primera versión del editor profesional, además de dictado local e instalador d
 - [ ] Un vídeo se puede montar de principio a fin sin usar la IA.
 - [ ] Timeline de 500 clips con p95 ≤ 16,6 ms, también al arrastrar.
 - [ ] Tres pistas de vídeo 1080p simultáneas se reproducen sin perder más del 1 % de fotogramas.
-- [ ] Deshacer sin límite, también tras reiniciar.
+- [x] Deshacer sin límite, también tras reiniciar.
 - [ ] Dictado transcrito localmente y editable antes de enviarlo.
 - [ ] El instalador funciona en un Windows limpio, sin herramientas de desarrollo.
 - [ ] El instalador incluye las licencias de terceros.

@@ -1,4 +1,4 @@
-use crate::mixer::Mixer;
+use crate::mixer::{Mixer, Unreadable};
 use crate::painter::{Painter, graphics};
 use audio::frames;
 use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
@@ -23,7 +23,8 @@ impl VideoExporter for GpuExporter {
         let canvas = *request.timeline.canvas();
         let rate = canvas.frame_rate;
         let total = rate.nearest_frame(request.timeline.duration()).max(1);
-        let sound = Mixer::default().mix(&request.timeline, &request.assets, cancel)?;
+        let sound =
+            Mixer::default().mix(&request.timeline, &request.assets, Unreadable::Fail, cancel)?;
         let mixed = started.elapsed();
         let mut writer = Mp4Writer::create(
             &request.output,

@@ -5,6 +5,7 @@ use domain::{StyleId, TimeCode, Title, Word};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+const MAX_ROWS: usize = 8192;
 const FONT: &[u8] = include_bytes!("../fonts/Poppins-Bold.ttf");
 const WHITE: Color = Color::rgb(255, 255, 255);
 const ACCENT: Color = Color::rgb(255, 213, 46);
@@ -163,7 +164,7 @@ impl TextEngine {
             .map(|run| run.line_top + run.line_height)
             .fold(1.0, f32::max);
         let columns = width as usize + outline * 2;
-        let rows = bottom.ceil() as usize + outline * 2;
+        let rows = (bottom.ceil() as usize + outline * 2).min(MAX_ROWS);
         let mut fill = vec![[0_u8; 4]; columns * rows];
         buffer.draw(
             &mut self.fonts,

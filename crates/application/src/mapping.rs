@@ -107,6 +107,7 @@ pub(crate) fn asset(asset: &Asset, analyzed: bool) -> AssetDto {
         has_video: asset.info.kind != MediaKind::Audio,
         has_audio: asset.info.has_audio,
         analyzed,
+        available: asset.path.is_file(),
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::mixer::Mixer;
+use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use audio::AudioOutput;
 use domain::{
@@ -127,7 +127,12 @@ fn mix_requests(requests: &Receiver<Request>, results: &Sender<Command>) {
             request = newer;
         }
         let (generation, timeline, assets) = request;
-        match mixer.mix(&timeline, &assets, &CancelFlag::default()) {
+        match mixer.mix(
+            &timeline,
+            &assets,
+            Unreadable::Silence,
+            &CancelFlag::default(),
+        ) {
             Ok(mix) => {
                 if results.send(Command::Mixed(generation, mix)).is_err() {
                     return;
@@ -165,7 +170,7 @@ impl Engine {
                         self.handle(command);
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Timeout) => self.output.release_old_mixes(),
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.present();
@@ -203,7 +208,14 @@ impl Engine {
                 self.playing = true;
                 self.output.set_playing(true);
             }
-            Command::Pause => self.pause_at(time(self.output.position_ns(0))),
+            Command::Pause => {
+                let now = time(self.output.position_ns(0));
+                let shown = self.scene.as_ref().map_or(now, |(timeline, _)| {
+                    let frame = timeline.canvas().frame_rate.snap(now);
+                    frame.min(timeline.duration())
+                });
+                self.pause_at(shown);
+            }
             Command::Seek(to) => {
                 self.output.seek_ns(nanos(to));
                 self.drawn = None;

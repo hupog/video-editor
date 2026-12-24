@@ -11,6 +11,10 @@ pub struct ProjectSummary {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact about the file"
+)]
 pub struct AssetDto {
     pub id: Uuid,
     pub path: String,
@@ -20,6 +24,7 @@ pub struct AssetDto {
     pub has_video: bool,
     pub has_audio: bool,
     pub analyzed: bool,
+    pub available: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

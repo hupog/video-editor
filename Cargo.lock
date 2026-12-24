@@ -2975,7 +2975,6 @@ name = "media-analysis"
 version = "0.1.0"
 dependencies = [
  "domain",
- "tracing",
  "whisper-rs",
 ]
 
@@ -2985,6 +2984,7 @@ version = "0.1.0"
 dependencies = [
  "domain",
  "ffmpeg-next",
+ "tempfile",
  "tracing",
 ]
 

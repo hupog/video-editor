@@ -66,9 +66,12 @@ impl AudioOutput {
 
     pub fn set_mix(&mut self, mix: Vec<[f32; 2]>) {
         let old = self.shared.mix.swap(Arc::new(mix));
+        self.retired.push((Instant::now(), old));
+    }
+
+    pub fn release_old_mixes(&mut self) {
         self.retired
             .retain(|(since, _)| since.elapsed() < RETIRE_AFTER);
-        self.retired.push((Instant::now(), old));
     }
 
     pub fn set_playing(&self, playing: bool) {

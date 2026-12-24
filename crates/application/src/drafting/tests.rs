@@ -168,8 +168,13 @@ fn a_new_draft_is_read_back_once_before_it_closes() {
     assert_eq!(draft.summary(), Some("Listo"));
 
     let mut refined = drafting_on(&draft.timeline, asset, None);
+    let edit = refined.call("finish_draft", &finish).unwrap();
+    assert!(edit.contains("c1: asset a1"), "{edit}");
     refined.call("finish_draft", &finish).unwrap();
     assert_eq!(refined.summary(), Some("Listo"));
+    let same = json!({"ref": "c2", "before_ref": ""});
+    let error = refined.call("move_clip", &same).unwrap_err();
+    assert!(error.contains("before_ref c1"), "{error}");
 }
 
 #[test]
@@ -319,4 +324,21 @@ fn the_file_name_works_as_a_reference() {
     let input =
         json!({"ref": "c1", "asset_ref": "talk.mp4", "source_in_ms": 0, "source_out_ms": 3000});
     draft.call("add_clip", &input).unwrap();
+}
+
+#[test]
+fn a_change_can_see_and_remove_a_title() {
+    let asset = AssetId::generate();
+    let mut first = drafting_on(&base(), asset, Some(&brief()));
+    add(&mut first, "c1", 0, 6000);
+    let title = json!({"clip_ref": "c1", "text": "Oferta"});
+    first.call("add_title", &title).unwrap();
+    let mut refined = drafting_on(&first.timeline, asset, None);
+    let shown = refined.describe_timeline();
+    assert!(shown.contains("says: w0 w1"), "{shown}");
+    assert!(shown.contains("title over c1: Oferta"), "{shown}");
+    let clip = json!({"clip_ref": "c1"});
+    refined.call("remove_title", &clip).unwrap();
+    assert!(!refined.describe_timeline().contains("Oferta"));
+    assert!(refined.call("remove_title", &clip).is_err());
 }

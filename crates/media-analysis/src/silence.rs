@@ -74,6 +74,6 @@ mod tests {
 
     #[test]
     fn nothing_is_found_without_sound() {
-        assert!(silences(&[]).is_empty());
+        assert_eq!(silences(&[]), []);
     }
 }
