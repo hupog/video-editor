@@ -77,16 +77,16 @@ impl VideoExporter for GpuExporter {
                 }
                 Ok(writer)
             });
-            let mut painted = Ok(());
+            let mut outcome = Ok(());
             for index in 0..total {
                 if cancel.is_cancelled() {
-                    painted = Err(MediaError::Cancelled);
+                    outcome = Err(MediaError::Cancelled);
                     break;
                 }
                 let frame = match painter.paint(rate.time_of_frame(index)) {
                     Ok(frame) => frame,
                     Err(error) => {
-                        painted = Err(error);
+                        outcome = Err(error);
                         break;
                     }
                 };
@@ -102,7 +102,7 @@ impl VideoExporter for GpuExporter {
                     source: "the encoding thread stopped unexpectedly".into(),
                 })
             });
-            painted?;
+            outcome?;
             let writer = writer?;
             let encoder = writer.encoder_name();
             writer.finish()?;
@@ -172,12 +172,11 @@ impl Painter<'_> {
             .iter()
             .zip(&texts)
             .filter_map(|(layer, text)| {
-                let pixels = match text {
-                    Some(image) => Pixels::Text(image),
-                    None => {
-                        let reader = self.readers.get(&layer.clip)?;
-                        Pixels::Video(planes(reader.current()?, reader.rotation()))
-                    }
+                let pixels = if let Some(image) = text {
+                    Pixels::Text(image)
+                } else {
+                    let reader = self.readers.get(&layer.clip)?;
+                    Pixels::Video(planes(reader.current()?, reader.rotation()))
                 };
                 Some(drawing(layer, pixels))
             })

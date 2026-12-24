@@ -1984,6 +1984,7 @@ dependencies = [
  "media-analysis",
  "media-io",
  "render",
+ "tempfile",
  "tracing",
 ]
 
