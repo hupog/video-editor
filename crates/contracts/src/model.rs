@@ -44,17 +44,22 @@ pub struct BriefDto {
     pub max_seconds: u32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AiRequestDto {
+    Draft { brief: BriefDto },
+    Change { request: String },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorialProfileDto {
-    pub role: String,
-    pub purposes: Vec<String>,
-    pub audience: String,
-    pub tone: String,
-    pub language: String,
-    pub caption_style: String,
-    pub pace: String,
-    pub calls_to_action: Vec<String>,
+    pub content_types: Vec<String>,
+    pub audiences: Vec<String>,
+    pub goals: Vec<String>,
+    pub contexts: Vec<String>,
+    pub tones: Vec<String>,
+    pub notes: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -247,7 +252,7 @@ pub enum TimelineCommandDto {
         duration_ticks: i64,
     },
     PasteClips {
-        clips: Vec<Uuid>,
+        content: String,
         at_ticks: i64,
         mode: PlaceMode,
     },
@@ -285,6 +290,9 @@ pub enum TimelineCommandDto {
     SetDisabled {
         clips: Vec<Uuid>,
         disabled: bool,
+    },
+    Link {
+        clips: Vec<Uuid>,
     },
     Unlink {
         clips: Vec<Uuid>,

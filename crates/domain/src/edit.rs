@@ -203,8 +203,9 @@ impl Timeline {
             EditCommand::AddClips { clips, placement } => self.place(clips.clone(), *placement),
             EditCommand::RemoveClips { clips, ripple } => self.remove(clips, *ripple),
             EditCommand::Split { clip, at } => {
+                let used = self.used();
                 for id in self.linked(&[*clip])? {
-                    self.split(id, *at)?;
+                    self.split(id, *at, &used)?;
                 }
                 Ok(())
             }
@@ -369,14 +370,43 @@ impl Timeline {
             self.split_unlocked(start)?;
             self.shift_from(start, end - start);
         }
+        let used = self.used();
+        let mut divided = Vec::new();
         for (track, clip) in clips {
             let track = self.unlocked_track(track)?;
             if placement == Placement::Overwrite {
-                carve(track, clip.start, clip.end())?;
+                divided.extend(carve(track, clip.start, clip.end(), &used)?);
             }
             track.clips.push(clip);
         }
+        self.unlink_uneven(&divided);
         Ok(())
+    }
+
+    fn used(&self) -> Used {
+        Used {
+            clips: self.clips().map(|(_, clip)| clip.id).collect(),
+            links: self.clips().filter_map(|(_, clip)| clip.link).collect(),
+        }
+    }
+
+    fn unlink_uneven(&mut self, divided: &[(LinkId, LinkId)]) {
+        for (left, right) in divided {
+            let tracks = |link: LinkId| -> HashSet<TrackId> {
+                self.clips()
+                    .filter(|(_, clip)| clip.link == Some(link))
+                    .map(|(track, _)| track.id)
+                    .collect()
+            };
+            if tracks(*left) == tracks(*right) {
+                continue;
+            }
+            for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+                if clip.link == Some(*left) || clip.link == Some(*right) {
+                    clip.link = None;
+                }
+            }
+        }
     }
 
     fn remove(&mut self, ids: &[ClipId], ripple: bool) -> Outcome {
@@ -402,12 +432,20 @@ impl Timeline {
     }
 
     fn collapse(&mut self, start: TimeCode, end: TimeCode) -> Outcome {
+        self.carve_captions(start, end, &[])?;
+        self.shift_from(end, start - end);
+        Ok(())
+    }
+
+    fn carve_captions(&mut self, start: TimeCode, end: TimeCode, except: &[ClipId]) -> Outcome {
+        let used = self.used();
         for track in self.unlocked_tracks() {
-            if track.kind == TrackKind::Caption {
-                carve(track, start, end)?;
+            if track.kind == TrackKind::Caption
+                && !track.clips.iter().any(|clip| except.contains(&clip.id))
+            {
+                carve(track, start, end, &used)?;
             }
         }
-        self.shift_from(end, start - end);
         Ok(())
     }
 
@@ -422,7 +460,7 @@ impl Timeline {
         }
     }
 
-    fn split(&mut self, id: ClipId, at: TimeCode) -> Outcome {
+    fn split(&mut self, id: ClipId, at: TimeCode, used: &Used) -> Outcome {
         let (track, _) = self.locate(id)?;
         let track = self.unlocked_track(track)?;
         let clip = track
@@ -430,17 +468,18 @@ impl Timeline {
             .iter_mut()
             .find(|clip| clip.id == id)
             .ok_or(EditError::UnknownClip(id))?;
-        let right = split_clip(clip, at)?;
+        let right = split_clip(clip, at, used)?;
         track.clips.push(right);
         Ok(())
     }
 
     fn split_unlocked(&mut self, at: TimeCode) -> Outcome {
+        let used = self.used();
         for track in self.unlocked_tracks() {
             let mut added = Vec::new();
             for clip in &mut track.clips {
                 if clip.start < at && at < clip.end() {
-                    added.push(split_clip(clip, at)?);
+                    added.push(split_clip(clip, at, &used)?);
                 }
             }
             track.clips.extend(added);
@@ -474,25 +513,37 @@ impl Timeline {
                 (Edge::Start, _) => clip.trim_start(delta),
             }
         }
-        if mode == TrimMode::Ripple {
-            let shift = match edge {
-                Edge::Start => -delta,
-                Edge::End => delta,
-            };
-            self.ripple_shift(ripple_from, shift, &ids)?;
+        match (mode, edge) {
+            (TrimMode::Ripple, Edge::Start) => self.ripple_start(boundary, delta, &ids),
+            (TrimMode::Ripple, Edge::End) => self.ripple_end(ripple_from, delta, &ids),
+            _ => Ok(()),
+        }
+    }
+
+    fn ripple_start(&mut self, start: TimeCode, delta: TimeCode, trimmed: &[ClipId]) -> Outcome {
+        let from = start + delta.max(TimeCode::ZERO);
+        if delta > TimeCode::ZERO {
+            self.carve_captions(start, from, trimmed)?;
+        }
+        for track in self.unlocked_tracks() {
+            let captions = track.kind == TrackKind::Caption;
+            for clip in &mut track.clips {
+                let follows =
+                    clip.start > from || clip.start == from && (captions || delta > TimeCode::ZERO);
+                if follows && !trimmed.contains(&clip.id) {
+                    clip.start = clip.start - delta;
+                }
+            }
+        }
+        for marker in self.markers.iter_mut().filter(|marker| marker.at >= from) {
+            marker.at = marker.at - delta;
         }
         Ok(())
     }
 
-    fn ripple_shift(&mut self, from: TimeCode, shift: TimeCode, except: &[ClipId]) -> Outcome {
+    fn ripple_end(&mut self, from: TimeCode, shift: TimeCode, trimmed: &[ClipId]) -> Outcome {
         if shift.is_negative() {
-            for track in self.unlocked_tracks() {
-                if track.kind == TrackKind::Caption
-                    && !track.clips.iter().any(|clip| except.contains(&clip.id))
-                {
-                    carve(track, from + shift, from)?;
-                }
-            }
+            self.carve_captions(from + shift, from, trimmed)?;
         }
         self.shift_from(from, shift);
         Ok(())
@@ -590,7 +641,10 @@ impl Timeline {
 
     fn set_speed(&mut self, id: ClipId, speed: Speed, ripple: bool) -> Outcome {
         let ids = self.linked(&[id])?;
-        let before = self.locate(id)?.1.end();
+        let (start, before) = {
+            let (_, clip) = self.locate(id)?;
+            (clip.start, clip.end())
+        };
         for id in &ids {
             let clip = self.clip_mut(*id)?;
             let Content::Asset { speed: current, .. } = &mut clip.content else {
@@ -600,22 +654,87 @@ impl Timeline {
             *current = speed;
             clip.duration = speed.source_to_timeline(source);
         }
+        let after = self.locate(id)?.1.end();
+        if self.speaks(&ids) {
+            self.rescale_captions(start, before, after);
+        }
         if ripple {
-            let shift = self.locate(id)?.1.end() - before;
-            self.ripple_shift(before, shift, &ids)?;
+            self.shift_from(before, after - before);
         }
         Ok(())
     }
+
+    fn speaks(&self, ids: &[ClipId]) -> bool {
+        let on = |kind| {
+            self.clips()
+                .any(|(track, clip)| track.kind == kind && ids.contains(&clip.id))
+        };
+        on(TrackKind::Video) && on(TrackKind::Audio)
+    }
+
+    fn rescale_captions(&mut self, start: TimeCode, before: TimeCode, after: TimeCode) {
+        let (old, new) = ((before - start).ticks(), (after - start).ticks());
+        let scaled = |at: TimeCode| {
+            if at <= start {
+                return at;
+            }
+            if at >= before {
+                return at + (after - before);
+            }
+            start + (at - start).scaled(new, old)
+        };
+        for track in self.unlocked_tracks() {
+            if track.kind != TrackKind::Caption {
+                continue;
+            }
+            for clip in track.clips.iter_mut().filter(|clip| clip.start < before) {
+                let origin = clip.start;
+                let end = scaled(clip.end());
+                clip.start = scaled(origin);
+                clip.duration = end - clip.start;
+                if let Content::Caption { words, .. } = &mut clip.content {
+                    for word in words {
+                        word.start = scaled(origin + word.start) - clip.start;
+                        word.end = scaled(origin + word.end) - clip.start;
+                    }
+                }
+            }
+        }
+    }
 }
 
-fn split_clip(clip: &mut Clip, at: TimeCode) -> Result<Clip, EditError> {
+#[derive(Debug, Default)]
+struct Used {
+    clips: HashSet<ClipId>,
+    links: HashSet<LinkId>,
+}
+
+impl Used {
+    fn split_clip(&self, id: ClipId, at: TimeCode) -> ClipId {
+        let mut next = id.split_at(at.ticks());
+        while self.clips.contains(&next) {
+            next = next.split_at(at.ticks());
+        }
+        next
+    }
+
+    fn split_link(&self, link: LinkId, at: TimeCode) -> LinkId {
+        let mut next = link.split_at(at.ticks());
+        while self.links.contains(&next) {
+            next = next.split_at(at.ticks());
+        }
+        next
+    }
+}
+
+fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditError> {
     if at <= clip.start || at >= clip.end() {
         return Err(EditError::CutOutsideClip);
     }
     let end = clip.end();
     let mut right = clip.clone();
-    right.id = clip.id.split_at(at.ticks());
-    right.link = clip.link.map(|link| link.split_at(at.ticks()));
+    right.id = used.split_clip(clip.id, at);
+    right.link = clip.link.map(|link| used.split_link(link, at));
     right.transition_in = None;
     right.sound.fade_in = TimeCode::ZERO;
     right.trim_start(at - clip.start);
@@ -624,15 +743,25 @@ fn split_clip(clip: &mut Clip, at: TimeCode) -> Result<Clip, EditError> {
     Ok(right)
 }
 
-fn carve(track: &mut Track, start: TimeCode, end: TimeCode) -> Outcome {
+fn carve(
+    track: &mut Track,
+    start: TimeCode,
+    end: TimeCode,
+    used: &Used,
+) -> Result<Vec<(LinkId, LinkId)>, EditError> {
     let mut kept = Vec::with_capacity(track.clips.len() + 1);
+    let mut divided = Vec::new();
     for mut clip in track.clips.drain(..) {
         if clip.end() <= start || clip.start >= end {
             kept.push(clip);
             continue;
         }
         if clip.end() > end {
-            kept.push(split_clip(&mut clip, end)?);
+            let right = split_clip(&mut clip, end, used)?;
+            if clip.start < start {
+                divided.extend(clip.link.zip(right.link));
+            }
+            kept.push(right);
         }
         if clip.start < start {
             let overrun = clip.end().min(end) - start;
@@ -642,7 +771,7 @@ fn carve(track: &mut Track, start: TimeCode, end: TimeCode) -> Outcome {
         }
     }
     track.clips = kept;
-    Ok(())
+    Ok(divided)
 }
 
 #[cfg(test)]

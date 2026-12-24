@@ -77,27 +77,23 @@ pub(crate) fn brief(dto: BriefDto) -> Result<Brief, ServiceError> {
 
 pub(crate) fn profile_from(dto: EditorialProfileDto) -> EditorialProfile {
     EditorialProfile {
-        role: dto.role,
-        purposes: dto.purposes,
-        audience: dto.audience,
-        tone: dto.tone,
-        language: dto.language,
-        caption_style: dto.caption_style,
-        pace: dto.pace,
-        calls_to_action: dto.calls_to_action,
+        content_types: dto.content_types,
+        audiences: dto.audiences,
+        goals: dto.goals,
+        contexts: dto.contexts,
+        tones: dto.tones,
+        notes: dto.notes,
     }
 }
 
 pub(crate) fn profile_to(profile: EditorialProfile) -> EditorialProfileDto {
     EditorialProfileDto {
-        role: profile.role,
-        purposes: profile.purposes,
-        audience: profile.audience,
-        tone: profile.tone,
-        language: profile.language,
-        caption_style: profile.caption_style,
-        pace: profile.pace,
-        calls_to_action: profile.calls_to_action,
+        content_types: profile.content_types,
+        audiences: profile.audiences,
+        goals: profile.goals,
+        contexts: profile.contexts,
+        tones: profile.tones,
+        notes: profile.notes,
     }
 }
 

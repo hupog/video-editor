@@ -1,6 +1,7 @@
 use crate::SharedServices;
 use crate::editor::{self, Editor};
 use crate::keys::{Shortcut, shortcut};
+use crate::profile::{self, Profile};
 use crate::style;
 use crate::texts::Language;
 use contracts::{EditorialProfileDto, ProjectSummary, Result};
@@ -22,22 +23,14 @@ enum Message {
     Created(Result<ProjectSummary>),
     Open(Uuid),
     ProfileLoaded(Result<Option<EditorialProfileDto>>),
-    ProfileTyped(Field, String),
+    ConsentLoaded(Result<bool>),
+    Profile(profile::Message),
     ProfileSaved(Result<()>),
-    SaveProfile,
     LanguageChanged,
     Frame,
     Resized(Size),
     Key(Shortcut),
     Dropped(PathBuf),
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Field {
-    Role,
-    Audience,
-    Tone,
-    CallToAction,
 }
 
 struct App {
@@ -47,7 +40,7 @@ struct App {
     size: Size,
     projects: Vec<ProjectSummary>,
     name: String,
-    profile: EditorialProfileDto,
+    profile: Profile,
     notice: Option<String>,
     editor: Option<Editor>,
 }
@@ -87,7 +80,7 @@ impl App {
             size: WINDOW,
             projects: Vec::new(),
             name: String::new(),
-            profile: EditorialProfileDto::default(),
+            profile: Profile::default(),
             notice: None,
             editor: None,
         };
@@ -96,7 +89,12 @@ impl App {
             async move { services.profile().await },
             Message::ProfileLoaded,
         );
-        let task = Task::batch([app.load_projects(), profile]);
+        let services = Arc::clone(&app.services);
+        let consent = Task::perform(
+            async move { services.cloud_consent().await },
+            Message::ConsentLoaded,
+        );
+        let task = Task::batch([app.load_projects(), profile, consent]);
         (app, task)
     }
 
@@ -135,7 +133,12 @@ impl App {
             Message::Editor(editor::Message::Leave) => {
                 self.services.pause();
                 self.editor = None;
-                return self.load_projects();
+                let services = Arc::clone(&self.services);
+                let consent = Task::perform(
+                    async move { services.cloud_consent().await },
+                    Message::ConsentLoaded,
+                );
+                return Task::batch([self.load_projects(), consent]);
             }
             Message::Editor(message) => return self.edit(message),
             Message::Key(shortcut) => {
@@ -169,22 +172,16 @@ impl App {
                     return self.open(project);
                 }
             }
-            Message::ProfileLoaded(Ok(profile)) => self.profile = profile.unwrap_or_default(),
-            Message::ProfileTyped(field, value) => self.type_profile(field, value),
-            Message::SaveProfile => {
-                let services = Arc::clone(&self.services);
-                let profile = self.profile.clone();
-                return Task::perform(
-                    async move { services.save_profile(profile).await },
-                    Message::ProfileSaved,
-                );
-            }
+            Message::ProfileLoaded(Ok(profile)) => self.profile.load(profile.unwrap_or_default()),
+            Message::ConsentLoaded(Ok(consent)) => self.profile.consent = consent,
+            Message::Profile(message) => return self.edit_profile(message),
             Message::ProfileSaved(Ok(())) => {
                 let saved = self.language.pick("Perfil guardado.", "Profile saved.");
                 self.notice = Some(saved.into());
             }
             Message::Projects(Err(error))
             | Message::Created(Err(error))
+            | Message::ConsentLoaded(Err(error))
             | Message::ProfileLoaded(Err(error))
             | Message::ProfileSaved(Err(error)) => {
                 self.notice = Some(self.language.error(&error));
@@ -200,12 +197,28 @@ impl App {
         })
     }
 
-    fn type_profile(&mut self, field: Field, value: String) {
-        match field {
-            Field::Role => self.profile.role = value,
-            Field::Audience => self.profile.audience = value,
-            Field::Tone => self.profile.tone = value,
-            Field::CallToAction => self.profile.calls_to_action = vec![value],
+    fn edit_profile(&mut self, message: profile::Message) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        match message {
+            profile::Message::Save => {
+                let profile = self.profile.finished();
+                Task::perform(
+                    async move { services.save_profile(profile).await },
+                    Message::ProfileSaved,
+                )
+            }
+            profile::Message::ConsentChanged(granted) => Task::perform(
+                async move {
+                    services.set_cloud_consent(granted).await?;
+                    services.cloud_consent().await
+                },
+                Message::ConsentLoaded,
+            ),
+            other => {
+                self.notice = None;
+                self.profile.update(other);
+                Task::none()
+            }
         }
     }
 
@@ -262,7 +275,7 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .style(style::panel),
-            self.profile_panel(),
+            self.profile.view(language).map(Message::Profile),
         ]
         .spacing(12)
         .padding(12);
@@ -270,62 +283,5 @@ impl App {
             page = page.push(text(notice).size(12).width(160));
         }
         page.into()
-    }
-
-    fn profile_panel(&self) -> Element<'_, Message> {
-        let language = self.language;
-        let field = |label: &'static str, value: &str, field: Field| {
-            column![
-                text(label).size(12).color(style::MUTED),
-                text_input("", value)
-                    .on_input(move |value| Message::ProfileTyped(field, value))
-                    .size(14),
-            ]
-            .spacing(4)
-        };
-        let action = self
-            .profile
-            .calls_to_action
-            .first()
-            .map_or("", String::as_str);
-        let content = column![
-            text(language.pick("Tu perfil", "Your profile")).size(18),
-            text(language.pick(
-                "La IA lo usa para adaptar los borradores.",
-                "The assistant uses it to adapt the drafts."
-            ))
-            .size(12)
-            .color(style::MUTED),
-            field(
-                language.pick("Puesto", "Role"),
-                &self.profile.role,
-                Field::Role
-            ),
-            field(
-                language.pick("Público", "Audience"),
-                &self.profile.audience,
-                Field::Audience
-            ),
-            field(
-                language.pick("Tono", "Tone"),
-                &self.profile.tone,
-                Field::Tone
-            ),
-            field(
-                language.pick("Llamada a la acción", "Call to action"),
-                action,
-                Field::CallToAction
-            ),
-            button(text(language.pick("Guardar perfil", "Save profile")).size(13))
-                .style(style::quiet)
-                .on_press(Message::SaveProfile),
-        ]
-        .spacing(12);
-        container(content)
-            .padding(20)
-            .width(340)
-            .height(Fill)
-            .style(style::panel)
-            .into()
     }
 }

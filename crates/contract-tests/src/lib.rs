@@ -111,7 +111,7 @@ async fn settings(services: &impl SettingsService) {
     services.set_cloud_consent(true).await.unwrap();
     assert!(services.cloud_consent().await.unwrap());
     let profile = EditorialProfileDto {
-        role: "Marketing".into(),
+        goals: vec!["Vender".into()],
         ..EditorialProfileDto::default()
     };
     services.save_profile(profile.clone()).await.unwrap();

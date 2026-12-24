@@ -1,8 +1,8 @@
 use crate::error::Result;
 use crate::events::EventEnvelope;
 use crate::model::{
-    AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto,
-    ProjectSummary, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    AiRequestDto, AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto,
+    PlaybackStateDto, ProjectSummary, ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -44,7 +44,7 @@ pub trait AnalysisService: Send + Sync {
 pub trait AiEditService: Send + Sync {
     async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId>;
     async fn refine(&self, project: Uuid, request: String) -> Result<JobId>;
-    async fn preview_outbound(&self, project: Uuid, brief: BriefDto) -> Result<String>;
+    async fn preview_outbound(&self, project: Uuid, request: AiRequestDto) -> Result<String>;
 }
 
 #[async_trait]
@@ -56,6 +56,7 @@ pub trait TimelineService: Send + Sync {
         expected_revision: u64,
         commands: Vec<TimelineCommandDto>,
     ) -> Result<Arc<TimelineDto>>;
+    async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String>;
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
     async fn redo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
 }

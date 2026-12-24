@@ -5,11 +5,11 @@ use crate::manual;
 use crate::mapping;
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AnalysisDto, AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION,
-    EditorialProfileDto, EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId,
-    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
-    PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
-    SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BoxStream, BriefDto,
+    CONTRACT_VERSION, EditorialProfileDto, EventEnvelope, EventStream, ExportService,
+    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
+    PlaybackService, PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto,
+    ServiceError, SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas, DraftRecord, EditCommand,
@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tokio::sync::broadcast;
+use tokio::sync::{Semaphore, broadcast};
 use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
@@ -79,6 +79,8 @@ struct Shared {
     open: Mutex<HashMap<ProjectId, History>>,
     events: Arc<Events>,
     shown: Mutex<Option<ProjectId>>,
+    thumbnails: Semaphore,
+    waveforms: Semaphore,
 }
 
 #[derive(Clone)]
@@ -96,6 +98,8 @@ impl Core {
                 ports,
                 open: Mutex::default(),
                 shown: Mutex::default(),
+                thumbnails: Semaphore::new(2),
+                waveforms: Semaphore::new(1),
                 events,
             }),
         }
@@ -315,6 +319,19 @@ impl Shared {
         Ok(assistant::draft_message(drafting, brief, profile.as_ref()))
     }
 
+    fn refine_message(&self, drafting: &Drafting, request: &str) -> Result<String> {
+        let profile = self
+            .ports
+            .settings
+            .profile()
+            .map_err(mapping::storage("profile"))?;
+        Ok(assistant::refine_message(
+            drafting,
+            request,
+            profile.as_ref(),
+        ))
+    }
+
     async fn generate(&self, id: ProjectId, brief: Brief, job: &JobHandle) -> Result<JobOutcome> {
         let provider = self.assistant()?;
         let started = Instant::now();
@@ -349,12 +366,7 @@ impl Shared {
     async fn refine(&self, id: ProjectId, request: &str, job: &JobHandle) -> Result<JobOutcome> {
         let provider = self.assistant()?;
         let (mut drafting, base) = self.drafting(id, None)?;
-        let profile = self
-            .ports
-            .settings
-            .profile()
-            .map_err(mapping::storage("profile"))?;
-        let message = assistant::refine_message(&drafting, request, profile.as_ref());
+        let message = self.refine_message(&drafting, request)?;
         assistant::run(
             provider.as_ref(),
             &mut drafting,
@@ -369,7 +381,15 @@ impl Shared {
 
     fn accept(&self, id: ProjectId, base: Revision, drafting: Drafting) -> Result<(u64, String)> {
         let summary = drafting.summary().unwrap_or_default().to_owned();
-        let edited = self.edit(id, base, &drafting.into_commands(), Origin::Assistant)?;
+        let commands = drafting.into_commands();
+        let edited = match self.edit(id, base, &commands, Origin::Assistant) {
+            Err(ServiceError::Conflict { current_revision }) => {
+                let current = Revision(current_revision);
+                self.edit(id, current, &commands, Origin::Assistant)
+                    .map_err(|_| ServiceError::Conflict { current_revision })?
+            }
+            result => result?,
+        };
         Ok((edited.revision, summary))
     }
 
@@ -548,6 +568,7 @@ impl MediaLibraryService for Core {
     async fn thumbnail(&self, project: Uuid, asset: Uuid, at_ticks: i64) -> Result<ThumbnailDto> {
         let asset = self.shared.asset(project, asset)?;
         let shared = Arc::clone(&self.shared);
+        let _permit = self.shared.thumbnails.acquire().await;
         blocking(move || {
             let image = shared
                 .ports
@@ -566,6 +587,7 @@ impl MediaLibraryService for Core {
     async fn waveform(&self, project: Uuid, asset: Uuid) -> Result<Vec<u8>> {
         let asset = self.shared.asset(project, asset)?;
         let shared = Arc::clone(&self.shared);
+        let _permit = self.shared.waveforms.acquire().await;
         blocking(move || {
             shared
                 .ports
@@ -686,12 +708,19 @@ impl AiEditService for Core {
             }))
     }
 
-    async fn preview_outbound(&self, project: Uuid, brief: BriefDto) -> Result<String> {
-        let brief = mapping::brief(brief)?;
-        let (drafting, _) = self
-            .shared
-            .drafting(ProjectId::from_uuid(project), Some(&brief))?;
-        self.shared.draft_message(&drafting, &brief)
+    async fn preview_outbound(&self, project: Uuid, request: AiRequestDto) -> Result<String> {
+        let id = ProjectId::from_uuid(project);
+        match request {
+            AiRequestDto::Draft { brief } => {
+                let brief = mapping::brief(brief)?;
+                let (drafting, _) = self.shared.drafting(id, Some(&brief))?;
+                self.shared.draft_message(&drafting, &brief)
+            }
+            AiRequestDto::Change { request } => {
+                let (drafting, _) = self.shared.drafting(id, None)?;
+                self.shared.refine_message(&drafting, &request)
+            }
+        }
     }
 }
 
@@ -720,6 +749,12 @@ impl TimelineService for Core {
         }
         let commands = self.shared.plan(id, commands)?;
         self.shared.edit(id, current, &commands, Origin::User)
+    }
+
+    async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {
+        let id = ProjectId::from_uuid(project);
+        self.shared
+            .with_history(id, |history| manual::copy(history.timeline(), &clips))
     }
 
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {

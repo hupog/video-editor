@@ -2,9 +2,10 @@ mod messages;
 
 use clap::{Args, Parser, Subcommand};
 use contracts::{
-    AiEditService, AnalysisService, BriefDto, ClipKind, EditorialProfileDto, ExportService, JobId,
-    JobOutcome, JobService, JobState, MediaLibraryService, ProjectService, ServiceError,
-    SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+    AiEditService, AiRequestDto, AnalysisService, BriefDto, ClipKind, EditorialProfileDto,
+    ExportService, JobId, JobOutcome, JobService, JobState, MediaLibraryService, ProjectService,
+    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
+    TimelineService,
 };
 use futures_util::StreamExt;
 use std::io::Write;
@@ -132,14 +133,18 @@ pub enum Command {
     Export { project: Uuid, output: String },
     #[command(about = "Guarda el perfil editorial")]
     Profile {
-        #[arg(long, default_value = "")]
-        role: String,
-        #[arg(long, default_value = "")]
-        audience: String,
-        #[arg(long, default_value = "")]
-        tone: String,
         #[arg(long)]
-        call_to_action: Vec<String>,
+        content: Vec<String>,
+        #[arg(long)]
+        audience: Vec<String>,
+        #[arg(long)]
+        goal: Vec<String>,
+        #[arg(long)]
+        context: Vec<String>,
+        #[arg(long)]
+        tone: Vec<String>,
+        #[arg(long, default_value = "")]
+        notes: String,
     },
     #[command(about = "Permite o prohíbe enviar texto y miniaturas a la nube")]
     Consent {
@@ -177,7 +182,14 @@ pub async fn run<S: Services>(
             show(&*services.snapshot(project).await?, out)?;
         }
         Command::Preview { project, brief } => {
-            let text = services.preview_outbound(project, brief.into()).await?;
+            let text = services
+                .preview_outbound(
+                    project,
+                    AiRequestDto::Draft {
+                        brief: brief.into(),
+                    },
+                )
+                .await?;
             writeln!(out, "{text}")?;
         }
         Command::Refine { project, request } => {
@@ -207,17 +219,20 @@ pub async fn run<S: Services>(
             finish(services, job, "Exportación", out).await?;
         }
         Command::Profile {
-            role,
+            content,
             audience,
+            goal,
+            context,
             tone,
-            call_to_action,
+            notes,
         } => {
             let profile = EditorialProfileDto {
-                role,
-                audience,
-                tone,
-                calls_to_action: call_to_action,
-                ..services.profile().await?.unwrap_or_default()
+                content_types: content,
+                audiences: audience,
+                goals: goal,
+                contexts: context,
+                tones: tone,
+                notes,
             };
             services.save_profile(profile).await?;
         }

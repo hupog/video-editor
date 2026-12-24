@@ -1,4 +1,4 @@
-use crate::mapping::{edit, invalid};
+use crate::mapping::{edit, internal, invalid};
 use contracts::{
     ClipEdge, ColorDto, LookDto, PlaceMode, Result, TimelineCommandDto, TrackType, TransitionDto,
     TransitionStyle, TrimStyle, VolumeDto,
@@ -8,6 +8,7 @@ use domain::{
     LinkId, Marker, MarkerId, Placement, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
     TrackId, TrackKind, TrackState, Transform, Transition, TransitionKind, TrimMode, Word,
 };
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -75,10 +76,10 @@ pub(crate) fn commands(
             ));
         }
         TimelineCommandDto::PasteClips {
-            clips,
+            content,
             at_ticks,
             mode,
-        } => paste(timeline, &clips, time(at_ticks), placement(mode))?,
+        } => return paste(timeline, &content, time(at_ticks), placement(mode)),
         TimelineCommandDto::SetLook { clip, look } => {
             let (_, found) = find(timeline, clip)?;
             EditCommand::SetTransform {
@@ -153,6 +154,10 @@ fn simple(request: TimelineCommandDto) -> EditCommand {
             clips: ids(clips),
             disabled,
         },
+        TimelineCommandDto::Link { clips } => EditCommand::SetLink {
+            clips: ids(clips),
+            link: Some(LinkId::generate()),
+        },
         TimelineCommandDto::Unlink { clips } => EditCommand::SetLink {
             clips: ids(clips),
             link: None,
@@ -176,12 +181,12 @@ fn property(request: TimelineCommandDto) -> EditCommand {
             transition: transition.map(transition_of),
         },
         TimelineCommandDto::AddTrack { kind } => {
-            let (kind, name) = match kind {
-                TrackType::Video => (TrackKind::Video, "V"),
-                TrackType::Audio => (TrackKind::Audio, "A"),
-                TrackType::Caption => (TrackKind::Caption, "Subtítulos"),
+            let kind = match kind {
+                TrackType::Video => TrackKind::Video,
+                TrackType::Audio => TrackKind::Audio,
+                TrackType::Caption => TrackKind::Caption,
             };
-            add_track(TrackId::generate(), kind, name)
+            add_track(TrackId::generate(), kind, track_name(kind))
         }
         TimelineCommandDto::RemoveTrack { track } => EditCommand::RemoveTrack {
             id: TrackId::from_uuid(track),
@@ -319,35 +324,83 @@ fn place_title(
     commands
 }
 
-fn paste(
-    timeline: &Timeline,
-    clips: &[Uuid],
-    at: TimeCode,
-    placement: Placement,
-) -> Result<EditCommand> {
-    let found = clips
+#[derive(Deserialize, Serialize)]
+struct Copied {
+    track: TrackId,
+    kind: TrackKind,
+    clip: Clip,
+}
+
+pub(crate) fn copy(timeline: &Timeline, clips: &[Uuid]) -> Result<String> {
+    let chosen = clips
         .iter()
-        .map(|id| find(timeline, *id))
+        .map(|id| find(timeline, *id).map(|(_, clip)| (clip.id, clip.link)))
         .collect::<Result<Vec<_>>>()?;
-    let first = found.iter().map(|(_, clip)| clip.start).min();
-    let first = first.ok_or_else(|| invalid("nothing to paste"))?;
-    let mut links = HashMap::new();
-    let copies = found
-        .into_iter()
-        .map(|(track, clip)| {
-            let mut copy = clip.clone();
-            copy.id = ClipId::generate();
-            copy.start = clip.start - first + at;
-            copy.link = clip
-                .link
-                .map(|link| *links.entry(link).or_insert_with(LinkId::generate));
-            (track.id, copy)
+    let copied: Vec<_> = timeline
+        .clips()
+        .filter(|(_, clip)| {
+            chosen
+                .iter()
+                .any(|(id, link)| *id == clip.id || link.is_some() && *link == clip.link)
+        })
+        .map(|(track, clip)| Copied {
+            track: track.id,
+            kind: track.kind,
+            clip: clip.clone(),
         })
         .collect();
-    Ok(EditCommand::AddClips {
-        clips: copies,
-        placement,
-    })
+    serde_json::to_string(&copied).map_err(|error| internal(&error))
+}
+
+fn paste(
+    timeline: &Timeline,
+    content: &str,
+    at: TimeCode,
+    placement: Placement,
+) -> Result<Vec<EditCommand>> {
+    let copied: Vec<Copied> =
+        serde_json::from_str(content).map_err(|_| invalid("the clipboard is not valid"))?;
+    let first = copied.iter().map(|copied| copied.clip.start).min();
+    let first = first.ok_or_else(|| invalid("nothing to paste"))?;
+    let mut links = HashMap::new();
+    let mut created = HashMap::new();
+    let mut commands = Vec::new();
+    let mut clips = Vec::with_capacity(copied.len());
+    for Copied { track, kind, clip } in copied {
+        let same = timeline
+            .track(track)
+            .filter(|found| found.kind == kind && !found.state.locked)
+            .map(|found| found.id);
+        let track = same
+            .or_else(|| first_track(timeline, kind))
+            .unwrap_or_else(|| {
+                *created.entry(track).or_insert_with(|| {
+                    let id = TrackId::generate();
+                    commands.push(add_track(id, kind, track_name(kind)));
+                    id
+                })
+            });
+        let link = clip
+            .link
+            .map(|link| *links.entry(link).or_insert_with(LinkId::generate));
+        let copy = Clip {
+            id: ClipId::generate(),
+            start: clip.start - first + at,
+            link,
+            ..clip
+        };
+        clips.push((track, copy));
+    }
+    commands.push(EditCommand::AddClips { clips, placement });
+    Ok(commands)
+}
+
+const fn track_name(kind: TrackKind) -> &'static str {
+    match kind {
+        TrackKind::Video => "V",
+        TrackKind::Audio => "A",
+        TrackKind::Caption => "Subtítulos",
+    }
 }
 
 fn updated(property: &Animated, value: f32) -> Animated {

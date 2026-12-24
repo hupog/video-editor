@@ -147,7 +147,29 @@ fn finishing_requires_the_requested_duration() {
     assert!(error.contains("3.0s"), "{error}");
     add(&mut draft, "c2", 5000, 8000);
     draft.call("finish_draft", &finish).unwrap();
+    draft.call("finish_draft", &finish).unwrap();
     assert_eq!(draft.summary(), Some("Listo"));
+}
+
+#[test]
+fn a_new_draft_is_read_back_once_before_it_closes() {
+    let asset = AssetId::generate();
+    let mut draft = drafting_on(&base(), asset, Some(&brief()));
+    let finish = json!({"summary": "Listo"});
+    add(&mut draft, "c1", 20_000, 23_000);
+    add(&mut draft, "c2", 5000, 8000);
+    let script = draft.call("finish_draft", &finish).unwrap();
+    assert!(
+        script.contains("c1: w20 w21 w22\nc2: w5 w6 w7\n"),
+        "{script}"
+    );
+    assert_eq!(draft.summary(), None);
+    draft.call("finish_draft", &finish).unwrap();
+    assert_eq!(draft.summary(), Some("Listo"));
+
+    let mut refined = drafting_on(&draft.timeline, asset, None);
+    refined.call("finish_draft", &finish).unwrap();
+    assert_eq!(refined.summary(), Some("Listo"));
 }
 
 #[test]
@@ -199,4 +221,102 @@ fn the_same_words_are_not_used_twice() {
     let again = json!({"ref": "c2", "asset_ref": "a1", "source_in_ms": 500, "source_out_ms": 5500});
     let error = draft.call("add_clip", &again).unwrap_err();
     assert!(error.contains("c1"), "{error}");
+}
+
+#[test]
+fn refining_keeps_the_manual_work_on_the_clips_it_changes() {
+    let asset = AssetId::generate();
+    let mut first = drafting_on(&base(), asset, Some(&brief()));
+    add(&mut first, "c1", 0, 4000);
+    add(&mut first, "c2", 10_000, 14_000);
+    let chosen = first.find("c2").unwrap().id;
+    let music = Clip::new(
+        ClipId::generate(),
+        ms(0),
+        ms(20_000),
+        Content::Asset {
+            asset_id: asset,
+            source_start: ms(30_000),
+            speed: Speed::NORMAL,
+        },
+    );
+    let bed = TrackId::generate();
+    let look = domain::Transform {
+        scale: domain::Animated::Fixed(1.5),
+        ..domain::Transform::default()
+    };
+    let manual = [
+        EditCommand::SetTransform {
+            clip: chosen,
+            transform: look.clone(),
+        },
+        EditCommand::AddTrack {
+            id: bed,
+            kind: TrackKind::Audio,
+            name: "A2".into(),
+            index: usize::MAX,
+        },
+        EditCommand::AddClips {
+            clips: vec![(bed, music)],
+            placement: Placement::Strict,
+        },
+    ];
+    let edited = apply(&first.timeline, &manual, &first.catalog).unwrap();
+    let mut refined = drafting_on(&edited, asset, None);
+    refined
+        .call("move_clip", &json!({"ref": "c2", "before_ref": "c1"}))
+        .unwrap();
+    refined
+        .call(
+            "trim_clip",
+            &json!({"ref": "c2", "source_in_ms": 9000, "source_out_ms": 13_000}),
+        )
+        .unwrap();
+    assert_eq!(order(&refined), [(0, 9000), (4000, 0)]);
+    let clip = refined.find("c2").unwrap();
+    assert_eq!((clip.id, &clip.transform), (chosen, &look));
+    let music = &refined.timeline.track(bed).unwrap().clips;
+    assert_eq!(music.len(), 1);
+    assert_eq!((music[0].start, music[0].duration), (ms(0), ms(20_000)));
+    let spoken: Vec<_> = refined
+        .timeline
+        .track(refined.captions)
+        .unwrap()
+        .clips
+        .iter()
+        .filter_map(|clip| match &clip.content {
+            Content::Caption { words, .. } => Some(words),
+            _ => None,
+        })
+        .flatten()
+        .map(|word| word.text.as_str())
+        .collect();
+    assert_eq!(spoken, ["w9", "w10", "w11", "w12", "w0", "w1", "w2", "w3"]);
+}
+
+#[test]
+fn a_clip_can_be_replaced_by_a_completely_different_part() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 20_000, 23_000);
+    add(&mut draft, "c2", 5000, 8000);
+    for (from, to) in [(40_000, 44_000), (1000, 3000)] {
+        draft
+            .call(
+                "trim_clip",
+                &json!({"ref": "c1", "source_in_ms": from, "source_out_ms": to}),
+            )
+            .unwrap();
+        assert_eq!(order(&draft), [(0, from), (to - from, 5000)]);
+    }
+    assert!(draft.script().starts_with("c1: w1 w2\n"));
+    let captions = &draft.timeline.track(draft.captions).unwrap().clips;
+    assert_eq!(captions.last().unwrap().end(), ms(5000));
+}
+
+#[test]
+fn the_file_name_works_as_a_reference() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    let input =
+        json!({"ref": "c1", "asset_ref": "talk.mp4", "source_in_ms": 0, "source_out_ms": 3000});
+    draft.call("add_clip", &input).unwrap();
 }

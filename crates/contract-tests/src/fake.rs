@@ -233,6 +233,22 @@ impl TimelineService for FakeServices {
         Ok(self.changed(&mut state))
     }
 
+    async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {
+        let state = self.known(project)?;
+        let known = |id: &Uuid| {
+            let mut clips = state.timeline.tracks.iter().flat_map(|track| &track.clips);
+            clips.any(|clip| clip.id == *id)
+        };
+        if !clips.iter().all(known) {
+            return Err(invalid("unknown clip"));
+        }
+        Ok(clips
+            .iter()
+            .map(Uuid::to_string)
+            .collect::<Vec<_>>()
+            .join(" "))
+    }
+
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
         let mut state = self.known(project)?;
         let Some(before) = state.done.pop() else {

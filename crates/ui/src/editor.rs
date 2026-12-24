@@ -1,23 +1,24 @@
 use crate::SharedServices;
 use crate::inspector::{Inspected, Property, heading};
 use crate::keys::Shortcut;
+use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::style;
 use crate::texts::Language;
-use crate::timeline::{Gesture, HEADER, Scene, Switch, Tool, clock, content_height, seconds};
+use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
 use contracts::{
-    AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, JobId, JobOutcome, JobState, JobStatusDto,
-    PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, JobId, JobOutcome, JobState,
+    JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto,
     TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
 use iced::widget::{
-    Column, Space, button, column, container, progress_bar, row, scrollable, shader, slider, text,
-    text_input,
+    Column, Space, button, column, container, progress_bar, row, scrollable, shader, slider, stack,
+    text, text_input,
 };
-use iced::{Center, Element, Fill, Size, Task};
-use std::collections::{HashMap, HashSet};
+use iced::{Center, Element, Fill, Point, Size, Task};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -66,6 +67,24 @@ pub(crate) enum Message {
     CancelJob(JobId),
     Ignored,
     NoticeClosed,
+    MenuClosed,
+    Chosen(Choice),
+    Copied(Afterwards, Result<String>),
+    TimelineScrolled(f32),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Afterwards {
+    Nothing,
+    Remove,
+    Duplicate { at: i64 },
+}
+
+#[derive(Clone, Debug)]
+enum Change {
+    Apply(Vec<TimelineCommandDto>),
+    Undo,
+    Redo,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,7 +107,11 @@ pub(crate) struct Editor {
     thumbnails: HashMap<(Uuid, i64), Handle>,
     requested: HashSet<(Uuid, i64)>,
     selection: HashSet<Uuid>,
-    clipboard: Vec<Uuid>,
+    clipboard: Option<String>,
+    menu: Option<Menu>,
+    lanes_offset: f32,
+    changes: VecDeque<Change>,
+    applying: bool,
     inspected: Option<Inspected>,
     playhead: i64,
     playing: bool,
@@ -103,6 +126,7 @@ pub(crate) struct Editor {
     request: String,
     replies: Vec<String>,
     outbound: Option<String>,
+    asked: Option<AiRequestDto>,
     jobs: Vec<JobStatusDto>,
     notice: Option<String>,
 }
@@ -130,7 +154,11 @@ impl Editor {
             thumbnails: HashMap::new(),
             requested: HashSet::new(),
             selection: HashSet::new(),
-            clipboard: Vec::new(),
+            clipboard: None,
+            menu: None,
+            lanes_offset: 0.0,
+            changes: VecDeque::new(),
+            applying: false,
             inspected: None,
             playhead: 0,
             playing: false,
@@ -145,6 +173,7 @@ impl Editor {
             request: String::new(),
             replies: Vec::new(),
             outbound: None,
+            asked: None,
             jobs: Vec::new(),
             notice,
         };
@@ -187,31 +216,164 @@ impl Editor {
         )
     }
 
-    fn apply(&self, commands: Vec<TimelineCommandDto>) -> Task<Message> {
-        let Some(timeline) = &self.timeline else {
-            return Task::none();
-        };
-        let services = Arc::clone(&self.services);
-        let (id, revision) = (self.project.id, timeline.revision);
-        Task::perform(
-            async move { services.apply(id, revision, commands).await },
-            Message::Applied,
-        )
+    fn apply(&mut self, commands: Vec<TimelineCommandDto>) -> Task<Message> {
+        self.change(Change::Apply(commands))
     }
 
-    fn travel(&self, forward: bool) -> Task<Message> {
+    fn change(&mut self, change: Change) -> Task<Message> {
+        self.changes.push_back(change);
+        self.next_change()
+    }
+
+    fn next_change(&mut self) -> Task<Message> {
+        let Some(revision) = self.timeline.as_ref().map(|timeline| timeline.revision) else {
+            self.changes.clear();
+            return Task::none();
+        };
+        if self.applying {
+            return Task::none();
+        }
+        let Some(change) = self.changes.pop_front() else {
+            return Task::none();
+        };
+        self.applying = true;
         let services = Arc::clone(&self.services);
         let id = self.project.id;
         Task::perform(
             async move {
-                if forward {
-                    services.redo(id).await
-                } else {
-                    services.undo(id).await
+                match change {
+                    Change::Apply(commands) => services.apply(id, revision, commands).await,
+                    Change::Undo => services.undo(id).await,
+                    Change::Redo => services.redo(id).await,
                 }
             },
             Message::Applied,
         )
+    }
+
+    fn reload(&self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        let id = self.project.id;
+        Task::perform(async move { services.snapshot(id).await }, Message::Loaded)
+    }
+
+    fn applied(&mut self, result: Result<Arc<TimelineDto>>, language: Language) -> Task<Message> {
+        self.applying = false;
+        match result {
+            Ok(timeline) => {
+                let shown = self.show(timeline);
+                Task::batch([shown, self.next_change()])
+            }
+            Err(error) => {
+                self.changes.clear();
+                self.inspect();
+                self.fail(&error, language);
+                if matches!(error, ServiceError::Conflict { .. }) {
+                    self.reload()
+                } else {
+                    Task::none()
+                }
+            }
+        }
+    }
+
+    fn copy(&self, afterwards: Afterwards) -> Task<Message> {
+        if self.selection.is_empty() {
+            return Task::none();
+        }
+        let services = Arc::clone(&self.services);
+        let (id, clips) = (self.project.id, self.selected());
+        Task::perform(
+            async move { services.copy(id, clips).await },
+            move |result| Message::Copied(afterwards, result),
+        )
+    }
+
+    fn copied(&mut self, afterwards: Afterwards, content: String) -> Task<Message> {
+        match afterwards {
+            Afterwards::Nothing => self.clipboard = Some(content),
+            Afterwards::Remove => {
+                self.clipboard = Some(content);
+                let clips = self.selected();
+                return self.apply(vec![TimelineCommandDto::RemoveClips {
+                    clips,
+                    ripple: false,
+                }]);
+            }
+            Afterwards::Duplicate { at } => {
+                return self.apply(vec![TimelineCommandDto::PasteClips {
+                    content,
+                    at_ticks: at,
+                    mode: PlaceMode::Insert,
+                }]);
+            }
+        }
+        Task::none()
+    }
+
+    fn duplicate(&self) -> Task<Message> {
+        let end = self
+            .clips()
+            .filter(|(_, clip)| self.selection.contains(&clip.id))
+            .map(|(_, clip)| clip.start_ticks + clip.duration_ticks)
+            .max();
+        end.map_or_else(Task::none, |at| self.copy(Afterwards::Duplicate { at }))
+    }
+
+    fn chosen(&mut self, choice: Choice, language: Language) -> Task<Message> {
+        self.menu = None;
+        match choice {
+            Choice::Edit(commands) => self.apply(commands),
+            Choice::Copy => self.copy(Afterwards::Nothing),
+            Choice::Cut => self.copy(Afterwards::Remove),
+            Choice::Duplicate => self.duplicate(),
+            Choice::Paste { at, mode } => self.paste(at, mode),
+            Choice::Title(at) => self.add_title(at, language),
+            Choice::Toggle(track, switch) => self.toggle(track, switch),
+            Choice::SelectFrom(at) => {
+                self.selection = self
+                    .clips()
+                    .filter(|(track, clip)| {
+                        !track.locked && clip.start_ticks + clip.duration_ticks > at
+                    })
+                    .map(|(_, clip)| clip.id)
+                    .collect();
+                self.inspect();
+                self.cache.clear();
+                Task::none()
+            }
+        }
+    }
+
+    fn paste(&mut self, at_ticks: i64, mode: PlaceMode) -> Task<Message> {
+        let Some(content) = self.clipboard.clone() else {
+            return Task::none();
+        };
+        self.apply(vec![TimelineCommandDto::PasteClips {
+            content,
+            at_ticks,
+            mode,
+        }])
+    }
+
+    fn add_title(&mut self, at_ticks: i64, language: Language) -> Task<Message> {
+        self.apply(vec![TimelineCommandDto::PlaceTitle {
+            text: language.pick("Título", "Title").into(),
+            at_ticks,
+            duration_ticks: TITLE_SECONDS * TICKS_PER_SECOND,
+        }])
+    }
+
+    fn open_menu(&mut self, spot: Spot, at: Point) {
+        if let Spot::Clip { clip, .. } = spot
+            && !self.selection.contains(&clip)
+        {
+            self.selection = HashSet::from([clip]);
+            self.inspect();
+            self.cache.clear();
+        }
+        let at = Point::new(at.x, at.y - self.lanes_offset);
+        self.menu = Some(Menu { spot, at });
     }
 
     fn clips(&self) -> impl Iterator<Item = (&TrackDto, &ClipDto)> {
@@ -298,13 +460,15 @@ impl Editor {
 
     pub(crate) fn update(&mut self, message: Message, language: Language) -> Task<Message> {
         match message {
-            Message::Loaded(Ok(timeline)) | Message::Applied(Ok(timeline)) => {
-                return self.show(timeline);
-            }
-            Message::Loaded(Err(error)) | Message::Applied(Err(error)) => {
-                self.inspect();
+            Message::Loaded(Ok(timeline)) => return self.show(timeline),
+            Message::Applied(result) => return self.applied(result, language),
+            Message::Loaded(Err(error)) | Message::Copied(_, Err(error)) => {
                 self.fail(&error, language);
             }
+            Message::Copied(afterwards, Ok(content)) => return self.copied(afterwards, content),
+            Message::MenuClosed => self.menu = None,
+            Message::Chosen(choice) => return self.chosen(choice, language),
+            Message::TimelineScrolled(offset) => self.lanes_offset = offset,
             Message::AssetsLoaded(Ok(assets)) => {
                 self.names = assets
                     .iter()
@@ -371,11 +535,7 @@ impl Editor {
             Message::FilesChosen(files) => return self.import(&files),
             Message::Place(asset, mode) => return self.place(asset, mode),
             Message::AddTitle => {
-                return self.apply(vec![TimelineCommandDto::PlaceTitle {
-                    text: language.pick("Título", "Title").into(),
-                    at_ticks: self.playhead,
-                    duration_ticks: TITLE_SECONDS * TICKS_PER_SECOND,
-                }]);
+                return self.add_title(self.playhead, language);
             }
             Message::AddTrack(kind) => {
                 return self.apply(vec![TimelineCommandDto::AddTrack { kind }]);
@@ -387,7 +547,16 @@ impl Editor {
             Message::MaximumChosen(value) => {
                 self.limits = (self.limits.0.min(value.saturating_sub(5)), value);
             }
-            Message::Generate | Message::ConsentSaved(Ok(())) => return self.generate(),
+            Message::Generate => {
+                let brief = self.brief();
+                return self.ask(AiRequestDto::Draft { brief });
+            }
+            Message::ConsentSaved(Ok(())) => {
+                return self
+                    .asked
+                    .take()
+                    .map_or_else(Task::none, |asked| self.ask(asked));
+            }
             Message::OutboundReady(Ok(outbound)) => self.outbound = Some(outbound),
             Message::ConsentAnswered(granted) => {
                 self.outbound = None;
@@ -400,7 +569,11 @@ impl Editor {
                 }
             }
             Message::RequestTyped(value) => self.request = value,
-            Message::Refine => return self.refine(),
+            Message::Refine => {
+                let request = std::mem::take(&mut self.request);
+                self.replies.push(format!("› {request}"));
+                return self.ask(AiRequestDto::Change { request });
+            }
             Message::ChooseExport => {
                 let name = format!("{}.mp4", self.project.name);
                 return Task::perform(choose_output(name), Message::ExportChosen);
@@ -416,10 +589,16 @@ impl Editor {
             }
             Message::JobStarted(Ok(job)) => return self.watch(job),
             Message::JobStarted(Err(ServiceError::ConsentRequired)) => {
+                let Some(asked) = self.asked.clone() else {
+                    return Task::none();
+                };
+                self.selection.clear();
+                self.inspect();
+                self.cache.clear();
                 let services = Arc::clone(&self.services);
-                let (id, brief) = (self.project.id, self.brief());
+                let id = self.project.id;
                 return Task::perform(
-                    async move { services.preview_outbound(id, brief).await },
+                    async move { services.preview_outbound(id, asked).await },
                     Message::OutboundReady,
                 );
             }
@@ -462,22 +641,17 @@ impl Editor {
         }
     }
 
-    fn generate(&self) -> Task<Message> {
-        let services = Arc::clone(&self.services);
-        let (id, brief) = (self.project.id, self.brief());
-        Task::perform(
-            async move { services.generate_draft(id, brief).await },
-            Message::JobStarted,
-        )
-    }
-
-    fn refine(&mut self) -> Task<Message> {
-        let request = std::mem::take(&mut self.request);
-        self.replies.push(format!("› {request}"));
+    fn ask(&mut self, request: AiRequestDto) -> Task<Message> {
+        self.asked = Some(request.clone());
         let services = Arc::clone(&self.services);
         let id = self.project.id;
         Task::perform(
-            async move { services.refine(id, request).await },
+            async move {
+                match request {
+                    AiRequestDto::Draft { brief } => services.generate_draft(id, brief).await,
+                    AiRequestDto::Change { request } => services.refine(id, request).await,
+                }
+            },
             Message::JobStarted,
         )
     }
@@ -518,9 +692,7 @@ impl Editor {
             JobOutcome::AssetAnalyzed { .. } => self.load_assets(),
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);
-                let services = Arc::clone(&self.services);
-                let id = self.project.id;
-                Task::perform(async move { services.snapshot(id).await }, Message::Loaded)
+                self.reload()
             }
             JobOutcome::Exported { path } => {
                 let label = language.pick("Exportado en", "Exported to");
@@ -530,7 +702,7 @@ impl Editor {
         }
     }
 
-    fn place(&self, asset: Uuid, mode: PlaceMode) -> Task<Message> {
+    fn place(&mut self, asset: Uuid, mode: PlaceMode) -> Task<Message> {
         let Some(asset) = self.assets.iter().find(|found| found.id == asset) else {
             return Task::none();
         };
@@ -628,11 +800,12 @@ impl Editor {
                 self.cache.clear();
             }
             Gesture::Toggle(track, switch) => return self.toggle(track, switch),
+            Gesture::Menu(spot, at) => self.open_menu(spot, at),
         }
         Task::none()
     }
 
-    fn toggle(&self, id: Uuid, switch: Switch) -> Task<Message> {
+    fn toggle(&mut self, id: Uuid, switch: Switch) -> Task<Message> {
         let found = self
             .timeline
             .as_ref()
@@ -691,7 +864,16 @@ impl Editor {
                 self.scroll = 0.0;
                 self.zoom_to((self.size.width - HEADER - 60.0) / length, 0.0);
             }
-            Shortcut::Copy => self.clipboard = self.selected(),
+            Shortcut::Dismiss if self.menu.is_some() => self.menu = None,
+            Shortcut::Dismiss => {
+                self.selection.clear();
+                self.inspect();
+                self.cache.clear();
+            }
+            Shortcut::Copy => return self.copy(Afterwards::Nothing),
+            Shortcut::Cut => return self.copy(Afterwards::Remove),
+            Shortcut::Duplicate => return self.duplicate(),
+            Shortcut::Paste => return self.paste(self.playhead, PlaceMode::Overwrite),
             Shortcut::SelectAll => {
                 self.selection = self
                     .clips()
@@ -701,14 +883,14 @@ impl Editor {
                 self.inspect();
                 self.cache.clear();
             }
-            Shortcut::Undo => return self.travel(false),
-            Shortcut::Redo => return self.travel(true),
+            Shortcut::Undo => return self.change(Change::Undo),
+            Shortcut::Redo => return self.change(Change::Redo),
             other => return self.edit_shortcut(other),
         }
         Task::none()
     }
 
-    fn edit_shortcut(&self, shortcut: Shortcut) -> Task<Message> {
+    fn edit_shortcut(&mut self, shortcut: Shortcut) -> Task<Message> {
         let at_ticks = self.playhead;
         let command = match shortcut {
             Shortcut::Split => {
@@ -738,13 +920,6 @@ impl Editor {
                 (!self.selection.is_empty()).then(|| TimelineCommandDto::RemoveClips {
                     clips: self.selected(),
                     ripple: shortcut == Shortcut::RippleRemove,
-                })
-            }
-            Shortcut::Paste => {
-                (!self.clipboard.is_empty()).then(|| TimelineCommandDto::PasteClips {
-                    clips: self.clipboard.clone(),
-                    at_ticks,
-                    mode: PlaceMode::Overwrite,
                 })
             }
             Shortcut::Marker => Some(TimelineCommandDto::AddMarker {
@@ -825,7 +1000,20 @@ impl Editor {
                 .style(style::notice),
             );
         }
-        page.push(top).push(self.timeline_view(language)).into()
+        let page = page.push(top).push(self.timeline_view(language)).into();
+        match (self.menu, &self.timeline) {
+            (Some(menu), Some(timeline)) => menu.over(
+                page,
+                &Context {
+                    timeline,
+                    selection: &self.selection,
+                    can_paste: self.clipboard.is_some(),
+                    language,
+                },
+                self.size,
+            ),
+            _ => stack![page].into(),
+        }
     }
 
     fn bar(&self, language: Language) -> Element<'_, Message> {
@@ -1124,7 +1312,10 @@ impl Editor {
                 let height = content_height(timeline).max(246.0);
                 let canvas: Element<'_, Gesture> =
                     canvas::Canvas::new(scene).width(Fill).height(height).into();
-                scrollable(canvas.map(Message::Gesture)).height(250).into()
+                scrollable(canvas.map(Message::Gesture))
+                    .on_scroll(|viewport| Message::TimelineScrolled(viewport.absolute_offset().y))
+                    .height(250)
+                    .into()
             }
             None => Space::new().height(250).into(),
         };
@@ -1152,7 +1343,7 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
                 language.pick("Cancelar", "Cancel"),
                 Some(Message::ConsentAnswered(false))
             ),
-            button(text(language.pick("Permitir y generar", "Allow and generate")).size(13))
+            button(text(language.pick("Permitir y continuar", "Allow and continue")).size(13))
                 .style(style::chosen)
                 .on_press(Message::ConsentAnswered(true)),
         ]

@@ -1,3 +1,4 @@
+use crate::assistant;
 use crate::facade::Events;
 use contracts::{
     BoxStream, IntegrationEvent, JobId, JobKind, JobOutcome, JobState, JobStatusDto, Result,
@@ -91,12 +92,16 @@ impl Jobs {
             status: status.clone(),
         };
         tokio::spawn(async move {
-            let permit = lane.acquire_owned().await;
-            let result = if cancel.is_cancelled() || permit.is_err() {
-                Err(ServiceError::Cancelled)
-            } else {
+            let permit = tokio::select! {
+                biased;
+                () = assistant::cancelled(&cancel) => None,
+                permit = lane.acquire_owned() => permit.ok(),
+            };
+            let result = if permit.is_some() {
                 handle.progress(0.0);
                 work(handle).await
+            } else {
+                Err(ServiceError::Cancelled)
             };
             let state = match result {
                 Ok(outcome) => JobState::Succeeded { outcome },

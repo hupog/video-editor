@@ -1,6 +1,6 @@
 use iced::theme::Palette;
 use iced::widget::{button, container};
-use iced::{Border, Color, Theme};
+use iced::{Border, Color, Shadow, Theme, Vector};
 
 pub(crate) const BACKGROUND: Color = Color::from_rgb8(22, 23, 27);
 pub(crate) const PANEL: Color = Color::from_rgb8(30, 32, 37);
@@ -50,6 +50,40 @@ pub(crate) fn notice(_: &Theme) -> container::Style {
             ..Border::default()
         },
         ..container::Style::default()
+    }
+}
+
+pub(crate) fn menu(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(RAISED.into()),
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: 7.0.into(),
+        },
+        shadow: Shadow {
+            color: Color::BLACK.scale_alpha(0.5),
+            offset: Vector::new(0.0, 4.0),
+            blur_radius: 14.0,
+        },
+        ..container::Style::default()
+    }
+}
+
+pub(crate) fn entry(_: &Theme, status: button::Status) -> button::Style {
+    let hovered = matches!(status, button::Status::Hovered | button::Status::Pressed);
+    button::Style {
+        background: hovered.then(|| ACCENT.into()),
+        text_color: match status {
+            button::Status::Disabled => MUTED.scale_alpha(0.6),
+            _ if hovered => Color::WHITE,
+            _ => TEXT,
+        },
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
     }
 }
 

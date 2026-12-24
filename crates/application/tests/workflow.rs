@@ -3,8 +3,8 @@
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AnalysisService, BriefDto, ClipDto, ClipEdge, ClipKind, EventStream,
-    ExportService, IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto,
+    AiEditService, AiRequestDto, AnalysisService, BriefDto, ClipDto, ClipEdge, ClipKind,
+    EventStream, ExportService, IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto,
     MediaLibraryService, PlaceMode, ProjectService, ServiceError, SettingsService,
     TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
 };
@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage::SqliteRepository;
 use tempfile::TempDir;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 struct FakeMedia;
@@ -94,6 +95,7 @@ struct Script {
     remote: bool,
     turns: Mutex<Vec<Vec<(&'static str, Value)>>>,
     seen: Mutex<Vec<ChatRequest>>,
+    wake: Notify,
 }
 
 impl Script {
@@ -103,6 +105,7 @@ impl Script {
             remote,
             turns: Mutex::new(turns),
             seen: Mutex::default(),
+            wake: Notify::new(),
         })
     }
 }
@@ -119,10 +122,21 @@ impl AiProvider for Script {
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
         self.seen.lock().unwrap().push(request.clone());
-        let next = self.turns.lock().unwrap().pop();
-        let Some(turn) = next else {
-            std::future::pending::<()>().await;
-            return Err(AiError::Unavailable);
+        let read_back = matches!(
+            request.messages.last(),
+            Some(ChatMessage::ToolResults(results))
+                if results.iter().any(|result| result.content.starts_with("Not closed yet"))
+        );
+        let next = if read_back {
+            Some(vec![done()])
+        } else {
+            self.turns.lock().unwrap().pop()
+        };
+        let turn = if let Some(turn) = next {
+            turn
+        } else {
+            self.wake.notified().await;
+            self.turns.lock().unwrap().pop().unwrap()
         };
         Ok(AssistantTurn {
             calls: turn
@@ -256,11 +270,11 @@ async fn a_draft_is_one_undoable_step_that_survives_a_restart() {
             revision: 1
         }
     );
-    let last = script.seen.lock().unwrap().last().unwrap().clone();
-    assert!(matches!(
-        last.messages.last(),
+    let seen = script.seen.lock().unwrap().clone();
+    assert!(seen.iter().any(|request| matches!(
+        request.messages.last(),
         Some(ChatMessage::ToolResults(results)) if results[0].is_error
-    ));
+    )));
 
     let edited = core.snapshot(project).await.unwrap();
     drop(core);
@@ -315,7 +329,10 @@ async fn a_remote_assistant_needs_consent_and_the_preview_is_what_is_sent() {
         Err(ServiceError::ConsentRequired)
     );
     assert!(script.seen.lock().unwrap().is_empty());
-    let preview = core.preview_outbound(project, brief()).await.unwrap();
+    let preview = core
+        .preview_outbound(project, AiRequestDto::Draft { brief: brief() })
+        .await
+        .unwrap();
     core.set_cloud_consent(true).await.unwrap();
     let job = core.generate_draft(project, brief()).await.unwrap();
     finish(&core, job).await;
@@ -429,6 +446,7 @@ async fn a_video_can_be_edited_from_start_to_end_without_the_assistant() {
         opacity: 0.5,
         ..LookDto::default()
     };
+    let content = core.copy(project, vec![chosen]).await.unwrap();
     let second_edit = core
         .apply(
             project,
@@ -444,7 +462,7 @@ async fn a_video_can_be_edited_from_start_to_end_without_the_assistant() {
                     text: "Adiós".into(),
                 },
                 TimelineCommandDto::PasteClips {
-                    clips: vec![chosen],
+                    content,
                     at_ticks: 20 * second,
                     mode: PlaceMode::Overwrite,
                 },
@@ -459,7 +477,13 @@ async fn a_video_can_be_edited_from_start_to_end_without_the_assistant() {
         .iter()
         .find(|clip| clip.start_ticks == 20 * second)
         .unwrap();
-    assert!((copy.speed_percent - 200.0).abs() < 0.01 && copy.id != chosen);
+    assert!((copy.speed_percent - 100.0).abs() < 0.01 && copy.id != chosen);
+    let sound = clips(&second_edit, TrackType::Audio);
+    let sound = sound
+        .iter()
+        .find(|clip| clip.start_ticks == 20 * second)
+        .unwrap();
+    assert!(sound.link_id.is_some() && sound.link_id == copy.link_id);
     assert!(
         edited
             .iter()
@@ -493,4 +517,111 @@ async fn trimming_an_edge_shortens_picture_and_sound() {
     for kind in [TrackType::Video, TrackType::Audio] {
         assert_eq!(clips(&trimmed, kind)[0].duration_ticks, 4 * second);
     }
+}
+
+#[tokio::test]
+async fn a_copied_clip_can_be_pasted_after_deleting_it() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: core.assets(project).await.unwrap()[0].id,
+        source_start_ticks: 0,
+        duration_ticks: 5 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let chosen = clips(&placed, TrackType::Video)[0].id;
+    let content = core.copy(project, vec![chosen]).await.unwrap();
+    let commands = vec![
+        TimelineCommandDto::RemoveClips {
+            clips: vec![chosen],
+            ripple: false,
+        },
+        TimelineCommandDto::PasteClips {
+            content,
+            at_ticks: second,
+            mode: PlaceMode::Overwrite,
+        },
+    ];
+    let pasted = core.apply(project, 1, commands).await.unwrap();
+    for kind in [TrackType::Video, TrackType::Audio] {
+        let starts: Vec<_> = clips(&pasted, kind)
+            .iter()
+            .map(|clip| clip.start_ticks)
+            .collect();
+        assert_eq!(starts, [second]);
+    }
+}
+
+#[tokio::test]
+async fn an_edit_made_while_the_assistant_works_does_not_lose_the_draft() {
+    let script = Script::new(false, vec![]);
+    let Setup { core, project, .. } = setup(script.clone()).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    let marker = TimelineCommandDto::AddMarker {
+        at_ticks: 0,
+        label: "Idea".into(),
+    };
+    core.apply(project, 0, vec![marker]).await.unwrap();
+    script
+        .turns
+        .lock()
+        .unwrap()
+        .push(vec![clip("c1", 0, 4000), done()]);
+    script.wake.notify_one();
+    let state = finish(&core, job).await;
+    assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
+    let edited = core.snapshot(project).await.unwrap();
+    assert_eq!(edited.markers.len(), 1);
+    assert_eq!(clips(&edited, TrackType::Video).len(), 1);
+}
+
+#[tokio::test]
+async fn a_job_waiting_in_the_queue_can_be_cancelled() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let output = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
+    let running = core.export(project, output("a.mp4")).await.unwrap();
+    let queued = core.export(project, output("b.mp4")).await.unwrap();
+    core.cancel(queued).await.unwrap();
+    assert_eq!(finish(&core, queued).await, JobState::Cancelled);
+    assert!(!core.status(running).await.unwrap().state.is_final());
+    core.cancel(running).await.unwrap();
+    assert_eq!(finish(&core, running).await, JobState::Cancelled);
+}
+
+#[tokio::test]
+async fn a_reply_with_a_failed_call_does_not_close_the_change() {
+    let trim = |from: i64, to: i64| {
+        (
+            "trim_clip",
+            json!({"ref": "c1", "source_in_ms": from, "source_out_ms": to}),
+        )
+    };
+    let script = Script::new(
+        false,
+        vec![
+            vec![clip("c1", 0, 4000), done()],
+            vec![trim(4000, 0), done()],
+            vec![trim(0, 3000), done()],
+        ],
+    );
+    let Setup { core, project, .. } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let job = core.refine(project, "Más corto".into()).await.unwrap();
+    assert!(matches!(
+        finish(&core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    let edited = core.snapshot(project).await.unwrap();
+    assert_eq!(edited.duration_ticks, 3 * contracts::TICKS_PER_SECOND);
 }

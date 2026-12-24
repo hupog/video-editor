@@ -313,6 +313,170 @@ fn a_failed_batch_changes_nothing() {
     assert_eq!(history.revision(), Revision(1));
 }
 
+fn captioned() -> Timeline {
+    let captions = (0..5_u8)
+        .map(|index| {
+            let clip = caption(40 + u128::from(index), 2 * i64::from(index), 2);
+            (CAPTIONS, clip)
+        })
+        .collect();
+    let commands = [
+        EditCommand::RemoveClips {
+            clips: vec![clip_id(20)],
+            ripple: false,
+        },
+        EditCommand::AddClips {
+            clips: captions,
+            placement: Placement::Strict,
+        },
+    ];
+    apply(&sample(), &commands, &assets()).unwrap()
+}
+
+fn caption_times(timeline: &Timeline) -> Vec<(ClipId, i64, i64)> {
+    let clips = &timeline.track(CAPTIONS).unwrap().clips;
+    clips
+        .iter()
+        .take_while(|clip| clip.id != clip_id(21))
+        .map(|clip| (clip.id, clip.start.as_millis(), clip.end().as_millis()))
+        .collect()
+}
+
+#[test]
+fn ripple_trimming_the_start_drops_the_captions_that_were_cut() {
+    let trim = EditCommand::Trim {
+        clip: clip_id(0),
+        edge: Edge::Start,
+        delta: seconds(4),
+        mode: TrimMode::Ripple,
+    };
+    let result = apply(&captioned(), &[trim], &assets()).unwrap();
+    assert_eq!(
+        caption_times(&result),
+        [
+            (clip_id(42), 0, 2000),
+            (clip_id(43), 2000, 4000),
+            (clip_id(44), 4000, 6000)
+        ]
+    );
+    assert_eq!(layout(&result, VIDEO), [(0, 6), (6, 16), (16, 26)]);
+    assert_eq!(layout(&result, AUDIO), layout(&result, VIDEO));
+}
+
+#[test]
+fn ripple_extending_the_start_pushes_captions_but_not_a_title_on_the_first_frame() {
+    let title = Clip::new(
+        clip_id(60),
+        seconds(0),
+        seconds(1),
+        Content::Title {
+            title: Title {
+                text: "Hola".into(),
+                style: StyleId::new("title"),
+            },
+        },
+    );
+    let titles = TrackId::from_uuid(Uuid::from_u128(13));
+    let commands = [
+        EditCommand::AddTrack {
+            id: titles,
+            kind: TrackKind::Video,
+            name: String::new(),
+            index: 3,
+        },
+        EditCommand::AddClips {
+            clips: vec![(titles, title)],
+            placement: Placement::Strict,
+        },
+        EditCommand::Trim {
+            clip: clip_id(0),
+            edge: Edge::Start,
+            delta: seconds(-2),
+            mode: TrimMode::Ripple,
+        },
+    ];
+    let result = apply(&captioned(), &commands, &assets()).unwrap();
+    assert_eq!(layout(&result, VIDEO)[..2], [(0, 12), (12, 22)]);
+    assert_eq!(caption_times(&result)[0], (clip_id(40), 2000, 4000));
+    assert_eq!(layout(&result, titles), [(0, 1)]);
+}
+
+#[test]
+fn changing_the_speed_rescales_the_captions_of_the_clip() {
+    let faster = EditCommand::SetSpeed {
+        clip: clip_id(0),
+        speed: Speed::new(2, 1).unwrap(),
+        ripple: true,
+    };
+    let result = apply(&captioned(), &[faster], &assets()).unwrap();
+    let times: Vec<_> = caption_times(&result)
+        .into_iter()
+        .map(|(_, start, end)| (start, end))
+        .collect();
+    let expected = [
+        (0, 1000),
+        (1000, 2000),
+        (2000, 3000),
+        (3000, 4000),
+        (4000, 5000),
+    ];
+    assert_eq!(times, expected);
+    assert_eq!(layout(&result, CAPTIONS)[5..], [(5, 15), (15, 25)]);
+    let Content::Caption { words, .. } = &result.track(CAPTIONS).unwrap().clips[1].content else {
+        panic!("a caption");
+    };
+    assert_eq!(words[0].end, seconds(1));
+}
+
+#[test]
+fn covering_the_middle_of_a_clip_unlinks_its_untouched_sound() {
+    let mut cover = footage(70, 4, 2, 0);
+    cover.link = None;
+    let commands = [
+        EditCommand::AddClips {
+            clips: vec![(VIDEO, cover)],
+            placement: Placement::Overwrite,
+        },
+        EditCommand::RemoveClips {
+            clips: vec![clip_id(0)],
+            ripple: false,
+        },
+    ];
+    let result = apply(&sample(), &commands, &assets()).unwrap();
+    assert_eq!(layout(&result, AUDIO)[0], (0, 10));
+    assert_eq!(layout(&result, VIDEO)[..2], [(4, 6), (6, 10)]);
+}
+
+#[test]
+fn the_same_point_can_be_cut_again() {
+    let cut = EditCommand::Split {
+        clip: clip_id(2),
+        at: seconds(25),
+    };
+    let right = clip_id(2).split_at(seconds(25).ticks());
+    let commands = [
+        cut.clone(),
+        EditCommand::Move {
+            clips: vec![right],
+            delta: seconds(20),
+            track: None,
+            placement: Placement::Strict,
+        },
+        EditCommand::Trim {
+            clip: clip_id(2),
+            edge: Edge::End,
+            delta: seconds(5),
+            mode: TrimMode::Normal,
+        },
+        cut,
+    ];
+    let result = apply(&sample(), &commands, &assets()).unwrap();
+    assert_eq!(layout(&result, VIDEO)[2..], [(20, 25), (25, 30), (45, 50)]);
+    let clips = &result.track(VIDEO).unwrap().clips;
+    assert_ne!(clips[3].link, clips[4].link);
+    assert_eq!(clips[3].link, result.track(AUDIO).unwrap().clips[3].link);
+}
+
 fn any_clip() -> impl Strategy<Value = ClipId> {
     prop_oneof![0_u128..3, 10_u128..13, 20_u128..23].prop_map(clip_id)
 }
@@ -430,7 +594,7 @@ proptest! {
         };
         let (start, end) = (clip.start, clip.end());
         let cut = start + TimeCode::from_ticks(at);
-        let right = split_clip(&mut clip, cut).unwrap();
+        let right = split_clip(&mut clip, cut, &Used::default()).unwrap();
         prop_assert_eq!((clip.start, clip.end()), (start, cut));
         prop_assert_eq!((right.start, right.end()), (cut, end));
     }

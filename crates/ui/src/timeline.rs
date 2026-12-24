@@ -60,6 +60,15 @@ pub(crate) enum Gesture {
     },
     Scroll(f32),
     Toggle(Uuid, Switch),
+    Menu(Spot, Point),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spot {
+    Clip { clip: Uuid, at: i64 },
+    Lane { track: Uuid, at: i64 },
+    Header(Uuid),
+    Ruler { marker: Option<Uuid>, at: i64 },
 }
 
 pub(crate) struct Scene<'a> {
@@ -337,6 +346,33 @@ impl Scene<'_> {
             chosen = HashSet::from([clip.id]);
         }
         Some(Gesture::Choose(chosen.into_iter().collect()))
+    }
+
+    fn spot_at(&self, at: Point) -> Option<Spot> {
+        let time = self.on_frame(self.time_at(at.x));
+        if at.y < RULER {
+            let marker = self
+                .timeline
+                .markers
+                .iter()
+                .find(|marker| (self.x(marker.at_ticks) - at.x).abs() <= EDGE)
+                .map(|marker| marker.id);
+            return (at.x >= HEADER).then_some(Spot::Ruler { marker, at: time });
+        }
+        let track = self.row_at(at.y)?;
+        if at.x < HEADER || track.locked {
+            return Some(Spot::Header(track.id));
+        }
+        Some(self.clip_at(at).map_or(
+            Spot::Lane {
+                track: track.id,
+                at: time,
+            },
+            |(_, clip)| Spot::Clip {
+                clip: clip.id,
+                at: time,
+            },
+        ))
     }
 
     fn switch_at(&self, at: Point) -> Option<Gesture> {
@@ -810,6 +846,13 @@ impl canvas::Program<Gesture> for Scene<'_> {
             mouse::Event::ButtonPressed(mouse::Button::Left) if inside.is_some() => self
                 .press(pointer, at)
                 .map(|gesture| Action::publish(gesture).and_capture()),
+            mouse::Event::ButtonPressed(mouse::Button::Right)
+                if inside.is_some() && pointer.drag.is_none() =>
+            {
+                let position = cursor.position()?;
+                self.spot_at(at)
+                    .map(|spot| Action::publish(Gesture::Menu(spot, position)).and_capture())
+            }
             mouse::Event::ButtonReleased(mouse::Button::Left) => Some(
                 self.release(pointer, at)
                     .map_or_else(Action::request_redraw, Action::publish),

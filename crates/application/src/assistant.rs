@@ -60,24 +60,18 @@ fn profile_text(profile: Option<&EditorialProfile>) -> String {
     let Some(profile) = profile else {
         return String::new();
     };
-    let lists = (
-        profile.purposes.join(", "),
-        profile.calls_to_action.join(", "),
-    );
     let lines = [
-        ("Role", profile.role.as_str()),
-        ("Purposes", lists.0.as_str()),
-        ("Audience", profile.audience.as_str()),
-        ("Tone", profile.tone.as_str()),
-        ("Language", profile.language.as_str()),
-        ("Captions", profile.caption_style.as_str()),
-        ("Pace", profile.pace.as_str()),
-        ("Usual calls to action", lists.1.as_str()),
+        ("Usual content", profile.content_types.join(", ")),
+        ("Audience", profile.audiences.join(", ")),
+        ("Goal", profile.goals.join(", ")),
+        ("Where it is published", profile.contexts.join(", ")),
+        ("Tone", profile.tones.join(", ")),
+        ("Notes", profile.notes.trim().to_owned()),
     ]
     .into_iter()
     .filter(|(_, value)| !value.is_empty())
     .fold(String::new(), |lines, (name, value)| {
-        lines + name + ": " + value + "\n"
+        lines + name + ": " + &value + "\n"
     });
     if lines.is_empty() {
         return lines;
@@ -130,9 +124,14 @@ async fn converse(
         let calls = turn.calls.clone();
         request.messages.push(ChatMessage::Assistant(turn));
         let mut needs_correction = calls.is_empty();
-        let mut results = Vec::with_capacity(calls.len());
+        let mut results: Vec<ToolResult> = Vec::with_capacity(calls.len());
         for call in calls {
-            let outcome = drafting.call(&call.name, &call.input);
+            let failed_before = results.iter().any(|result| result.is_error);
+            let outcome = if failed_before && call.name == "finish_draft" {
+                Err("another call in this reply failed; correct it before finishing".into())
+            } else {
+                drafting.call(&call.name, &call.input)
+            };
             if let Err(error) = &outcome {
                 tracing::debug!(tool = call.name, error, "tool call rejected");
                 last_error.clone_from(error);

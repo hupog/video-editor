@@ -13,14 +13,12 @@ pub struct Project {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorialProfile {
-    pub role: String,
-    pub purposes: Vec<String>,
-    pub audience: String,
-    pub tone: String,
-    pub language: String,
-    pub caption_style: String,
-    pub pace: String,
-    pub calls_to_action: Vec<String>,
+    pub content_types: Vec<String>,
+    pub audiences: Vec<String>,
+    pub goals: Vec<String>,
+    pub contexts: Vec<String>,
+    pub tones: Vec<String>,
+    pub notes: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

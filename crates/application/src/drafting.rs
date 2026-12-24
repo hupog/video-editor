@@ -1,8 +1,8 @@
 use crate::captions;
 use domain::{
-    Analysis, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, EditCommand, FrameRate, LinkId,
-    Placement, Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind,
-    apply,
+    Analysis, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Edge, EditCommand, FrameRate,
+    LinkId, Placement, Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId,
+    TrackKind, TrimMode, apply,
 };
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -13,6 +13,11 @@ use std::sync::Arc;
 
 const TITLE_DURATION: TimeCode = TimeCode::from_millis(3000);
 const SHORTEST_CLIP: TimeCode = TimeCode::from_millis(400);
+const READ_BACK: &str = "\
+Not closed yet. This is what the viewer will hear, clip by clip. \
+Remove every clip said to the film crew instead of the viewer, such as asking whether the take was good or offering to repeat it, \
+and every clip that breaks the request. The last clip must work as an ending. \
+Then call finish_draft again; if everything is right, call it now without changes.";
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -156,6 +161,7 @@ pub(crate) struct Drafting {
     captions: TrackId,
     style: StyleId,
     limits: Option<TimeRange>,
+    read_back: bool,
     summary: Option<String>,
 }
 
@@ -184,6 +190,7 @@ impl Drafting {
             captions: missing(),
             style: StyleId::new("block"),
             limits: brief.map(|brief| brief.duration),
+            read_back: brief.is_none(),
             summary: None,
         };
         if brief.is_some() {
@@ -400,13 +407,6 @@ impl Drafting {
             .ok_or_else(|| format!("unknown clip ref {name}"))
     }
 
-    fn position_before(&self, name: &str) -> Result<TimeCode, String> {
-        if name.is_empty() {
-            return Ok(self.main_end());
-        }
-        Ok(self.find(name)?.start)
-    }
-
     fn add_clip(&mut self, request: AddClip) -> Result<String, String> {
         if self.clips.contains_key(&request.r#ref) {
             return Err(format!(
@@ -438,8 +438,8 @@ impl Drafting {
     fn words(&self, asset_ref: &str, from_ms: i64, to_ms: i64) -> HashSet<String> {
         let range = TimeRange::new(TimeCode::from_millis(from_ms), TimeCode::from_millis(to_ms));
         let analysis = self
-            .sources
-            .get(asset_ref)
+            .source(asset_ref)
+            .ok()
             .and_then(|(_, source)| source.analysis.as_ref());
         let (Ok(range), Some(analysis)) = (range, analysis) else {
             return HashSet::new();
@@ -485,10 +485,68 @@ impl Drafting {
         to_ms: i64,
         at: TimeCode,
     ) -> Result<ClipId, String> {
-        let (asset_id, source) = self
-            .sources
+        let (_, source) = self.source(asset_ref)?;
+        let range = self.checked_range(source, from_ms, to_ms)?;
+        let (asset_id, source) = self.source(asset_ref)?;
+        let link = LinkId::generate();
+        let media = || {
+            let content = Content::Asset {
+                asset_id: *asset_id,
+                source_start: range.start(),
+                speed: Speed::NORMAL,
+            };
+            let mut clip = Clip::new(ClipId::generate(), at, range.duration(), content);
+            clip.link = Some(link);
+            clip
+        };
+        let picture = media();
+        let id = picture.id;
+        let mut clips = vec![(self.main, picture)];
+        if source.has_audio {
+            clips.push((self.sound, media()));
+        }
+        clips.extend(self.captions_for(source, range, at));
+        let free = clips.iter().all(|(track, clip)| {
+            self.timeline.track(*track).is_none_or(|track| {
+                track
+                    .clips
+                    .iter()
+                    .all(|other| other.end() <= clip.start || other.start >= clip.end())
+            })
+        });
+        let placement = if free {
+            Placement::Strict
+        } else {
+            Placement::Insert
+        };
+        self.edit(vec![EditCommand::AddClips { clips, placement }])?;
+        Ok(id)
+    }
+
+    fn source(&self, asset_ref: &str) -> Result<&(AssetId, Source), String> {
+        self.sources
             .get(asset_ref)
-            .ok_or_else(|| format!("unknown asset ref {asset_ref}"))?;
+            .or_else(|| {
+                self.sources
+                    .values()
+                    .find(|(_, source)| source.name == asset_ref)
+            })
+            .ok_or_else(|| {
+                let mut known: Vec<_> = self.sources.keys().map(String::as_str).collect();
+                known.sort_unstable();
+                format!(
+                    "unknown asset ref {asset_ref}, use one of: {}",
+                    known.join(", ")
+                )
+            })
+    }
+
+    fn checked_range(
+        &self,
+        source: &Source,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Result<TimeRange, String> {
         let rate: FrameRate = self.timeline.canvas().frame_rate;
         let from = rate.snap(TimeCode::from_millis(from_ms));
         let limit = source
@@ -505,131 +563,240 @@ impl Drafting {
                 SHORTEST_CLIP.as_millis()
             ));
         }
-        let range = TimeRange::new(from, to).map_err(|error| error.to_string())?;
-        let link = LinkId::generate();
-        let media = || {
-            let content = Content::Asset {
-                asset_id: *asset_id,
-                source_start: from,
-                speed: Speed::NORMAL,
-            };
-            let mut clip = Clip::new(ClipId::generate(), at, range.duration(), content);
-            clip.link = Some(link);
-            clip
-        };
-        let picture = media();
-        let id = picture.id;
-        let mut clips = vec![(self.main, picture)];
-        if source.has_audio {
-            clips.push((self.sound, media()));
-        }
-        if let Some(analysis) = &source.analysis {
-            clips.extend(
-                captions::for_segment(&analysis.transcript, range, at, &self.style)
-                    .into_iter()
-                    .map(|clip| (self.captions, clip)),
-            );
-        }
-        self.edit(vec![EditCommand::AddClips {
-            clips,
-            placement: Placement::Insert,
-        }])?;
-        Ok(id)
+        TimeRange::new(from, to).map_err(|error| error.to_string())
     }
 
-    fn remove(&mut self, name: &str) -> Result<Clip, String> {
+    fn captions_for(
+        &self,
+        source: &Source,
+        range: TimeRange,
+        at: TimeCode,
+    ) -> Vec<(TrackId, Clip)> {
+        source.analysis.as_ref().map_or_else(Vec::new, |analysis| {
+            captions::for_segment(&analysis.transcript, range, at, &self.style)
+                .into_iter()
+                .map(|clip| (self.captions, clip))
+                .collect()
+        })
+    }
+
+    fn block(&self, main: &Clip) -> Vec<(TrackId, Clip)> {
+        self.timeline
+            .clips()
+            .filter(|(track, clip)| {
+                let inside = clip.start >= main.start
+                    && clip.start < main.end()
+                    && (track.kind == TrackKind::Caption || clip.end() <= main.end());
+                let linked = clip.link.is_some() && clip.link == main.link;
+                let follows = track.id != self.main && !track.state.locked && inside;
+                clip.id == main.id || linked || follows
+            })
+            .map(|(track, clip)| (track.id, clip.clone()))
+            .collect()
+    }
+
+    fn remove(&mut self, name: &str) -> Result<(), String> {
         let clip = self.find(name)?;
-        let titles = self.titles_over(&clip);
-        let mut clips = vec![clip.id];
-        clips.extend(titles);
+        let clips = self
+            .block(&clip)
+            .into_iter()
+            .map(|(_, clip)| clip.id)
+            .collect();
         self.edit(vec![EditCommand::RemoveClips {
             clips,
             ripple: true,
         }])?;
         self.clips.remove(name);
-        Ok(clip)
+        Ok(())
     }
 
-    fn titles_over(&self, clip: &Clip) -> Vec<ClipId> {
-        self.timeline
-            .track(self.titles)
-            .into_iter()
-            .flat_map(|track| &track.clips)
-            .filter(|title| {
-                matches!(title.content, Content::Title { .. })
-                    && title.start >= clip.start
-                    && title.end() <= clip.end()
-            })
-            .map(|title| title.id)
-            .collect()
-    }
-
-    fn rebuild(
+    fn atomically(
         &mut self,
-        name: &str,
-        source_ms: Option<(i64, i64)>,
-        at: impl FnOnce(&Self, &Clip) -> Result<TimeCode, String>,
+        change: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<String, String> {
-        let saved = (
-            self.timeline.clone(),
-            self.commands.len(),
-            self.clips.clone(),
-        );
-        let outcome = (|| {
-            let titles = self.title_texts(&self.find(name)?);
-            let clip = self.remove(name)?;
-            let (Content::Asset { asset_id, .. }, Some(range)) =
-                (&clip.content, clip.source_range())
-            else {
-                return Err("only media clips can change".to_owned());
-            };
-            let asset_ref = self
-                .sources
-                .iter()
-                .find(|(_, (id, _))| id == asset_id)
-                .map(|(asset, _)| asset.clone())
-                .ok_or("this clip uses media that is not available")?;
-            let (from, to) =
-                source_ms.unwrap_or((range.start().as_millis(), range.end().as_millis()));
-            let position = at(self, &clip)?;
-            let id = self.place(&asset_ref, from, to, position)?;
-            self.clips.insert(name.into(), id);
-            for text in titles {
-                self.title_on(id, &text)?;
+        let (timeline, commands) = (self.timeline.clone(), self.commands.len());
+        match change(self) {
+            Ok(()) => Ok(self.status()),
+            Err(error) => {
+                self.timeline = timeline;
+                self.commands.truncate(commands);
+                Err(error)
             }
-            Ok(self.status())
-        })();
-        if outcome.is_err() {
-            self.timeline = saved.0;
-            self.commands.truncate(saved.1);
-            self.clips = saved.2;
         }
-        outcome
-    }
-
-    fn title_texts(&self, clip: &Clip) -> Vec<String> {
-        self.titles_over(clip)
-            .into_iter()
-            .filter_map(|id| self.timeline.clip(id))
-            .filter_map(|(_, title)| match &title.content {
-                Content::Title { title } => Some(title.text.clone()),
-                _ => None,
-            })
-            .collect()
     }
 
     fn trim_clip(&mut self, request: &TrimClip) -> Result<String, String> {
-        let range = (request.source_in_ms, request.source_out_ms);
-        self.rebuild(&request.r#ref, Some(range), |_, clip| Ok(clip.start))
+        self.atomically(|draft| draft.retime(request))
+    }
+
+    fn retime(&mut self, request: &TrimClip) -> Result<(), String> {
+        let clip = self.find(&request.r#ref)?;
+        let (
+            Content::Asset {
+                asset_id, speed, ..
+            },
+            Some(old),
+        ) = (&clip.content, clip.source_range())
+        else {
+            return Err("only media clips can change".into());
+        };
+        let speed = *speed;
+        let asset_ref = self
+            .sources
+            .iter()
+            .find(|(_, (id, _))| id == asset_id)
+            .map(|(name, _)| name.clone())
+            .ok_or("this clip uses media that is not available")?;
+        let (_, source) = self.source(&asset_ref)?;
+        let new = self.checked_range(source, request.source_in_ms, request.source_out_ms)?;
+        let titles = self.titles_over(&clip);
+        let rate = self.timeline.canvas().frame_rate;
+        let start = rate.snap(speed.source_to_timeline(new.start() - old.start()));
+        let end = rate.snap(speed.source_to_timeline(new.end() - old.end()));
+        let mut trims = [(Edge::Start, start), (Edge::End, end)];
+        if end > TimeCode::ZERO {
+            trims.reverse();
+        }
+        for (edge, delta) in trims {
+            if delta != TimeCode::ZERO {
+                self.edit(vec![EditCommand::Trim {
+                    clip: clip.id,
+                    edge,
+                    delta,
+                    mode: TrimMode::Ripple,
+                }])?;
+            }
+        }
+        let clip = self.find(&request.r#ref)?;
+        if speed == Speed::NORMAL {
+            self.caption_exposed(&asset_ref, &clip, old)?;
+        }
+        self.fit_titles(&titles, &clip)
+    }
+
+    fn caption_exposed(
+        &mut self,
+        asset_ref: &str,
+        clip: &Clip,
+        old: TimeRange,
+    ) -> Result<(), String> {
+        let new = clip.source_range().ok_or("only media clips can change")?;
+        let (_, source) = self.source(asset_ref)?;
+        let exposed = [
+            (new.start(), new.end().min(old.start())),
+            (new.start().max(old.end()), new.end()),
+        ];
+        let clips: Vec<_> = exposed
+            .into_iter()
+            .filter(|(from, to)| to > from)
+            .filter_map(|(from, to)| TimeRange::new(from, to).ok())
+            .flat_map(|range| {
+                let at = clip.start + (range.start() - new.start());
+                self.captions_for(source, range, at)
+            })
+            .collect();
+        if clips.is_empty() {
+            return Ok(());
+        }
+        self.edit(vec![EditCommand::AddClips {
+            clips,
+            placement: Placement::Overwrite,
+        }])
+    }
+
+    fn titles_over(&self, clip: &Clip) -> Vec<ClipId> {
+        self.block(clip)
+            .into_iter()
+            .filter(|(_, clip)| matches!(clip.content, Content::Title { .. }))
+            .map(|(_, clip)| clip.id)
+            .collect()
+    }
+
+    fn fit_titles(&mut self, titles: &[ClipId], clip: &Clip) -> Result<(), String> {
+        for id in titles {
+            let Some((_, title)) = self.timeline.clip(*id) else {
+                continue;
+            };
+            let command = if title.start >= clip.end() || title.start < clip.start {
+                EditCommand::RemoveClips {
+                    clips: vec![*id],
+                    ripple: false,
+                }
+            } else if title.end() > clip.end() {
+                EditCommand::Trim {
+                    clip: *id,
+                    edge: Edge::End,
+                    delta: clip.end() - title.end(),
+                    mode: TrimMode::Normal,
+                }
+            } else {
+                continue;
+            };
+            self.edit(vec![command])?;
+        }
+        Ok(())
     }
 
     fn move_clip(&mut self, request: &MoveClip) -> Result<String, String> {
         if request.r#ref == request.before_ref {
             return Err("a clip cannot be placed before itself".into());
         }
-        self.rebuild(&request.r#ref, None, |draft, _| {
-            draft.position_before(&request.before_ref)
-        })
+        let moved = self.find(&request.r#ref)?.id;
+        let before = if request.before_ref.is_empty() {
+            None
+        } else {
+            Some(self.find(&request.before_ref)?.id)
+        };
+        self.atomically(|draft| draft.reorder(moved, before))
+    }
+
+    fn reorder(&mut self, moved: ClipId, before: Option<ClipId>) -> Result<(), String> {
+        let main = self.timeline.track(self.main).ok_or("no main track")?;
+        let mut previous_end = TimeCode::ZERO;
+        let mut blocks: Vec<_> = main
+            .clips
+            .iter()
+            .map(|clip| {
+                let gap = clip.start - previous_end;
+                previous_end = clip.end();
+                (clip.id, gap, clip.clone(), self.block(clip))
+            })
+            .collect();
+        let from = blocks
+            .iter()
+            .position(|(id, ..)| *id == moved)
+            .ok_or("only clips of the main track can move")?;
+        let block = blocks.remove(from);
+        let to = before.map_or(Some(blocks.len()), |before| {
+            blocks.iter().position(|(id, ..)| *id == before)
+        });
+        blocks.insert(to.ok_or("unknown destination")?, block);
+        let mut at = TimeCode::ZERO;
+        let mut clips = Vec::new();
+        for (_, gap, main, block) in blocks {
+            at += gap;
+            let delta = at - main.start;
+            at += main.duration;
+            if delta != TimeCode::ZERO {
+                clips.extend(block.into_iter().map(|(track, mut clip)| {
+                    clip.start += delta;
+                    (track, clip)
+                }));
+            }
+        }
+        if clips.is_empty() {
+            return Ok(());
+        }
+        self.edit(vec![
+            EditCommand::RemoveClips {
+                clips: clips.iter().map(|(_, clip)| clip.id).collect(),
+                ripple: false,
+            },
+            EditCommand::AddClips {
+                clips,
+                placement: Placement::Strict,
+            },
+        ])
     }
 
     fn add_title(&mut self, request: &AddTitle) -> Result<String, String> {
@@ -675,8 +842,40 @@ impl Drafting {
                 limits.end().as_seconds()
             ));
         }
+        if !self.read_back {
+            self.read_back = true;
+            return Ok(format!("{READ_BACK}\n{}", self.script()));
+        }
         self.summary = Some(request.summary);
         Ok("ok".into())
+    }
+
+    fn script(&self) -> String {
+        let clips = self.timeline.track(self.main).map(|track| &track.clips);
+        clips
+            .into_iter()
+            .flatten()
+            .fold(String::new(), |mut text, clip| {
+                let spoken = self.spoken(clip);
+                let _ = writeln!(text, "{}: {spoken}", self.name_of(clip.id));
+                text
+            })
+    }
+
+    fn spoken(&self, clip: &Clip) -> String {
+        let (Content::Asset { asset_id, .. }, Some(range)) = (&clip.content, clip.source_range())
+        else {
+            return String::new();
+        };
+        let words = self
+            .sources
+            .values()
+            .find(|(id, _)| id == asset_id)
+            .and_then(|(_, source)| source.analysis.as_ref())
+            .into_iter()
+            .flat_map(|analysis| analysis.transcript.words_within(range))
+            .map(|word| word.text.trim());
+        words.collect::<Vec<_>>().join(" ")
     }
 }
 
