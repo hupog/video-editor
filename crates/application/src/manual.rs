@@ -1,0 +1,457 @@
+use crate::mapping::{edit, invalid};
+use contracts::{
+    ClipEdge, ColorDto, LookDto, PlaceMode, Result, TimelineCommandDto, TrackType, TransitionDto,
+    TransitionStyle, TrimStyle, VolumeDto,
+};
+use domain::{
+    Animated, Asset, AssetId, Clip, ClipId, ColorAdjust, Content, Edge, EditCommand, EditError,
+    LinkId, Marker, MarkerId, Placement, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
+    TrackId, TrackKind, TrackState, Transform, Transition, TransitionKind, TrimMode, Word,
+};
+use std::collections::HashMap;
+use uuid::Uuid;
+
+const PERCENT: u32 = 100;
+
+fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
+    clips.into_iter().map(ClipId::from_uuid).collect()
+}
+
+const fn time(ticks: i64) -> TimeCode {
+    TimeCode::from_ticks(ticks)
+}
+
+const fn placement(mode: PlaceMode) -> Placement {
+    match mode {
+        PlaceMode::Insert => Placement::Insert,
+        PlaceMode::Overwrite => Placement::Overwrite,
+    }
+}
+
+fn find(timeline: &Timeline, id: Uuid) -> Result<(&Track, &Clip)> {
+    let id = ClipId::from_uuid(id);
+    timeline
+        .clip(id)
+        .ok_or_else(|| edit(&EditError::UnknownClip(id)))
+}
+
+pub(crate) fn commands(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
+        TimelineCommandDto::PlaceAsset {
+            asset,
+            source_start_ticks,
+            duration_ticks,
+            track,
+            at_ticks,
+            mode,
+        } => {
+            let asset = assets
+                .iter()
+                .find(|candidate| *candidate.id.as_uuid() == asset)
+                .ok_or_else(|| invalid("unknown media"))?;
+            return Ok(place_asset(
+                timeline,
+                asset,
+                (time(source_start_ticks), time(duration_ticks)),
+                track.map(TrackId::from_uuid),
+                time(at_ticks),
+                placement(mode),
+            ));
+        }
+        TimelineCommandDto::PlaceTitle {
+            text,
+            at_ticks,
+            duration_ticks,
+        } => {
+            return Ok(place_title(
+                timeline,
+                text,
+                time(at_ticks),
+                time(duration_ticks),
+            ));
+        }
+        TimelineCommandDto::PasteClips {
+            clips,
+            at_ticks,
+            mode,
+        } => paste(timeline, &clips, time(at_ticks), placement(mode))?,
+        TimelineCommandDto::SetLook { clip, look } => {
+            let (_, found) = find(timeline, clip)?;
+            EditCommand::SetTransform {
+                clip: found.id,
+                transform: transform(&found.transform, &look),
+            }
+        }
+        TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
+        TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
+            clip: ClipId::from_uuid(clip),
+            speed: speed(percent)?,
+            ripple: true,
+        },
+        other => simple(other),
+    };
+    Ok(vec![single])
+}
+
+fn simple(request: TimelineCommandDto) -> EditCommand {
+    match request {
+        TimelineCommandDto::RemoveClips { clips, ripple } => EditCommand::RemoveClips {
+            clips: ids(clips),
+            ripple,
+        },
+        TimelineCommandDto::Split { clip, at_ticks } => EditCommand::Split {
+            clip: ClipId::from_uuid(clip),
+            at: time(at_ticks),
+        },
+        TimelineCommandDto::SplitAll { at_ticks } => EditCommand::SplitAll { at: time(at_ticks) },
+        TimelineCommandDto::Trim {
+            clip,
+            edge,
+            delta_ticks,
+            style,
+        } => EditCommand::Trim {
+            clip: ClipId::from_uuid(clip),
+            edge: match edge {
+                ClipEdge::Start => Edge::Start,
+                ClipEdge::End => Edge::End,
+            },
+            delta: time(delta_ticks),
+            mode: match style {
+                TrimStyle::Normal => TrimMode::Normal,
+                TrimStyle::Ripple => TrimMode::Ripple,
+                TrimStyle::Roll => TrimMode::Roll,
+            },
+        },
+        TimelineCommandDto::Move {
+            clips,
+            delta_ticks,
+            track,
+            mode,
+        } => EditCommand::Move {
+            clips: ids(clips),
+            delta: time(delta_ticks),
+            track: track.map(TrackId::from_uuid),
+            placement: placement(mode),
+        },
+        TimelineCommandDto::Slip { clip, delta_ticks } => EditCommand::Slip {
+            clip: ClipId::from_uuid(clip),
+            delta: time(delta_ticks),
+        },
+        TimelineCommandDto::Slide { clip, delta_ticks } => EditCommand::Slide {
+            clip: ClipId::from_uuid(clip),
+            delta: time(delta_ticks),
+        },
+        TimelineCommandDto::CloseGap { track, at_ticks } => EditCommand::CloseGap {
+            track: TrackId::from_uuid(track),
+            at: time(at_ticks),
+        },
+        TimelineCommandDto::SetDisabled { clips, disabled } => EditCommand::SetDisabled {
+            clips: ids(clips),
+            disabled,
+        },
+        TimelineCommandDto::Unlink { clips } => EditCommand::SetLink {
+            clips: ids(clips),
+            link: None,
+        },
+        other => property(other),
+    }
+}
+
+fn property(request: TimelineCommandDto) -> EditCommand {
+    match request {
+        TimelineCommandDto::SetColor { clip, color } => EditCommand::SetColor {
+            clip: ClipId::from_uuid(clip),
+            color: adjust(color),
+        },
+        TimelineCommandDto::SetVolume { clip, volume } => EditCommand::SetSound {
+            clip: ClipId::from_uuid(clip),
+            sound: sound(volume),
+        },
+        TimelineCommandDto::SetTransition { clip, transition } => EditCommand::SetTransition {
+            clip: ClipId::from_uuid(clip),
+            transition: transition.map(transition_of),
+        },
+        TimelineCommandDto::AddTrack { kind } => {
+            let (kind, name) = match kind {
+                TrackType::Video => (TrackKind::Video, "V"),
+                TrackType::Audio => (TrackKind::Audio, "A"),
+                TrackType::Caption => (TrackKind::Caption, "Subtítulos"),
+            };
+            add_track(TrackId::generate(), kind, name)
+        }
+        TimelineCommandDto::RemoveTrack { track } => EditCommand::RemoveTrack {
+            id: TrackId::from_uuid(track),
+        },
+        TimelineCommandDto::SetTrack {
+            track,
+            locked,
+            muted,
+            solo,
+            hidden,
+        } => EditCommand::SetTrackState {
+            id: TrackId::from_uuid(track),
+            state: TrackState {
+                locked,
+                muted,
+                solo,
+                hidden,
+            },
+        },
+        TimelineCommandDto::AddMarker { at_ticks, label } => EditCommand::AddMarker {
+            marker: Marker {
+                id: MarkerId::generate(),
+                at: time(at_ticks),
+                label,
+            },
+        },
+        TimelineCommandDto::RemoveMarker { marker } => EditCommand::RemoveMarker {
+            id: MarkerId::from_uuid(marker),
+        },
+        other => unreachable!("{other:?} is handled before"),
+    }
+}
+
+fn add_track(id: TrackId, kind: TrackKind, name: &str) -> EditCommand {
+    EditCommand::AddTrack {
+        id,
+        kind,
+        name: name.into(),
+        index: usize::MAX,
+    }
+}
+
+fn first_track(timeline: &Timeline, kind: TrackKind) -> Option<TrackId> {
+    timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == kind && !track.state.locked)
+        .map(|track| track.id)
+}
+
+fn place_asset(
+    timeline: &Timeline,
+    asset: &Asset,
+    (source_start, duration): (TimeCode, TimeCode),
+    track: Option<TrackId>,
+    at: TimeCode,
+    placement: Placement,
+) -> Vec<EditCommand> {
+    let mut commands = Vec::new();
+    let mut destination = |kind, name| {
+        let wanted = track
+            .and_then(|id| timeline.track(id))
+            .filter(|track| track.kind == kind)
+            .map(|track| track.id);
+        wanted
+            .or_else(|| first_track(timeline, kind))
+            .unwrap_or_else(|| {
+                let id = TrackId::generate();
+                commands.push(add_track(id, kind, name));
+                id
+            })
+    };
+    let facts = asset.facts();
+    let link = (facts.has_video && facts.has_audio).then(LinkId::generate);
+    let clip = |id: AssetId| {
+        let content = Content::Asset {
+            asset_id: id,
+            source_start,
+            speed: Speed::NORMAL,
+        };
+        let mut clip = Clip::new(ClipId::generate(), at, duration, content);
+        clip.link = link;
+        clip
+    };
+    let mut clips = Vec::new();
+    if facts.has_video {
+        clips.push((destination(TrackKind::Video, "V1"), clip(asset.id)));
+    }
+    if facts.has_audio {
+        clips.push((destination(TrackKind::Audio, "A1"), clip(asset.id)));
+    }
+    commands.push(EditCommand::AddClips { clips, placement });
+    commands
+}
+
+fn place_title(
+    timeline: &Timeline,
+    text: String,
+    at: TimeCode,
+    duration: TimeCode,
+) -> Vec<EditCommand> {
+    let title = Clip::new(
+        ClipId::generate(),
+        at,
+        duration,
+        Content::Title {
+            title: Title {
+                text,
+                style: StyleId::new("title"),
+            },
+        },
+    );
+    let free = timeline
+        .tracks()
+        .iter()
+        .filter(|track| track.kind == TrackKind::Video && !track.state.locked)
+        .skip(1)
+        .find(|track| {
+            track
+                .clips
+                .iter()
+                .all(|clip| clip.end() <= at || clip.start >= title.end())
+        })
+        .map(|track| track.id);
+    let mut commands = Vec::new();
+    let track = free.unwrap_or_else(|| {
+        let id = TrackId::generate();
+        commands.push(add_track(id, TrackKind::Video, "Títulos"));
+        id
+    });
+    commands.push(EditCommand::AddClips {
+        clips: vec![(track, title)],
+        placement: Placement::Strict,
+    });
+    commands
+}
+
+fn paste(
+    timeline: &Timeline,
+    clips: &[Uuid],
+    at: TimeCode,
+    placement: Placement,
+) -> Result<EditCommand> {
+    let found = clips
+        .iter()
+        .map(|id| find(timeline, *id))
+        .collect::<Result<Vec<_>>>()?;
+    let first = found.iter().map(|(_, clip)| clip.start).min();
+    let first = first.ok_or_else(|| invalid("nothing to paste"))?;
+    let mut links = HashMap::new();
+    let copies = found
+        .into_iter()
+        .map(|(track, clip)| {
+            let mut copy = clip.clone();
+            copy.id = ClipId::generate();
+            copy.start = clip.start - first + at;
+            copy.link = clip
+                .link
+                .map(|link| *links.entry(link).or_insert_with(LinkId::generate));
+            (track.id, copy)
+        })
+        .collect();
+    Ok(EditCommand::AddClips {
+        clips: copies,
+        placement,
+    })
+}
+
+fn updated(property: &Animated, value: f32) -> Animated {
+    let shown = property.sample(TimeCode::ZERO);
+    if (shown - value).abs() <= f32::EPSILON {
+        property.clone()
+    } else {
+        Animated::Fixed(value)
+    }
+}
+
+fn transform(current: &Transform, look: &LookDto) -> Transform {
+    Transform {
+        fit: current.fit,
+        x: updated(&current.x, look.x),
+        y: updated(&current.y, look.y),
+        scale: updated(&current.scale, look.scale),
+        rotation: updated(&current.rotation, look.rotation_degrees),
+        opacity: updated(&current.opacity, look.opacity),
+    }
+}
+
+fn adjust(color: ColorDto) -> ColorAdjust {
+    ColorAdjust {
+        exposure: color.exposure,
+        contrast: color.contrast,
+        saturation: color.saturation,
+        temperature: color.temperature,
+    }
+}
+
+fn sound(volume: VolumeDto) -> Sound {
+    Sound {
+        gain_db: Animated::Fixed(volume.gain_db),
+        fade_in: time(volume.fade_in_ticks),
+        fade_out: time(volume.fade_out_ticks),
+    }
+}
+
+fn transition_of(transition: TransitionDto) -> Transition {
+    Transition {
+        kind: match transition.style {
+            TransitionStyle::Dissolve => TransitionKind::Dissolve,
+            TransitionStyle::FadeThroughBlack => TransitionKind::FadeThroughBlack,
+            TransitionStyle::SlideLeft => TransitionKind::SlideLeft,
+        },
+        duration: time(transition.duration_ticks),
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the range is checked before the conversion"
+)]
+fn speed(percent: f32) -> Result<Speed> {
+    if !(10.0..=1000.0).contains(&percent) {
+        return Err(invalid("the speed must be between 10 % and 1000 %"));
+    }
+    Speed::new(percent.round() as u32, PERCENT).map_err(|error| invalid(error.to_string()))
+}
+
+fn set_text(clip: &Clip, text: &str) -> Result<EditCommand> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(invalid("the text is empty"));
+    }
+    match &clip.content {
+        Content::Title { title } => Ok(EditCommand::SetTitle {
+            clip: clip.id,
+            title: Title {
+                text: text.into(),
+                style: title.style.clone(),
+            },
+        }),
+        Content::Caption { words, .. } => Ok(EditCommand::SetCaptionWords {
+            clip: clip.id,
+            words: retimed(words, text, clip.duration),
+        }),
+        Content::Asset { .. } => Err(edit(&EditError::NotApplicable)),
+    }
+}
+
+fn retimed(current: &[Word], text: &str, duration: TimeCode) -> Vec<Word> {
+    let written: Vec<_> = text.split_whitespace().collect();
+    if written.len() == current.len() {
+        return written
+            .iter()
+            .zip(current)
+            .map(|(text, word)| Word {
+                text: (*text).into(),
+                ..word.clone()
+            })
+            .collect();
+    }
+    let count = i64::try_from(written.len()).unwrap_or(1);
+    let share = |index: i64| time(duration.ticks() / count * index);
+    written
+        .iter()
+        .zip(0..)
+        .map(|(text, index)| Word {
+            text: (*text).into(),
+            start: share(index),
+            end: share(index + 1),
+        })
+        .collect()
+}

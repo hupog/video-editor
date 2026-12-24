@@ -3,14 +3,16 @@
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AnalysisService, BriefDto, EventStream, ExportService, IntegrationEvent, JobId,
-    JobOutcome, JobService, JobState, MediaLibraryService, ProjectService, ServiceError,
-    SettingsService, TimelineCommandDto, TimelineService,
+    AiEditService, AnalysisService, BriefDto, ClipDto, ClipKind, EventStream, ExportService,
+    IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto, MediaLibraryService,
+    PlaceMode, ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
+    TimelineService, TrackType,
 };
 use domain::{
     AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaProbe, TimeCode,
-    TimeRange, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+    ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe,
+    Thumbnail, TimeCode, TimeRange, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage,
+    VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -75,6 +77,16 @@ impl VideoExporter for FakeMedia {
             std::thread::sleep(Duration::from_millis(5));
         }
         Err(MediaError::Cancelled)
+    }
+}
+
+impl MediaPreview for FakeMedia {
+    fn thumbnail(&self, _: &Asset, _: TimeCode) -> Result<Thumbnail, MediaError> {
+        Err(MediaError::Cancelled)
+    }
+
+    fn waveform(&self, _: &Asset, _: &CancelFlag) -> Result<Vec<u8>, MediaError> {
+        Ok(Vec::new())
     }
 }
 
@@ -146,6 +158,8 @@ fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
         analyzer: Arc::new(FakeMedia),
         exporter: Arc::new(FakeMedia),
         assistant: Some(assistant),
+        preview: Arc::new(FakeMedia),
+        player: None,
     })
 }
 
@@ -358,4 +372,99 @@ async fn the_core_follows_the_shared_contract() {
     let job = core.generate_draft(project, brief()).await.unwrap();
     finish(&core, job).await;
     contract_tests::check(&core, project, job).await;
+}
+
+fn clips(timeline: &TimelineDto, kind: TrackType) -> Vec<&ClipDto> {
+    timeline
+        .tracks
+        .iter()
+        .filter(|track| track.kind == kind)
+        .flat_map(|track| &track.clips)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_video_can_be_edited_from_start_to_end_without_the_assistant() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = |from: i64, at: i64| TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: from * second,
+        duration_ticks: 4 * second,
+        track: None,
+        at_ticks: at * second,
+        mode: PlaceMode::Insert,
+    };
+    let title = |at: i64| TimelineCommandDto::PlaceTitle {
+        text: "Hola".into(),
+        at_ticks: at * second,
+        duration_ticks: 2 * second,
+    };
+    let first = core
+        .apply(
+            project,
+            0,
+            vec![place(0, 0), place(10, 2), title(1), title(2)],
+        )
+        .await
+        .unwrap();
+    let media: Vec<_> = clips(&first, TrackType::Video)
+        .into_iter()
+        .filter(|clip| matches!(clip.kind, ClipKind::Asset { .. }))
+        .map(|clip| clip.start_ticks / second)
+        .collect();
+    assert_eq!(media, [0, 2, 6]);
+    assert_eq!(clips(&first, TrackType::Audio).len(), 3);
+    assert_eq!(first.tracks.len(), 4, "overlapping titles need two tracks");
+
+    let chosen = clips(&first, TrackType::Video)[0].id;
+    let words = clips(&first, TrackType::Video)
+        .into_iter()
+        .find(|clip| matches!(clip.kind, ClipKind::Title { .. }))
+        .unwrap()
+        .id;
+    let look = LookDto {
+        scale: 1.5,
+        opacity: 0.5,
+        ..LookDto::default()
+    };
+    let second_edit = core
+        .apply(
+            project,
+            1,
+            vec![
+                TimelineCommandDto::SetLook { clip: chosen, look },
+                TimelineCommandDto::SetSpeed {
+                    clip: chosen,
+                    percent: 200.0,
+                },
+                TimelineCommandDto::SetText {
+                    clip: words,
+                    text: "Adiós".into(),
+                },
+                TimelineCommandDto::PasteClips {
+                    clips: vec![chosen],
+                    at_ticks: 20 * second,
+                    mode: PlaceMode::Overwrite,
+                },
+            ],
+        )
+        .await
+        .unwrap();
+    let edited = clips(&second_edit, TrackType::Video);
+    assert_eq!(edited[0].look, look);
+    assert_eq!(edited[0].duration_ticks, second);
+    let copy = edited
+        .iter()
+        .find(|clip| clip.start_ticks == 20 * second)
+        .unwrap();
+    assert!((copy.speed_percent - 200.0).abs() < 0.01 && copy.id != chosen);
+    assert!(
+        edited
+            .iter()
+            .any(|clip| { matches!(&clip.kind, ClipKind::Title { text } if text == "Adiós") })
+    );
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, first.tracks);
 }

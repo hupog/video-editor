@@ -1,9 +1,10 @@
 use async_trait::async_trait;
 use contracts::{
-    BoxStream, CONTRACT_VERSION, ClipDto, ClipKind, EditorialProfileDto, EventEnvelope,
+    BoxStream, CONTRACT_VERSION, ClipDto, ClipKind, ColorDto, EditorialProfileDto, EventEnvelope,
     EventStream, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType,
+    LookDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
+    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType,
+    VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -42,6 +43,11 @@ impl Default for FakeServices {
             },
             link_id: None,
             disabled: false,
+            speed_percent: 100.0,
+            look: LookDto::default(),
+            color: ColorDto::default(),
+            volume: VolumeDto::default(),
+            transition: None,
         };
         let timeline = TimelineDto {
             project_id: project,
@@ -54,10 +60,15 @@ impl Default for FakeServices {
                 kind: TrackType::Video,
                 name: "V1".into(),
                 locked: false,
+                muted: false,
+                solo: false,
+                hidden: false,
                 clips: vec![clip],
             }],
             can_undo: false,
             can_redo: false,
+            frame_ticks: TICKS_PER_SECOND / 30,
+            markers: Vec::new(),
         };
         Self {
             project,

@@ -1,0 +1,12 @@
+[package]
+name = "video-surface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+wgpu = "27"
+
+[lints]
+workspace = true

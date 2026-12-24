@@ -1,4 +1,5 @@
 use thiserror::Error;
+use video_surface::GpuHandle;
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -12,23 +13,15 @@ pub enum RenderError {
     Unreadable(#[from] wgpu::BufferAsyncError),
 }
 
-#[derive(Clone, Debug)]
-pub struct Gpu {
-    pub device: wgpu::Device,
-    pub queue: wgpu::Queue,
-}
-
-impl Gpu {
-    pub fn headless() -> Result<Self, RenderError> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..wgpu::RequestAdapterOptions::default()
-        }))?;
-        let info = adapter.get_info();
-        tracing::info!(name = info.name, backend = ?info.backend, "graphics adapter opened");
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
-        Ok(Self { device, queue })
-    }
+pub fn headless_gpu() -> Result<GpuHandle, RenderError> {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..wgpu::RequestAdapterOptions::default()
+    }))?;
+    let info = adapter.get_info();
+    tracing::info!(name = info.name, backend = ?info.backend, "graphics adapter opened");
+    let (device, queue) =
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+    Ok(GpuHandle { device, queue })
 }

@@ -1,12 +1,13 @@
 use crate::probe::rotation;
 use crate::{failed, open, origin, seek, to_time};
-use domain::{MediaError, TimeCode};
+use domain::{MediaError, Thumbnail, TimeCode};
 use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling;
 use ffmpeg::util::color;
 use ffmpeg_next as ffmpeg;
 use std::path::Path;
 
+const DECODER_THREADS: usize = 4;
 const SEEK_AHEAD: TimeCode = TimeCode::from_millis(2000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,7 +76,6 @@ pub struct VideoReader {
     origin: TimeCode,
     rotation: i32,
     decoder: ffmpeg::decoder::Video,
-    scaler: Option<scaling::Context>,
     current: Option<Picture>,
     next: Option<Picture>,
     draining: bool,
@@ -92,7 +92,7 @@ impl VideoReader {
             .map_err(failed("read the video format"))?;
         context.set_threading(ffmpeg::threading::Config {
             kind: ffmpeg::threading::Type::Frame,
-            count: 0,
+            count: DECODER_THREADS,
         });
         let decoder = context
             .decoder()
@@ -104,7 +104,6 @@ impl VideoReader {
             origin: origin(&input),
             rotation: rotation(&stream),
             decoder,
-            scaler: None,
             current: None,
             next: None,
             draining: false,
@@ -206,7 +205,7 @@ impl VideoReader {
         }
     }
 
-    fn picture(&mut self, frame: ffmpeg::frame::Video) -> Result<Picture, MediaError> {
+    fn picture(&self, frame: ffmpeg::frame::Video) -> Result<Picture, MediaError> {
         let timestamp = frame.timestamp().or(frame.pts()).unwrap_or(0);
         let matrix = matrix_of(&frame);
         let transfer = transfer_of(frame.color_transfer_characteristic());
@@ -225,7 +224,7 @@ impl VideoReader {
         let frame = if native {
             frame
         } else {
-            self.convert(&frame, depth)?
+            convert(&frame, depth)?
         };
         Ok(Picture {
             time: to_time(timestamp, self.base) - self.origin,
@@ -236,48 +235,85 @@ impl VideoReader {
             full_range,
         })
     }
+}
 
-    fn convert(
-        &mut self,
-        frame: &ffmpeg::frame::Video,
-        depth: Depth,
-    ) -> Result<ffmpeg::frame::Video, MediaError> {
-        let target = match depth {
-            Depth::Eight => Pixel::YUV420P,
-            Depth::Ten => Pixel::YUV420P10LE,
+fn convert(frame: &ffmpeg::frame::Video, depth: Depth) -> Result<ffmpeg::frame::Video, MediaError> {
+    let target = match depth {
+        Depth::Eight => Pixel::YUV420P,
+        Depth::Ten => Pixel::YUV420P10LE,
+    };
+    let (format, width, height) = (frame.format(), frame.width(), frame.height());
+    let convert = failed("convert the pixel format");
+    let mut scaler = scaling::Context::get(
+        format,
+        width,
+        height,
+        target,
+        width,
+        height,
+        scaling::Flags::BILINEAR,
+    )
+    .map_err(&convert)?;
+    let mut output = ffmpeg::frame::Video::empty();
+    scaler.run(frame, &mut output).map_err(convert)?;
+    Ok(output)
+}
+
+pub fn thumbnail(path: &Path, at: TimeCode, height: u32) -> Result<Thumbnail, MediaError> {
+    let mut reader = VideoReader::open(path)?;
+    let rotation = reader.rotation();
+    reader.picture_at(at)?;
+    let picture = reader
+        .current()
+        .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
+    let sideways = rotation % 180 != 0;
+    let (width, full) = (picture.width(), picture.height());
+    let shown = if sideways {
+        (full, width)
+    } else {
+        (width, full)
+    };
+    let small = (shown.0 * height / shown.1.max(1))
+        .max(2)
+        .next_multiple_of(2);
+    let target = if sideways {
+        (height, small)
+    } else {
+        (small, height)
+    };
+    let mut scaler = scaling::Context::get(
+        picture.frame.format(),
+        width,
+        full,
+        Pixel::RGBA,
+        target.0,
+        target.1,
+        scaling::Flags::AREA,
+    )
+    .map_err(failed("prepare a thumbnail"))?;
+    let mut output = ffmpeg::frame::Video::empty();
+    scaler
+        .run(&picture.frame, &mut output)
+        .map_err(failed("draw a thumbnail"))?;
+    let (columns, rows) = (target.0 as usize, target.1 as usize);
+    let (data, stride) = (output.data(0), output.stride(0));
+    let pixel = |x: usize, y: usize| {
+        let (x, y) = match rotation {
+            90 => (y, rows - 1 - x),
+            180 => (columns - 1 - x, rows - 1 - y),
+            270 => (columns - 1 - y, x),
+            _ => (x, y),
         };
-        let (format, width, height) = (frame.format(), frame.width(), frame.height());
-        let convert = failed("convert the pixel format");
-        let scaler = match &mut self.scaler {
-            Some(scaler) => {
-                scaler.cached(
-                    format,
-                    width,
-                    height,
-                    target,
-                    width,
-                    height,
-                    scaling::Flags::BILINEAR,
-                );
-                scaler
-            }
-            empty => empty.insert(
-                scaling::Context::get(
-                    format,
-                    width,
-                    height,
-                    target,
-                    width,
-                    height,
-                    scaling::Flags::BILINEAR,
-                )
-                .map_err(&convert)?,
-            ),
-        };
-        let mut output = ffmpeg::frame::Video::empty();
-        scaler.run(frame, &mut output).map_err(convert)?;
-        Ok(output)
-    }
+        &data[y * stride + x * 4..y * stride + x * 4 + 4]
+    };
+    let rgba = (0..height as usize)
+        .flat_map(|y| (0..small as usize).flat_map(move |x| pixel(x, y).iter().copied()))
+        .collect();
+    Ok(Thumbnail {
+        width: small,
+        height,
+        rgba,
+    })
 }
 
 fn matrix_of(frame: &ffmpeg::frame::Video) -> ColorMatrix {

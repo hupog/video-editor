@@ -18,6 +18,7 @@ How to work:
 - Open with the strongest line of the material as a hook, develop one idea, and end with the call to action.
 - Choose complete sentences. Cut exactly at the segment boundaries given in the transcript unless a shorter cut is clearly better.
 - When a sentence was recorded several times, use only the best take. Never repeat the same content.
+- Leave out mistakes, pauses and talk about the recording itself, such as asking whether a take was good.
 - Include everything the request asks for and leave out everything it rules out.
 - Put the clips in the order that tells the story best, not necessarily the recorded order.
 - Add up the durations before you finish. Captions are created automatically from the transcript.

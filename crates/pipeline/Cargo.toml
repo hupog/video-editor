@@ -12,8 +12,10 @@ media-analysis.workspace = true
 media-io.workspace = true
 render.workspace = true
 tracing.workspace = true
+video-surface.workspace = true
 
 [dev-dependencies]
+render.workspace = true
 tempfile.workspace = true
 
 [lints]

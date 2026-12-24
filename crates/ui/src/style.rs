@@ -1,0 +1,83 @@
+use iced::theme::Palette;
+use iced::widget::{button, container};
+use iced::{Border, Color, Theme};
+
+pub(crate) const BACKGROUND: Color = Color::from_rgb8(22, 23, 27);
+pub(crate) const PANEL: Color = Color::from_rgb8(30, 32, 37);
+pub(crate) const RAISED: Color = Color::from_rgb8(42, 45, 52);
+pub(crate) const LINE: Color = Color::from_rgb8(54, 57, 66);
+pub(crate) const TEXT: Color = Color::from_rgb8(226, 228, 233);
+pub(crate) const MUTED: Color = Color::from_rgb8(150, 155, 166);
+pub(crate) const ACCENT: Color = Color::from_rgb8(92, 141, 255);
+pub(crate) const PLAYHEAD: Color = Color::from_rgb8(255, 92, 92);
+pub(crate) const VIDEO: Color = Color::from_rgb8(48, 86, 143);
+pub(crate) const AUDIO: Color = Color::from_rgb8(38, 104, 84);
+pub(crate) const TITLE: Color = Color::from_rgb8(124, 76, 146);
+pub(crate) const CAPTION: Color = Color::from_rgb8(150, 104, 40);
+
+pub(crate) fn theme() -> Theme {
+    Theme::custom(
+        "Editor",
+        Palette {
+            background: BACKGROUND,
+            text: TEXT,
+            primary: ACCENT,
+            success: Color::from_rgb8(74, 178, 120),
+            warning: Color::from_rgb8(228, 172, 70),
+            danger: PLAYHEAD,
+        },
+    )
+}
+
+pub(crate) fn panel(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(PANEL.into()),
+        border: Border {
+            color: LINE,
+            width: 1.0,
+            radius: 6.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+pub(crate) fn notice(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::from_rgb8(92, 38, 42).into()),
+        text_color: Some(Color::WHITE),
+        border: Border {
+            radius: 6.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+pub(crate) fn quiet(_: &Theme, status: button::Status) -> button::Style {
+    let background = match status {
+        button::Status::Hovered | button::Status::Pressed => LINE,
+        _ => RAISED,
+    };
+    let faded = matches!(status, button::Status::Disabled);
+    button::Style {
+        background: Some(background.into()),
+        text_color: if faded { MUTED } else { TEXT },
+        border: Border {
+            radius: 5.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
+pub(crate) fn chosen(theme: &Theme, status: button::Status) -> button::Style {
+    button::Style {
+        background: Some(ACCENT.into()),
+        text_color: Color::WHITE,
+        ..quiet(theme, status)
+    }
+}
+
+pub(crate) fn toggle(active: bool) -> fn(&Theme, button::Status) -> button::Style {
+    if active { chosen } else { quiet }
+}

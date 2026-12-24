@@ -1,8 +1,8 @@
 use crate::error::Result;
 use crate::events::EventEnvelope;
 use crate::model::{
-    AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto, ProjectSummary,
-    TimelineCommandDto, TimelineDto,
+    AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto,
+    ProjectSummary, ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -22,6 +22,16 @@ pub trait ProjectService: Send + Sync {
 pub trait MediaLibraryService: Send + Sync {
     async fn import(&self, project: Uuid, paths: Vec<String>) -> Result<JobId>;
     async fn assets(&self, project: Uuid) -> Result<Vec<AssetDto>>;
+    async fn thumbnail(&self, project: Uuid, asset: Uuid, at_ticks: i64) -> Result<ThumbnailDto>;
+    async fn waveform(&self, project: Uuid, asset: Uuid) -> Result<Vec<u8>>;
+}
+
+pub trait PlaybackService: Send + Sync {
+    fn open(&self, project: Uuid) -> Result<()>;
+    fn play(&self);
+    fn pause(&self);
+    fn seek(&self, ticks: i64);
+    fn state(&self) -> PlaybackStateDto;
 }
 
 #[async_trait]

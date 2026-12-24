@@ -1,0 +1,250 @@
+use domain::{Asset, AssetId, ClipId, MediaError, MediaKind, TimeCode, Timeline};
+use media_io::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
+use render::{
+    Compositor, Drawing, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes, RenderError,
+    SampleDepth, TextEngine, TextImage, TransferCurve, layers_at,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use video_surface::{GpuHandle, SurfaceFrame};
+
+const TIMING_MARGIN: TimeCode = TimeCode::from_millis(1);
+
+type Prepared = (ClipId, Opened);
+type Assets = HashMap<AssetId, Asset>;
+
+pub(crate) fn graphics(error: RenderError) -> MediaError {
+    MediaError::Failed {
+        context: "draw the video".into(),
+        source: Box::new(error),
+    }
+}
+
+struct Opened {
+    asset: AssetId,
+    reader: VideoReader,
+}
+
+pub(crate) struct Painter {
+    size: (u32, u32),
+    compositor: Compositor,
+    text: TextEngine,
+    readers: HashMap<ClipId, Opened>,
+    warming: HashSet<ClipId>,
+    ready: Sender<Prepared>,
+    prepared: Receiver<Prepared>,
+}
+
+impl Painter {
+    pub(crate) fn new(gpu: GpuHandle, size: (u32, u32)) -> Self {
+        let (ready, prepared) = channel();
+        Self {
+            size,
+            compositor: Compositor::new(gpu, size),
+            text: TextEngine::default(),
+            readers: HashMap::new(),
+            warming: HashSet::new(),
+            ready,
+            prepared,
+        }
+    }
+
+    pub(crate) const fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub(crate) fn surface(&self, sequence: u64) -> SurfaceFrame {
+        SurfaceFrame {
+            view: self.compositor.composed().clone(),
+            size: self.size,
+            sequence,
+        }
+    }
+
+    pub(crate) fn render(
+        &mut self,
+        timeline: &Timeline,
+        assets: &Assets,
+        time: TimeCode,
+    ) -> Result<Nv12Frame, MediaError> {
+        self.draw(timeline, assets, time, |compositor, drawings| {
+            compositor.render(drawings).map_err(graphics)
+        })
+    }
+
+    pub(crate) fn compose(
+        &mut self,
+        timeline: &Timeline,
+        assets: &Assets,
+        time: TimeCode,
+    ) -> Result<(), MediaError> {
+        self.draw(timeline, assets, time, |compositor, drawings| {
+            compositor.compose(drawings);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn prepare(&mut self, timeline: &Timeline, assets: &Assets, ahead: TimeCode) {
+        for layer in layers_at(timeline, ahead) {
+            let LayerSource::Media { asset, time } = layer.source else {
+                continue;
+            };
+            let known = self.readers.contains_key(&layer.clip);
+            let Some(asset) = assets.get(&asset) else {
+                continue;
+            };
+            if known || !self.warming.insert(layer.clip) {
+                continue;
+            }
+            let start = timeline
+                .clip(layer.clip)
+                .and_then(|(_, clip)| clip.source_range())
+                .map_or(time, |range| range.start());
+            let (id, path, still) = (asset.id, asset.path.clone(), is_still(asset));
+            let (clip, sender) = (layer.clip, self.ready.clone());
+            std::thread::spawn(move || {
+                if let Some(reader) = opened(&path, still, start)
+                    && sender.send((clip, Opened { asset: id, reader })).is_err()
+                {
+                    tracing::debug!("a prepared clip was no longer needed");
+                }
+            });
+        }
+    }
+
+    fn draw<T>(
+        &mut self,
+        timeline: &Timeline,
+        assets: &Assets,
+        time: TimeCode,
+        finish: impl FnOnce(&mut Compositor, &[Drawing<'_>]) -> Result<T, MediaError>,
+    ) -> Result<T, MediaError> {
+        let layers = layers_at(timeline, time);
+        while let Ok((clip, opened)) = self.prepared.try_recv() {
+            self.warming.remove(&clip);
+            self.readers.entry(clip).or_insert(opened);
+        }
+        let near = |clip: &ClipId| {
+            timeline.clip(*clip).is_some_and(|(_, clip)| {
+                clip.start <= time + TimeCode::from_millis(2000)
+                    && time <= clip.end() + TimeCode::from_millis(2000)
+            })
+        };
+        self.readers.retain(|clip, _| near(clip));
+        for layer in &layers {
+            if let LayerSource::Media { asset, time } = layer.source
+                && let Some(asset) = assets.get(&asset)
+            {
+                self.advance(layer.clip, asset, time)?;
+            }
+        }
+        let texts: Vec<Option<Arc<TextImage>>> = layers
+            .iter()
+            .map(|layer| match layer.source {
+                LayerSource::Media { .. } => None,
+                LayerSource::Title(title) => Some(self.text.title(title, self.size)),
+                LayerSource::Caption {
+                    words,
+                    style,
+                    elapsed,
+                } => Some(self.text.caption(words, style, elapsed, self.size)),
+            })
+            .collect();
+        let drawings: Vec<_> = layers
+            .iter()
+            .zip(&texts)
+            .filter_map(|(layer, text)| {
+                let pixels = if let Some(image) = text {
+                    Pixels::Text(image)
+                } else {
+                    let reader = &self.readers.get(&layer.clip)?.reader;
+                    Pixels::Video(planes(reader.current()?, reader.rotation()))
+                };
+                Some(drawing(layer, pixels))
+            })
+            .collect();
+        finish(&mut self.compositor, &drawings)
+    }
+
+    fn advance(&mut self, clip: ClipId, asset: &Asset, time: TimeCode) -> Result<(), MediaError> {
+        if self
+            .readers
+            .get(&clip)
+            .is_some_and(|opened| opened.asset != asset.id)
+        {
+            self.readers.remove(&clip);
+        }
+        let opened = match self.readers.entry(clip) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Opened {
+                asset: asset.id,
+                reader: VideoReader::open(&asset.path)?,
+            }),
+        };
+        opened.reader.picture_at(moment(is_still(asset), time))?;
+        Ok(())
+    }
+}
+
+fn is_still(asset: &Asset) -> bool {
+    asset.info.kind == MediaKind::Image
+}
+
+fn moment(still: bool, time: TimeCode) -> TimeCode {
+    if still {
+        TimeCode::ZERO
+    } else {
+        time + TIMING_MARGIN
+    }
+}
+
+fn opened(path: &Path, still: bool, start: TimeCode) -> Option<VideoReader> {
+    let result = VideoReader::open(path).and_then(|mut reader| {
+        reader.picture_at(moment(still, start))?;
+        Ok(reader)
+    });
+    result
+        .inspect_err(|error| tracing::warn!(%error, "a clip could not be prepared"))
+        .ok()
+}
+
+fn drawing<'a>(layer: &Layer<'_>, pixels: Pixels<'a>) -> Drawing<'a> {
+    Drawing {
+        clip: layer.clip,
+        pixels,
+        fit: layer.fit,
+        x: layer.x,
+        y: layer.y,
+        scale: layer.scale,
+        rotation_degrees: layer.rotation_degrees,
+        opacity: layer.opacity,
+        color: layer.color,
+    }
+}
+
+fn planes(picture: &Picture, rotation_degrees: i32) -> Planes<'_> {
+    Planes {
+        size: (picture.width(), picture.height()),
+        data: [0, 1, 2].map(|index| picture.plane(index)),
+        strides: [0, 1, 2].map(|index| picture.stride(index)),
+        depth: match picture.depth {
+            Depth::Eight => SampleDepth::Eight,
+            Depth::Ten => SampleDepth::Ten,
+        },
+        matrix: match picture.matrix {
+            ColorMatrix::Bt601 => Matrix::Bt601,
+            ColorMatrix::Bt709 => Matrix::Bt709,
+            ColorMatrix::Bt2020 => Matrix::Bt2020,
+        },
+        transfer: match picture.transfer {
+            Transfer::Sdr => TransferCurve::Sdr,
+            Transfer::Hlg => TransferCurve::Hlg,
+            Transfer::Pq => TransferCurve::Pq,
+        },
+        full_range: picture.full_range,
+        rotation_degrees,
+        version: picture.time.ticks(),
+    }
+}

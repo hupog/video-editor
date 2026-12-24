@@ -191,3 +191,12 @@ fn tool_schemas_are_closed_objects() {
         assert_eq!(tool.input_schema["type"], json!("object"));
     }
 }
+
+#[test]
+fn the_same_words_are_not_used_twice() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 6000);
+    let again = json!({"ref": "c2", "asset_ref": "a1", "source_in_ms": 500, "source_out_ms": 5500});
+    let error = draft.call("add_clip", &again).unwrap_err();
+    assert!(error.contains("c1"), "{error}");
+}

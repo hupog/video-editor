@@ -1,11 +1,11 @@
 use contracts::{
-    AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, EditorialProfileDto, ServiceError,
-    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
+    AssetDto, BriefDto, ClipDto, ClipKind, ColorDto, EditorialProfileDto, LookDto, MarkerDto,
+    ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
-    AiError, Asset, Brief, Clip, ClipId, Content, Edge, EditCommand, EditError, EditorialProfile,
-    History, MediaError, MediaKind, Placement, ProjectId, StorageError, TimeCode, TimeRange, Track,
-    TrackKind, TrimMode,
+    AiError, Animated, Asset, Brief, Clip, Content, EditError, EditorialProfile, History,
+    MediaError, MediaKind, ProjectId, StorageError, TimeCode, TimeRange, Track, TrackKind,
+    TransitionKind,
 };
 use uuid::Uuid;
 
@@ -114,6 +114,21 @@ pub(crate) fn asset(asset: &Asset, analyzed: bool) -> AssetDto {
     }
 }
 
+fn start_value(property: &Animated) -> f32 {
+    property.sample(TimeCode::ZERO)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "speeds are stored as small fractions"
+)]
+fn speed_percent(clip: &Clip) -> f32 {
+    match &clip.content {
+        Content::Asset { speed, .. } => speed.num() as f32 * 100.0 / speed.den() as f32,
+        _ => 100.0,
+    }
+}
+
 fn clip(clip: &Clip) -> ClipDto {
     let kind = match &clip.content {
         Content::Asset {
@@ -142,6 +157,33 @@ fn clip(clip: &Clip) -> ClipDto {
         kind,
         link_id: clip.link.map(|link| *link.as_uuid()),
         disabled: clip.disabled,
+        speed_percent: speed_percent(clip),
+        look: LookDto {
+            x: start_value(&clip.transform.x),
+            y: start_value(&clip.transform.y),
+            scale: start_value(&clip.transform.scale),
+            rotation_degrees: start_value(&clip.transform.rotation),
+            opacity: start_value(&clip.transform.opacity),
+        },
+        color: ColorDto {
+            exposure: clip.color.exposure,
+            contrast: clip.color.contrast,
+            saturation: clip.color.saturation,
+            temperature: clip.color.temperature,
+        },
+        volume: VolumeDto {
+            gain_db: start_value(&clip.sound.gain_db),
+            fade_in_ticks: clip.sound.fade_in.ticks(),
+            fade_out_ticks: clip.sound.fade_out.ticks(),
+        },
+        transition: clip.transition_in.map(|transition| TransitionDto {
+            style: match transition.kind {
+                TransitionKind::Dissolve => TransitionStyle::Dissolve,
+                TransitionKind::FadeThroughBlack => TransitionStyle::FadeThroughBlack,
+                TransitionKind::SlideLeft => TransitionStyle::SlideLeft,
+            },
+            duration_ticks: transition.duration.ticks(),
+        }),
     }
 }
 
@@ -155,6 +197,9 @@ fn track(track: &Track) -> TrackDto {
         },
         name: track.name.clone(),
         locked: track.state.locked,
+        muted: track.state.muted,
+        solo: track.state.solo,
+        hidden: track.state.hidden,
         clips: track.clips.iter().map(clip).collect(),
     }
 }
@@ -170,51 +215,15 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
         tracks: timeline.tracks().iter().map(track).collect(),
         can_undo: history.can_undo(),
         can_redo: history.can_redo(),
-    }
-}
-
-pub(crate) fn command(dto: TimelineCommandDto) -> EditCommand {
-    let clip_ids = |clips: Vec<Uuid>| clips.into_iter().map(ClipId::from_uuid).collect();
-    match dto {
-        TimelineCommandDto::RemoveClips { clips, ripple } => EditCommand::RemoveClips {
-            clips: clip_ids(clips),
-            ripple,
-        },
-        TimelineCommandDto::Split { clip, at_ticks } => EditCommand::Split {
-            clip: ClipId::from_uuid(clip),
-            at: TimeCode::from_ticks(at_ticks),
-        },
-        TimelineCommandDto::Trim {
-            clip,
-            edge,
-            delta_ticks,
-            style,
-        } => EditCommand::Trim {
-            clip: ClipId::from_uuid(clip),
-            edge: match edge {
-                ClipEdge::Start => Edge::Start,
-                ClipEdge::End => Edge::End,
-            },
-            delta: TimeCode::from_ticks(delta_ticks),
-            mode: match style {
-                TrimStyle::Normal => TrimMode::Normal,
-                TrimStyle::Ripple => TrimMode::Ripple,
-                TrimStyle::Roll => TrimMode::Roll,
-            },
-        },
-        TimelineCommandDto::Move { clips, delta_ticks } => EditCommand::Move {
-            clips: clip_ids(clips),
-            delta: TimeCode::from_ticks(delta_ticks),
-            track: None,
-            placement: Placement::Overwrite,
-        },
-        TimelineCommandDto::Slip { clip, delta_ticks } => EditCommand::Slip {
-            clip: ClipId::from_uuid(clip),
-            delta: TimeCode::from_ticks(delta_ticks),
-        },
-        TimelineCommandDto::Slide { clip, delta_ticks } => EditCommand::Slide {
-            clip: ClipId::from_uuid(clip),
-            delta: TimeCode::from_ticks(delta_ticks),
-        },
+        frame_ticks: timeline.canvas().frame_rate.frame_duration().ticks(),
+        markers: timeline
+            .markers()
+            .iter()
+            .map(|marker| MarkerDto {
+                id: *marker.id.as_uuid(),
+                at_ticks: marker.at.ticks(),
+                label: marker.label.clone(),
+            })
+            .collect(),
     }
 }

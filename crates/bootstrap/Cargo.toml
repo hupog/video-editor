@@ -14,6 +14,7 @@ media-io.workspace = true
 pipeline.workspace = true
 storage.workspace = true
 thiserror.workspace = true
+video-surface.workspace = true
 
 [lints]
 workspace = true

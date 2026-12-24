@@ -1,3 +1,7 @@
+mod output;
+
+pub use output::{AudioOutput, OutputError};
+
 use domain::{Clip, TICKS_PER_SECOND, TimeCode, Timeline, Track, TrackKind};
 
 pub const SAMPLE_RATE: u32 = 48_000;

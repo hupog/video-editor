@@ -1,10 +1,11 @@
-use crate::gpu::{Gpu, RenderError};
+use crate::gpu::RenderError;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
 use domain::{ClipId, ColorAdjust, Fit};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use video_surface::GpuHandle;
 
 const MAX_LAYERS: usize = 64;
 const UNIFORM_STRIDE: usize = 256;
@@ -102,7 +103,7 @@ struct Uploaded {
 }
 
 pub struct Compositor {
-    gpu: Gpu,
+    gpu: GpuHandle,
     size: (u32, u32),
     video: wgpu::RenderPipeline,
     text: wgpu::RenderPipeline,
@@ -121,7 +122,7 @@ pub struct Compositor {
 }
 
 impl Compositor {
-    pub fn new(gpu: Gpu, size: (u32, u32)) -> Self {
+    pub fn new(gpu: GpuHandle, size: (u32, u32)) -> Self {
         let device = &gpu.device;
         let shader = device.create_shader_module(wgpu::include_wgsl!("compositor.wgsl"));
         let uniform_layout = uniform_layout(device);

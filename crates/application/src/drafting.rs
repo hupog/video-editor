@@ -7,7 +7,7 @@ use domain::{
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -414,6 +414,16 @@ impl Drafting {
                 request.r#ref
             ));
         }
+        let spoken = self.words(
+            &request.asset_ref,
+            request.source_in_ms,
+            request.source_out_ms,
+        );
+        if let Some(name) = self.clip_saying(&spoken) {
+            return Err(format!(
+                "clip {name} already says the same, choose other material"
+            ));
+        }
         let at = self.main_end();
         let id = self.place(
             &request.asset_ref,
@@ -423,6 +433,49 @@ impl Drafting {
         )?;
         self.clips.insert(request.r#ref, id);
         Ok(self.status())
+    }
+
+    fn words(&self, asset_ref: &str, from_ms: i64, to_ms: i64) -> HashSet<String> {
+        let range = TimeRange::new(TimeCode::from_millis(from_ms), TimeCode::from_millis(to_ms));
+        let analysis = self
+            .sources
+            .get(asset_ref)
+            .and_then(|(_, source)| source.analysis.as_ref());
+        let (Ok(range), Some(analysis)) = (range, analysis) else {
+            return HashSet::new();
+        };
+        analysis
+            .transcript
+            .words_within(range)
+            .map(|word| {
+                word.text
+                    .chars()
+                    .filter(|letter| letter.is_alphanumeric())
+                    .flat_map(char::to_lowercase)
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn clip_saying(&self, words: &HashSet<String>) -> Option<&str> {
+        if words.len() < 4 {
+            return None;
+        }
+        self.clips.iter().find_map(|(name, id)| {
+            let (_, clip) = self.timeline.clip(*id)?;
+            let range = clip.source_range()?;
+            let Content::Asset { asset_id, .. } = &clip.content else {
+                return None;
+            };
+            let (asset_ref, _) = self.sources.iter().find(|(_, (id, _))| id == asset_id)?;
+            let other = self.words(
+                asset_ref,
+                range.start().as_millis(),
+                range.end().as_millis(),
+            );
+            let shared = words.intersection(&other).count();
+            (shared * 5 >= words.len() * 4).then_some(name.as_str())
+        })
     }
 
     fn place(

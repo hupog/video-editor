@@ -1,6 +1,7 @@
 use domain::{ClipId, ColorAdjust, Fit};
 use render::{
-    Compositor, Drawing, Gpu, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
+    Compositor, Drawing, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
+    headless_gpu,
 };
 
 const CANVAS: (u32, u32) = (64, 128);
@@ -82,7 +83,7 @@ fn close(actual: u8, expected: u8) -> bool {
 
 #[test]
 fn frames_keep_color_position_rotation_and_brightness() {
-    let mut compositor = Compositor::new(Gpu::headless().unwrap(), CANVAS);
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
 
     let plain = Source::eight(|_, _| 120, 100, 160);
     let frame = compositor

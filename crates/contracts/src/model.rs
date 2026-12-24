@@ -80,7 +80,7 @@ pub enum ClipKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClipDto {
     pub id: Uuid,
     pub start_ticks: i64,
@@ -88,28 +88,125 @@ pub struct ClipDto {
     pub kind: ClipKind,
     pub link_id: Option<Uuid>,
     pub disabled: bool,
+    pub speed_percent: f32,
+    pub look: LookDto,
+    pub color: ColorDto,
+    pub volume: VolumeDto,
+    pub transition: Option<TransitionDto>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LookDto {
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    pub rotation_degrees: f32,
+    pub opacity: f32,
+}
+
+impl Default for LookDto {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            rotation_degrees: 0.0,
+            opacity: 1.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ColorDto {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub temperature: f32,
+}
+
+impl Default for ColorDto {
+    fn default() -> Self {
+        Self {
+            exposure: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            temperature: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VolumeDto {
+    pub gain_db: f32,
+    pub fade_in_ticks: i64,
+    pub fade_out_ticks: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransitionStyle {
+    Dissolve,
+    FadeThroughBlack,
+    SlideLeft,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransitionDto {
+    pub style: TransitionStyle,
+    pub duration_ticks: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches that users toggle one by one"
+)]
 pub struct TrackDto {
     pub id: Uuid,
     pub kind: TrackType,
     pub name: String,
     pub locked: bool,
+    pub muted: bool,
+    pub solo: bool,
+    pub hidden: bool,
     pub clips: Vec<ClipDto>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimelineDto {
     pub project_id: Uuid,
     pub revision: u64,
     pub width: u32,
     pub height: u32,
+    pub frame_ticks: i64,
     pub duration_ticks: i64,
     pub tracks: Vec<TrackDto>,
     pub can_undo: bool,
     pub can_redo: bool,
+    pub markers: Vec<MarkerDto>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkerDto {
+    pub id: Uuid,
+    pub at_ticks: i64,
+    pub label: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybackStateDto {
+    pub playing: bool,
+    pub position_ticks: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThumbnailDto {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub const WAVEFORM_PEAKS_PER_SECOND: u32 = 50;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,9 +223,92 @@ pub enum TrimStyle {
     Roll,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceMode {
+    Insert,
+    Overwrite,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TimelineCommandDto {
+    PlaceAsset {
+        asset: Uuid,
+        source_start_ticks: i64,
+        duration_ticks: i64,
+        track: Option<Uuid>,
+        at_ticks: i64,
+        mode: PlaceMode,
+    },
+    PlaceTitle {
+        text: String,
+        at_ticks: i64,
+        duration_ticks: i64,
+    },
+    PasteClips {
+        clips: Vec<Uuid>,
+        at_ticks: i64,
+        mode: PlaceMode,
+    },
+    SplitAll {
+        at_ticks: i64,
+    },
+    CloseGap {
+        track: Uuid,
+        at_ticks: i64,
+    },
+    SetSpeed {
+        clip: Uuid,
+        percent: f32,
+    },
+    SetLook {
+        clip: Uuid,
+        look: LookDto,
+    },
+    SetColor {
+        clip: Uuid,
+        color: ColorDto,
+    },
+    SetVolume {
+        clip: Uuid,
+        volume: VolumeDto,
+    },
+    SetTransition {
+        clip: Uuid,
+        transition: Option<TransitionDto>,
+    },
+    SetText {
+        clip: Uuid,
+        text: String,
+    },
+    SetDisabled {
+        clips: Vec<Uuid>,
+        disabled: bool,
+    },
+    Unlink {
+        clips: Vec<Uuid>,
+    },
+    AddTrack {
+        kind: TrackType,
+    },
+    RemoveTrack {
+        track: Uuid,
+    },
+    SetTrack {
+        track: Uuid,
+        locked: bool,
+        muted: bool,
+        solo: bool,
+        hidden: bool,
+    },
+    AddMarker {
+        at_ticks: i64,
+        label: String,
+    },
+    RemoveMarker {
+        marker: Uuid,
+    },
     RemoveClips {
         clips: Vec<Uuid>,
         ripple: bool,
@@ -146,6 +326,8 @@ pub enum TimelineCommandDto {
     Move {
         clips: Vec<Uuid>,
         delta_ticks: i64,
+        track: Option<Uuid>,
+        mode: PlaceMode,
     },
     Slip {
         clip: Uuid,

@@ -1,19 +1,21 @@
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
 use crate::jobs::{JobHandle, Jobs, Lane};
+use crate::manual;
 use crate::mapping;
 use async_trait::async_trait;
 use contracts::{
     AiEditService, AnalysisDto, AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION,
     EditorialProfileDto, EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId,
-    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, ProjectService,
-    ProjectSummary, Result, SegmentDto, ServiceError, SettingsService, TimelineCommandDto,
-    TimelineDto, TimelineService,
+    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
+    PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
+    SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
-    AiProvider, Asset, AssetCatalog, AssetId, Brief, Canvas, DraftRecord, EditCommand,
-    ExportRequest, History, HistoryChange, MediaAnalyzer, MediaProbe, Origin, Project, ProjectId,
-    ProjectRepository, Revision, SequenceId, SettingsRepository, Timeline, VideoExporter,
+    AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas, DraftRecord, EditCommand,
+    ExportRequest, History, HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin,
+    PlaybackEngine, PlaybackState, Project, ProjectId, ProjectRepository, Revision, SequenceId,
+    SettingsRepository, TimeCode, Timeline, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -36,6 +38,8 @@ pub struct Ports {
     pub analyzer: Arc<dyn MediaAnalyzer>,
     pub exporter: Arc<dyn VideoExporter>,
     pub assistant: Option<Arc<dyn AiProvider>>,
+    pub preview: Arc<dyn MediaPreview>,
+    pub player: Option<Arc<dyn PlaybackEngine>>,
 }
 
 pub(crate) struct Events {
@@ -74,6 +78,7 @@ struct Shared {
     ports: Ports,
     open: Mutex<HashMap<ProjectId, History>>,
     events: Arc<Events>,
+    shown: Mutex<Option<ProjectId>>,
 }
 
 #[derive(Clone)]
@@ -90,6 +95,7 @@ impl Core {
             shared: Arc::new(Shared {
                 ports,
                 open: Mutex::default(),
+                shown: Mutex::default(),
                 events,
             }),
         }
@@ -130,6 +136,45 @@ impl Shared {
         result
     }
 
+    fn shown(&self) -> MutexGuard<'_, Option<ProjectId>> {
+        self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn show(&self, id: ProjectId, history: &History) -> Result<()> {
+        if let Some(player) = &self.ports.player {
+            let assets = self.assets(id)?;
+            player.show(
+                Arc::clone(history.timeline()),
+                assets.into_iter().map(|asset| (asset.id, asset)).collect(),
+            );
+        }
+        Ok(())
+    }
+
+    fn asset(&self, project: Uuid, asset: Uuid) -> Result<Asset> {
+        self.assets(ProjectId::from_uuid(project))?
+            .into_iter()
+            .find(|candidate| *candidate.id.as_uuid() == asset)
+            .ok_or_else(|| ServiceError::NotFound {
+                entity: "asset".into(),
+            })
+    }
+
+    fn plan(&self, id: ProjectId, requests: Vec<TimelineCommandDto>) -> Result<Vec<EditCommand>> {
+        let assets = self.assets(id)?;
+        let catalog = catalog(&assets);
+        let base = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let mut draft = Timeline::clone(&base);
+        let mut commands = Vec::new();
+        for request in requests {
+            let next = manual::commands(request, &draft, &assets)?;
+            draft =
+                domain::apply(&draft, &next, &catalog).map_err(|error| mapping::edit(&error))?;
+            commands.extend(next);
+        }
+        Ok(commands)
+    }
+
     fn save(
         &self,
         id: ProjectId,
@@ -141,6 +186,9 @@ impl Shared {
             .projects
             .commit(id, expected, history.timeline(), history.cursor(), change)
             .map_err(mapping::storage("project"))?;
+        if *self.shown() == Some(id) {
+            self.show(id, history)?;
+        }
         self.events.publish(IntegrationEvent::TimelineChanged {
             project_id: *id.as_uuid(),
             revision: history.revision().0,
@@ -496,19 +544,84 @@ impl MediaLibraryService for Core {
             })
             .collect()
     }
+
+    async fn thumbnail(&self, project: Uuid, asset: Uuid, at_ticks: i64) -> Result<ThumbnailDto> {
+        let asset = self.shared.asset(project, asset)?;
+        let shared = Arc::clone(&self.shared);
+        blocking(move || {
+            let image = shared
+                .ports
+                .preview
+                .thumbnail(&asset, TimeCode::from_ticks(at_ticks))
+                .map_err(mapping::media)?;
+            Ok(ThumbnailDto {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba,
+            })
+        })
+        .await
+    }
+
+    async fn waveform(&self, project: Uuid, asset: Uuid) -> Result<Vec<u8>> {
+        let asset = self.shared.asset(project, asset)?;
+        let shared = Arc::clone(&self.shared);
+        blocking(move || {
+            shared
+                .ports
+                .preview
+                .waveform(&asset, &CancelFlag::default())
+                .map_err(mapping::media)
+        })
+        .await
+    }
+}
+
+impl PlaybackService for Core {
+    fn open(&self, project: Uuid) -> Result<()> {
+        let id = ProjectId::from_uuid(project);
+        self.shared.with_history(id, |history| {
+            *self.shared.shown() = Some(id);
+            self.shared.show(id, history)
+        })
+    }
+
+    fn play(&self) {
+        if let Some(player) = &self.shared.ports.player {
+            player.play();
+        }
+    }
+
+    fn pause(&self) {
+        if let Some(player) = &self.shared.ports.player {
+            player.pause();
+        }
+    }
+
+    fn seek(&self, ticks: i64) {
+        if let Some(player) = &self.shared.ports.player {
+            player.seek(TimeCode::from_ticks(ticks));
+        }
+    }
+
+    fn state(&self) -> PlaybackStateDto {
+        let state = self
+            .shared
+            .ports
+            .player
+            .as_ref()
+            .map_or_else(PlaybackState::default, |player| player.state());
+        PlaybackStateDto {
+            playing: state.playing,
+            position_ticks: state.position.ticks(),
+        }
+    }
 }
 
 #[async_trait]
 impl AnalysisService for Core {
     async fn analyze(&self, project: Uuid, asset: Uuid) -> Result<JobId> {
-        let asset = self
-            .shared
-            .assets(ProjectId::from_uuid(project))?
-            .into_iter()
-            .find(|candidate| *candidate.id.as_uuid() == asset)
-            .ok_or_else(|| ServiceError::NotFound {
-                entity: "asset".into(),
-            })?;
+        let asset = self.shared.asset(project, asset)?;
         let shared = Arc::clone(&self.shared);
         Ok(self.jobs.spawn(JobKind::Analysis, Lane::Heavy, move |job| {
             blocking(move || shared.analyze(&asset, &job))
@@ -596,13 +709,17 @@ impl TimelineService for Core {
         expected_revision: u64,
         commands: Vec<TimelineCommandDto>,
     ) -> Result<Arc<TimelineDto>> {
-        let commands: Vec<_> = commands.into_iter().map(mapping::command).collect();
-        self.shared.edit(
-            ProjectId::from_uuid(project),
-            Revision(expected_revision),
-            &commands,
-            Origin::User,
-        )
+        let id = ProjectId::from_uuid(project);
+        let current = self
+            .shared
+            .with_history(id, |history| Ok(history.revision()))?;
+        if current != Revision(expected_revision) {
+            return Err(ServiceError::Conflict {
+                current_revision: current.0,
+            });
+        }
+        let commands = self.shared.plan(id, commands)?;
+        self.shared.edit(id, current, &commands, Origin::User)
     }
 
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {

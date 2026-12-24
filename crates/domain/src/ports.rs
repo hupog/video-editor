@@ -2,6 +2,7 @@ use crate::history::Revision;
 use crate::ids::{AssetId, ProjectId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
+use crate::time::TimeCode;
 use crate::timeline::Timeline;
 use async_trait::async_trait;
 use serde_json::Value;
@@ -103,6 +104,32 @@ pub trait VideoExporter: Send + Sync {
         cancel: &CancelFlag,
         progress: &dyn Fn(f32),
     ) -> Result<(), MediaError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub trait MediaPreview: Send + Sync {
+    fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError>;
+    fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError>;
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlaybackState {
+    pub playing: bool,
+    pub position: TimeCode,
+}
+
+pub trait PlaybackEngine: Send + Sync {
+    fn show(&self, timeline: Arc<Timeline>, assets: HashMap<AssetId, Asset>);
+    fn play(&self);
+    fn pause(&self);
+    fn seek(&self, to: TimeCode);
+    fn state(&self) -> PlaybackState;
 }
 
 #[derive(Clone, Debug, PartialEq)]

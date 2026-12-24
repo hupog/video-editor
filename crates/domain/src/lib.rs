@@ -17,8 +17,9 @@ pub use media::{
 };
 pub use ports::{
     AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest, ExportRequest,
-    MediaAnalyzer, MediaError, MediaProbe, ProjectRepository, SettingsRepository, StorageError,
-    ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
+    MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState,
+    ProjectRepository, SettingsRepository, StorageError, Thumbnail, ToolCall, ToolResult, ToolSpec,
+    Usage, VideoExporter,
 };
 pub use project::{Brief, DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};

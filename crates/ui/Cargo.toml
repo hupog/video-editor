@@ -1,0 +1,19 @@
+[package]
+name = "ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = "1"
+contracts.workspace = true
+futures-util.workspace = true
+iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas", "image", "tokio", "advanced", "advanced-shaping"] }
+rfd = "0.15"
+tracing.workspace = true
+uuid.workspace = true
+video-surface.workspace = true
+
+[lints]
+workspace = true

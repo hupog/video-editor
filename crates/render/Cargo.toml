@@ -13,6 +13,7 @@ half = { version = "2", features = ["bytemuck"] }
 pollster = "0.4"
 thiserror.workspace = true
 tracing.workspace = true
+video-surface.workspace = true
 wgpu = "27"
 
 [lints]
