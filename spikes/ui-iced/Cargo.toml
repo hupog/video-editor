@@ -1,0 +1,27 @@
+[package]
+name = "spike-ui-iced"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.15"
+cpal = "0.18.2"
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-resampling"] }
+iced = { version = "0.14", default-features = false, features = ["wgpu", "canvas", "tokio", "advanced-shaping"] }
+env_logger = "0.11"
+png = "0.18"
+rtrb = "0.4.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+debug = "line-tables-only"
+
+[workspace]
