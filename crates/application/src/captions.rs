@@ -2,6 +2,7 @@ use domain::{Clip, ClipId, Content, StyleId, TimeCode, TimeRange, Transcript, Wo
 
 const MAX_CHARACTERS: usize = 24;
 const MAX_GAP: TimeCode = TimeCode::from_millis(600);
+const HOLD: TimeCode = TimeCode::from_millis(400);
 
 pub(crate) fn for_segment(
     transcript: &Transcript,
@@ -69,7 +70,16 @@ pub(crate) fn for_segment(
             },
         ));
     }
+    hold(&mut result, at + source.duration());
     result
+}
+
+fn hold(captions: &mut [Clip], limit: TimeCode) {
+    let starts: Vec<_> = captions.iter().map(|caption| caption.start).collect();
+    for (index, caption) in captions.iter_mut().enumerate() {
+        let next = starts.get(index + 1).copied().unwrap_or(limit);
+        caption.duration = (caption.end() + HOLD).min(next) - caption.start;
+    }
 }
 
 #[cfg(test)]
@@ -136,6 +146,8 @@ mod tests {
         );
         assert_eq!(clips[0].start, TimeCode::from_millis(5000));
         assert_eq!(clips[2].start, TimeCode::from_millis(6450));
+        assert_eq!(clips[1].end(), clips[2].start);
+        assert_eq!(clips[2].end(), TimeCode::from_millis(7000));
     }
 
     #[test]

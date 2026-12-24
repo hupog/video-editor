@@ -30,8 +30,6 @@ struct AddClip {
     asset_ref: String,
     source_in_ms: i64,
     source_out_ms: i64,
-    #[schemars(description = "Insert before this clip. Use an empty string to append at the end.")]
-    before_ref: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -116,7 +114,7 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
             "add_clip",
-            "Adds a piece of source media to the main track, with its audio and captions. Times are milliseconds in the source.",
+            "Adds a piece of source media at the end of the main track, with its audio and captions. Times are milliseconds in the source. Call it in the order the video must play.",
         ),
         spec::<TrimClip>(
             "trim_clip",
@@ -345,7 +343,7 @@ impl Drafting {
             "remove_clip" => {
                 let request: RemoveClip = parse(input)?;
                 self.remove(&request.r#ref)?;
-                Ok(self.length())
+                Ok(self.status())
             }
             "add_title" => self.add_title(&parse(input)?),
             "set_caption_style" => {
@@ -379,8 +377,19 @@ impl Drafting {
             .map_or(TimeCode::ZERO, domain::Track::end)
     }
 
-    fn length(&self) -> String {
-        format!("ok, total duration {:.1}s", self.main_end().as_seconds())
+    fn status(&self) -> String {
+        let order: Vec<_> = self
+            .timeline
+            .track(self.main)
+            .into_iter()
+            .flat_map(|track| &track.clips)
+            .map(|clip| self.name_of(clip.id))
+            .collect();
+        format!(
+            "ok, order: {}, total duration {:.1}s",
+            order.join(" "),
+            self.main_end().as_seconds()
+        )
     }
 
     fn find(&self, name: &str) -> Result<Clip, String> {
@@ -405,7 +414,7 @@ impl Drafting {
                 request.r#ref
             ));
         }
-        let at = self.position_before(&request.before_ref)?;
+        let at = self.main_end();
         let id = self.place(
             &request.asset_ref,
             request.source_in_ms,
@@ -413,7 +422,7 @@ impl Drafting {
             at,
         )?;
         self.clips.insert(request.r#ref, id);
-        Ok(self.length())
+        Ok(self.status())
     }
 
     fn place(
@@ -535,7 +544,7 @@ impl Drafting {
             for text in titles {
                 self.title_on(id, &text)?;
             }
-            Ok(self.length())
+            Ok(self.status())
         })();
         if outcome.is_err() {
             self.timeline = saved.0;

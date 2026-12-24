@@ -1,5 +1,5 @@
 use domain::{Analysis, Asset, CancelFlag, MediaAnalyzer, MediaError, MediaKind, TimeCode};
-use media_analysis::{SAMPLE_RATE, SceneDetector, Transcriber, silences};
+use media_analysis::{SAMPLE_RATE, SceneDetector, Transcriber, align, pauses, silences};
 use media_io::{AudioFormat, Depth, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +11,7 @@ const SPEECH: AudioFormat = AudioFormat {
     sample_rate: SAMPLE_RATE,
     channels: 1,
 };
+const BREATH: TimeCode = TimeCode::from_millis(160);
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 
 pub struct LocalAnalyzer {
@@ -57,7 +58,7 @@ impl LocalAnalyzer {
         tracing::info!(?decoded, ?loaded, total = ?started.elapsed(), "speech analyzed");
         Ok(Analysis {
             silences: silences(&samples),
-            transcript,
+            transcript: align(&transcript, &pauses(&samples, BREATH)),
             scene_cuts: Vec::new(),
         })
     }

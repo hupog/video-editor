@@ -200,7 +200,7 @@ fn brief() -> BriefDto {
 fn clip(name: &str, from: i64, to: i64) -> (&'static str, Value) {
     (
         "add_clip",
-        json!({"ref": name, "asset_ref": "a1", "source_in_ms": from, "source_out_ms": to, "before_ref": ""}),
+        json!({"ref": name, "asset_ref": "a1", "source_in_ms": from, "source_out_ms": to}),
     )
 }
 

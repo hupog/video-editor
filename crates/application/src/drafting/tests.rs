@@ -53,14 +53,14 @@ fn brief() -> Brief {
     }
 }
 
-fn add(draft: &mut Drafting, name: &str, from: i64, to: i64, before: &str) {
+fn add(draft: &mut Drafting, name: &str, from: i64, to: i64) -> String {
     draft
         .call(
             "add_clip",
             &json!({"ref": name, "asset_ref": "a1", "source_in_ms": from,
-                "source_out_ms": to, "before_ref": before}),
+                "source_out_ms": to}),
         )
-        .unwrap();
+        .unwrap()
 }
 
 fn order(draft: &Drafting) -> Vec<(i64, i64)> {
@@ -82,20 +82,21 @@ fn order(draft: &Drafting) -> Vec<(i64, i64)> {
 #[test]
 fn clips_are_added_with_linked_sound_and_captions() {
     let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
-    add(&mut draft, "c1", 10_000, 13_000, "");
-    add(&mut draft, "c2", 2000, 4000, "c1");
+    add(&mut draft, "c1", 2000, 4000);
+    let status = add(&mut draft, "c2", 10_000, 13_000);
+    assert_eq!(status, "ok, order: c1 c2, total duration 5.0s");
     assert_eq!(order(&draft), [(0, 2000), (2000, 10_000)]);
     let sound = draft.timeline.track(draft.sound).unwrap();
     assert_eq!(sound.clips.len(), 2);
     let captions = draft.timeline.track(draft.captions).unwrap();
-    assert_eq!(captions.end(), ms(4900));
+    assert_eq!(captions.end(), ms(5000));
 }
 
 #[test]
 fn moving_and_trimming_keep_the_main_track_contiguous_and_titles_attached() {
     let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
-    add(&mut draft, "c1", 0, 3000, "");
-    add(&mut draft, "c2", 20_000, 24_000, "");
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 20_000, 24_000);
     draft
         .call("add_title", &json!({"clip_ref": "c2", "text": "Oferta"}))
         .unwrap();
@@ -118,7 +119,7 @@ fn moving_and_trimming_keep_the_main_track_contiguous_and_titles_attached() {
 #[test]
 fn a_failed_call_leaves_the_draft_as_it_was() {
     let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
-    add(&mut draft, "c1", 0, 3000, "");
+    add(&mut draft, "c1", 0, 3000);
     let before = (draft.timeline.clone(), draft.commands.len());
     for (tool, input) in [
         (
@@ -141,10 +142,10 @@ fn finishing_requires_the_requested_duration() {
     let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
     let finish = json!({"summary": "Listo"});
     assert!(draft.call("finish_draft", &finish).is_err());
-    add(&mut draft, "c1", 0, 3000, "");
+    add(&mut draft, "c1", 0, 3000);
     let error = draft.call("finish_draft", &finish).unwrap_err();
     assert!(error.contains("3.0s"), "{error}");
-    add(&mut draft, "c2", 5000, 8000, "");
+    add(&mut draft, "c2", 5000, 8000);
     draft.call("finish_draft", &finish).unwrap();
     assert_eq!(draft.summary(), Some("Listo"));
 }
@@ -153,7 +154,7 @@ fn finishing_requires_the_requested_duration() {
 fn refining_sees_existing_clips_and_a_new_draft_replaces_them() {
     let asset = AssetId::generate();
     let mut first = drafting_on(&base(), asset, Some(&brief()));
-    add(&mut first, "c1", 0, 6000, "");
+    add(&mut first, "c1", 0, 6000);
     let edited = first.timeline.clone();
 
     let refined = drafting_on(&edited, asset, None);
@@ -169,8 +170,8 @@ fn refining_sees_existing_clips_and_a_new_draft_replaces_them() {
 fn replaying_the_commands_gives_the_same_timeline() {
     let start = base();
     let mut draft = drafting_on(&start, AssetId::generate(), Some(&brief()));
-    add(&mut draft, "c1", 1000, 4000, "");
-    add(&mut draft, "c2", 7000, 9000, "c1");
+    add(&mut draft, "c1", 1000, 4000);
+    add(&mut draft, "c2", 7000, 9000);
     draft
         .call("set_caption_style", &json!({"style": "karaoke"}))
         .unwrap();

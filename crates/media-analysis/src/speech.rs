@@ -2,7 +2,7 @@ use domain::{
     CancelFlag, MediaError, TimeCode, TimeRange, Transcript, TranscriptSegment, TranscriptWord,
 };
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use whisper_rs::{
     DtwMode, DtwModelPreset, DtwParameters, FullParams, SamplingStrategy, WhisperContext,
     WhisperContextParameters, WhisperError, WhisperSegment,
@@ -58,8 +58,9 @@ impl Transcriber {
         parameters.set_progress_callback_safe(move |percent: i32| {
             progress(f32::from(i16::try_from(percent).unwrap_or(100)) / 100.0);
         });
-        let stop = Arc::new(cancel.clone());
-        parameters.set_abort_callback_safe(move || stop.is_cancelled());
+        let stop = cancel.clone();
+        let boxed_for_the_binding: Box<dyn FnMut() -> bool> = Box::new(move || stop.is_cancelled());
+        parameters.set_abort_callback_safe(boxed_for_the_binding);
         let outcome = state.full(parameters, samples);
         if cancel.is_cancelled() {
             return Err(MediaError::Cancelled);

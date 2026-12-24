@@ -14,6 +14,10 @@ fn level(window: &[f32]) -> f32 {
 }
 
 pub fn silences(samples: &[f32]) -> Vec<Span> {
+    pauses(samples, SHORTEST)
+}
+
+pub fn pauses(samples: &[f32], shortest: TimeCode) -> Vec<Span> {
     let levels: Vec<f32> = samples
         .chunks(SAMPLE_RATE as usize * WINDOW_MS / 1000)
         .map(level)
@@ -33,7 +37,7 @@ pub fn silences(samples: &[f32]) -> Vec<Span> {
             (Some(first), false) => {
                 start = None;
                 if let Ok(range) = TimeRange::new(time(first), time(window))
-                    && range.duration() >= SHORTEST
+                    && range.duration() >= shortest
                 {
                     result.push(Span(range));
                 }

@@ -2,6 +2,7 @@ use domain::TimeCode;
 
 const BINS: usize = 32;
 const CUT: f32 = 0.35;
+const BRIGHTNESS_SHIFT: f32 = 0.04;
 const CONTRAST: f32 = 3.0;
 const SHORTEST: TimeCode = TimeCode::from_millis(500);
 
@@ -23,7 +24,11 @@ impl SceneDetector {
                 .sum::<f32>()
                 / 2.0;
             let spaced = self.cuts.last().is_none_or(|last| time - *last >= SHORTEST);
-            if change > CUT && change > self.average * CONTRAST && spaced {
+            if change > CUT
+                && shift(previous, &current) > BRIGHTNESS_SHIFT
+                && change > self.average * CONTRAST
+                && spaced
+            {
                 self.cuts.push(time);
             }
             self.average = self.average * 0.9 + change * 0.1;
@@ -34,6 +39,17 @@ impl SceneDetector {
     pub fn finish(self) -> Vec<TimeCode> {
         self.cuts
     }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "the number of bins is tiny")]
+fn shift(before: &[f32; BINS], after: &[f32; BINS]) -> f32 {
+    let mut difference = 0.0_f32;
+    let mut total = 0.0;
+    for (before, after) in before.iter().zip(after) {
+        difference += after - before;
+        total += difference.abs();
+    }
+    total / BINS as f32
 }
 
 #[expect(

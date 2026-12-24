@@ -1,0 +1,33 @@
+{
+ "testimonial": {
+  "A": "gpt-oss:20b",
+  "B": "qwen3.6:35b-a3b",
+  "C": "ornith-1.5:9b",
+  "D": "gemma4:12b"
+ },
+ "product": {
+  "A": "qwen3.6:35b-a3b",
+  "B": "gemma4:26b",
+  "C": "gemma4:12b",
+  "D": "ornith-1.5:9b"
+ },
+ "event": {
+  "A": "qwen3.6:35b-a3b",
+  "B": "ornith-1.5:9b",
+  "C": "gemma4:12b",
+  "D": "gemma4:26b",
+  "E": "gpt-oss:20b"
+ },
+ "training": {
+  "A": "gpt-oss:20b",
+  "B": "ornith-1.5:9b",
+  "C": "gemma4:12b",
+  "D": "gemma4:26b"
+ },
+ "hiring": {
+  "A": "gpt-oss:20b",
+  "B": "gemma4:26b",
+  "C": "ornith-1.5:9b",
+  "D": "qwen3.6:35b-a3b"
+ }
+}

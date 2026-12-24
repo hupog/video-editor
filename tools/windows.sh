@@ -4,10 +4,10 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mirror='/mnt/c/Users/hugog/dev/video-editor/app'
 mkdir -p "$mirror"
-rsync -a --delete --exclude target --exclude .git --exclude spikes --exclude graphify-out "$root/" "$mirror/"
+[[ -n "${SKIP_SYNC:-}" ]] || rsync -a --delete --exclude target --exclude .git --exclude spikes --exclude graphify-out "$root/" "$mirror/"
 cd "$mirror"
 ffmpeg_root="$(wslpath -w "$(find /mnt/c/Users/hugog/tools/ffmpeg-9.1-lgpl-shared -mindepth 1 -maxdepth 1 -type d | head -n 1)")"
-vulkan_root="$(wslpath -w "$(find /mnt/c/VulkanSDK -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)")"
+vulkan_root='C:\VulkanSDK\1.4.328.1'
 prelude="\$ErrorActionPreference='Continue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8;"
 prelude+=" \$env:FFMPEG_DIR='$ffmpeg_root'; \$env:VULKAN_SDK='$vulkan_root';"
 prelude+=" \$env:LIBCLANG_PATH=\"\$env:ProgramFiles\\LLVM\\bin\"; \$env:CARGO_TARGET_DIR='C:\\Users\\hugog\\dev\\${VE_TARGET:-ve-target}';"

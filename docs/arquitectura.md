@@ -88,6 +88,7 @@ video-editor/
   Cargo.toml            versiones y lints comunes
   crates/{domain,contracts,video-surface,application}
   crates/{ai-providers,media-analysis,media-io,render,audio,storage,web-media}
+  crates/pipeline       une FFmpeg, Whisper y GPU: analizar y exportar
   crates/{bootstrap,ui-kit,ui,cli,app-desktop,app-cli}
   crates/contract-tests conformidad y dobles de prueba
   xtask/                comprobación de arquitectura, esquemas, empaquetado
@@ -100,6 +101,7 @@ video-editor/
 | `application` | `domain`, `contracts` |
 | `render` | `domain`, `video-surface` |
 | Resto de adaptadores | `domain` |
+| `pipeline` | `domain`, `audio`, `media-io`, `media-analysis`, `render`, `video-surface` |
 | `ui` | `contracts`, `ui-kit`, `video-surface` |
 | `cli` | `contracts` |
 | `bootstrap` | núcleo, adaptadores, `contracts`, `video-surface` |
@@ -173,19 +175,15 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 
 ## 7. Puertos de salida
 
-| Puerto (`domain`) | Implementación inicial | Después |
+| Puerto (`domain::ports`) | Implementación | Después |
 |---|---|---|
-| `AiProvider` | Claude | OpenAI-compatible, Ollama |
-| `Transcriber` | `whisper-rs` | |
-| `MediaAnalyzer` | silencios y escenas en Rust | caras con `ort`, ritmo, embeddings |
-| `Decoder`, `Encoder`, `ProxyGenerator` | FFmpeg | |
-| `Compositor` | `wgpu` | |
-| `AudioOutput`, `AudioInput` | `cpal` | |
-| `ProjectRepository`, `AssetRepository`, `ProfileRepository` | SQLite | sincronización opcional |
-| `EmbeddingStore` | | `sqlite-vec` (iteración 2) |
-| `MediaSource` | ficheros locales | Pexels, Pixabay |
-| `SecretStore` | `keyring` | |
-| `Clock`, `IdGenerator` | sistema | |
+| `AiProvider` | `ai-providers`: Claude y Ollama | otros proveedores |
+| `MediaProbe` | `media-io` | |
+| `MediaAnalyzer` | `pipeline`: Whisper, silencios y escenas | caras, ritmo, embeddings |
+| `VideoExporter` | `pipeline`: decodificar, componer y codificar | proxies |
+| `ProjectRepository`, `SettingsRepository` | `storage` (SQLite) | sincronización opcional |
+
+Decodificador, compositor, mezclador y transcriptor no son puertos: solo los usa `pipeline`, y se prueban por separado. Se añadirá un puerto cuando haya una segunda implementación.
 
 ## 8. Modelo de tiempo y timeline
 
@@ -193,61 +191,33 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 
 `domain` deriva `serde` y `schemars` para el timeline. Al leer JSON se repite la validación de los constructores, así que un fichero manipulado no crea estados inválidos.
 
-Ejemplo reducido, con el contenido que produce la IA:
+**Modelo real** (`crates/domain/src/timeline.rs`):
 
-```json
-{
-  "schema_version": 1,
-  "timeline": {
-    "id": "0197…",
-    "canvas": { "width": 1080, "height": 1920, "frame_rate": { "num": 30, "den": 1 } },
-    "tracks": [
-      {
-        "id": "0197…",
-        "kind": "video",
-        "clips": [
-          {
-            "id": "0197…",
-            "asset_id": "0197…",
-            "start": 0,
-            "source": { "in": 1411200000, "out": 4233600000 },
-            "speed": { "num": 1, "den": 1 },
-            "transform": { "fit": "cover", "focus": { "mode": "center" } },
-            "color": { "exposure": 0.0, "contrast": 1.0, "saturation": 1.0, "temperature": 0.0 },
-            "audio": { "gain_db": 0.0, "fade_in": 0, "fade_out": 0 },
-            "transition_in": null
-          }
-        ]
-      },
-      {
-        "id": "0197…",
-        "kind": "caption",
-        "captions": [
-          { "id": "0197…", "start": 0, "end": 705600000, "words": [], "style_id": "block" }
-        ]
-      }
-    ]
-  }
-}
-```
+- Un clip tiene `start`, `duration` y `content`. El contenido es un recurso, un título o un subtítulo.
+- **Subtítulos y títulos son clips** como los demás, así que se mueven, cortan y recortan igual.
+- `duration` se guarda exacta y el tramo de origen se calcula con la velocidad. Al revés, el redondeo provocaba solapes.
+- Las transiciones no solapan clips: el anterior sigue reproduciéndose por debajo durante `transition_in`.
+- `x` e `y` son fracciones del lienzo; 0 es el centro.
 
-**Invariantes:** los clips de una pista no se solapan, salvo la transición declarada; `in < out` y dentro del original; velocidad mayor que cero; todo recurso referenciado existe.
+**Invariantes:** los clips de una pista no se solapan; el tramo de origen cabe en el recurso; la velocidad es mayor que cero; todo recurso existe.
 
-**Comandos:** `AddClip`, `RemoveClip`, `TrimClip`, `SplitClip`, `MoveClip`, `RippleDelete`, `DuplicateClip`, `SetTransform`, `SetColor`, `SetSpeed`, `SetAudio`, `SetTransition`, `AddCaption`, `EditCaption`, `SetCaptionStyle`, `AddTitle`, `SetMusic`, `SetCanvas`. Cada uno devuelve su inverso. IA y usuario usan los mismos.
+**Comandos:** están en `edit.rs`. Cada uno es una función pura de timeline a timeline. IA y usuario usan los mismos.
+
+**Deshacer:** no hay comandos inversos escritos a mano. Se guarda la diferencia (`Delta`) en ambos sentidos entre el timeline anterior y el nuevo, así que cualquier comando futuro se deshace sin código adicional.
 
 ### 8.1 Preparado para edición profesional
 
-El modelo admite esto desde la primera versión, aunque la interfaz lo muestre por fases. Añadirlo después obligaría a migrar proyectos y rehacer comandos.
+La interfaz lo mostrará por fases. Las filas marcadas con * aún no están en el modelo: se añaden sin cambiar lo existente.
 
 | Concepto | Diseño |
 |---|---|
 | Pistas | Número libre de vídeo y audio; bloquear, silenciar, solo, ocultar y activar como destino |
 | Vídeo y audio enlazados | Clips separados con un `link_id`; se editan juntos o se desenlazan |
 | Propiedades animables | Posición, escala, rotación, opacidad, volumen y parámetros de efecto son `Animated<T>`: valor fijo o fotogramas clave con curva |
-| Efectos | Lista ordenada por clip, pista y secuencia; cada uno se activa o reordena |
-| Secuencias | Un proyecto tiene varias; una secuencia puede ser un clip de otra (secuencias anidadas) |
-| Marcadores | En clip y en secuencia |
-| Transiciones | Objeto propio entre dos clips, con duración y alineación |
+| Efectos * | Lista ordenada por clip, pista y secuencia; cada uno se activa o reordena |
+| Secuencias anidadas * | Un proyecto tiene varias; una secuencia puede ser un clip de otra (secuencias anidadas) |
+| Marcadores | En la secuencia |
+| Transiciones | En el clip entrante, con tipo y duración |
 
 **Operaciones profesionales**, como comandos con inverso y disponibles también para la IA: insertar y sobrescribir, levantar y extraer, recorte *ripple*, *roll*, *slip* y *slide*, cuchilla en todas las pistas, cerrar huecos, selección múltiple, copiar y pegar atributos, y edición en tres puntos desde el monitor de origen.
 
@@ -359,19 +329,19 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 
 | Tabla | Contenido |
 |---|---|
-| `profile` | perfil editorial |
+| `setting` | perfil editorial y permiso de nube |
 | `project` | nombre, fechas, revisión actual |
 | `asset` | ruta, hash, tipo, metadatos, licencia, origen |
 | `project_asset` | relación entre ambos |
 | `analysis` | tipo, versión del analizador, resultado |
-| `timeline_snapshot` | revisión y JSON, cada 50 revisiones |
-| `timeline_command` | revisión, comando, inverso, origen, grupo de deshacer |
+| `project` (columna `timeline`) | JSON completo de la revisión actual |
+| `history_step` | diferencia en ambos sentidos, origen y posición en el historial |
 | `ai_draft` | brief, modelo, revisión inicial, tokens, coste, latencia |
 | `export` | revisión, preset, ruta, valoración |
 
 Iteración 2: `style_fingerprint`, `preference`, `embedding`.
 
-Cada edición es una transacción. Tras un cierre inesperado se carga la última instantánea y se repiten los comandos posteriores. La diferencia entre `ai_draft` y `export` es la señal de aprendizaje, y se guarda desde el primer día.
+Cada edición es una transacción. Guarda el timeline completo y el paso de deshacer, así que tras un cierre inesperado se abre la última edición confirmada, con su historial. La diferencia entre `ai_draft` y `export` es la señal de aprendizaje, y se guarda desde el primer día.
 
 ```
 %LOCALAPPDATA%\VideoEditor\        macOS: ~/Library/Application Support/VideoEditor/
