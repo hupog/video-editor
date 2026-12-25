@@ -515,6 +515,7 @@ fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliE
                     source_start_ticks, ..
                 } => format!("origen {}", clock(*source_start_ticks)),
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
+                ClipKind::Adjustment => "capa de ajuste".into(),
             };
             writeln!(
                 out,

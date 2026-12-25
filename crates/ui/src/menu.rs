@@ -364,13 +364,21 @@ impl Context<'_> {
         )
     }
 
-    fn insertions(&self, at: i64) -> [Entry; 3] {
+    fn insertions(&self, at: i64) -> [Entry; 4] {
         let pick = |spanish, english| self.language.pick(spanish, english);
         [
             item(
                 pick("Añadir título aquí", "Add title here"),
                 "",
                 Choice::Title(at),
+            ),
+            item(
+                pick("Añadir capa de ajuste aquí", "Add adjustment layer here"),
+                "",
+                edit(TimelineCommandDto::PlaceAdjustment {
+                    at_ticks: at,
+                    duration_ticks: 5 * TICKS_PER_SECOND,
+                }),
             ),
             item(
                 pick("Añadir marcador aquí", "Add marker here"),

@@ -2,14 +2,15 @@ use crate::captions;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, LookDto, LookProperty, PlaceMode, Result,
-    ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, LookDto, LookProperty, MaskShapeDto, PlaceMode,
+    Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
     Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
-    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
+    MarkerId, Mask, MaskShape, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline,
+    Title, Track, TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode,
+    Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -82,11 +83,20 @@ pub(crate) fn commands(
             at_ticks,
             duration_ticks,
         } => {
-            return Ok(place_title(
+            return Ok(place_above(
                 timeline,
-                text,
-                time(at_ticks),
-                time(duration_ticks),
+                title(text),
+                (time(at_ticks), time(duration_ticks)),
+            ));
+        }
+        TimelineCommandDto::PlaceAdjustment {
+            at_ticks,
+            duration_ticks,
+        } => {
+            return Ok(place_above(
+                timeline,
+                Content::Adjustment,
+                (time(at_ticks), time(duration_ticks)),
             ));
         }
         TimelineCommandDto::PasteClips {
@@ -225,6 +235,21 @@ fn property(request: TimelineCommandDto) -> EditCommand {
                 strength: lut.strength,
             }),
         },
+        TimelineCommandDto::SetMask { clip, mask } => EditCommand::SetMask {
+            clip: ClipId::from_uuid(clip),
+            mask: mask.map(|mask| Mask {
+                shape: match mask.shape {
+                    MaskShapeDto::Rectangle => MaskShape::Rectangle,
+                    MaskShapeDto::Ellipse => MaskShape::Ellipse,
+                },
+                x: mask.x,
+                y: mask.y,
+                width: mask.width,
+                height: mask.height,
+                feather: mask.feather,
+                inverted: mask.inverted,
+            }),
+        },
         TimelineCommandDto::SetVolume { clip, volume } => EditCommand::SetSound {
             clip: ClipId::from_uuid(clip),
             sound: sound(volume),
@@ -250,6 +275,7 @@ fn property(request: TimelineCommandDto) -> EditCommand {
             muted,
             solo,
             hidden,
+            gain_db,
         } => EditCommand::SetTrackState {
             id: TrackId::from_uuid(track),
             state: TrackState {
@@ -257,6 +283,7 @@ fn property(request: TimelineCommandDto) -> EditCommand {
                 muted,
                 solo,
                 hidden,
+                gain_db,
             },
         },
         TimelineCommandDto::AddMarker { at_ticks, label } => EditCommand::AddMarker {
@@ -473,23 +500,21 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
     Ok(commands)
 }
 
-fn place_title(
-    timeline: &Timeline,
-    text: String,
-    at: TimeCode,
-    duration: TimeCode,
-) -> Vec<EditCommand> {
-    let title = Clip::new(
-        ClipId::generate(),
-        at,
-        duration,
-        Content::Title {
-            title: Title {
-                text,
-                style: StyleId::new("title"),
-            },
+fn title(text: String) -> Content {
+    Content::Title {
+        title: Title {
+            text,
+            style: StyleId::new("title"),
         },
-    );
+    }
+}
+
+fn place_above(
+    timeline: &Timeline,
+    content: Content,
+    (at, duration): (TimeCode, TimeCode),
+) -> Vec<EditCommand> {
+    let placed = Clip::new(ClipId::generate(), at, duration, content);
     let free = timeline
         .tracks()
         .iter()
@@ -499,7 +524,7 @@ fn place_title(
             track
                 .clips
                 .iter()
-                .all(|clip| clip.end() <= at || clip.start >= title.end())
+                .all(|clip| clip.end() <= at || clip.start >= placed.end())
         })
         .map(|track| track.id);
     let mut commands = Vec::new();
@@ -509,7 +534,7 @@ fn place_title(
         id
     });
     commands.push(EditCommand::AddClips {
-        clips: vec![(track, title)],
+        clips: vec![(track, placed)],
         placement: Placement::Strict,
     });
     commands
@@ -831,7 +856,7 @@ fn set_text(clip: &Clip, text: &str) -> Result<EditCommand> {
             clip: clip.id,
             words: retimed(words, text, clip.duration),
         }),
-        Content::Asset { .. } => Err(edit(&EditError::NotApplicable)),
+        Content::Asset { .. } | Content::Adjustment => Err(edit(&EditError::NotApplicable)),
     }
 }
 

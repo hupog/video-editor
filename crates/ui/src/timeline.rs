@@ -560,7 +560,7 @@ impl Scene<'_> {
             height: height - 2.0,
         };
         let color = match (&clip.kind, track.kind) {
-            (ClipKind::Title { .. }, _) => colors.title,
+            (ClipKind::Title { .. } | ClipKind::Adjustment, _) => colors.title,
             (ClipKind::Caption { .. }, _) => colors.caption,
             (_, TrackType::Audio) => colors.audio,
             _ => colors.video,
@@ -644,6 +644,7 @@ impl Scene<'_> {
                 self.names.get(asset_id).cloned().unwrap_or_default()
             }
             ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
+            ClipKind::Adjustment => "FX".into(),
         };
         if (clip.speed_percent - 100.0).abs() > 0.5 {
             format!("{name} · {:.0} %", clip.speed_percent)
@@ -1001,6 +1002,7 @@ mod tests {
             muted: false,
             solo: false,
             hidden: false,
+            gain_db: 0.0,
             clips: (0..250)
                 .map(|index| ClipDto {
                     id: Uuid::now_v7(),
@@ -1018,6 +1020,7 @@ mod tests {
                     volume: VolumeDto::default(),
                     transition: None,
                     lut: None,
+                    mask: None,
                     keyframes: Vec::new(),
                 })
                 .collect(),

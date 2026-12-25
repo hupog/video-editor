@@ -1,14 +1,14 @@
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, MarkerDto, PreferenceDto, ServiceError, TextStyleDto, TimelineDto, TrackDto, TrackType,
-    TransitionDto, TransitionStyle, VolumeDto,
+    LutDto, MarkerDto, MaskDto, MaskShapeDto, PreferenceDto, ServiceError, TextStyleDto,
+    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
-    Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MediaError, MediaKind,
-    ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode, TimeRange,
-    Track, TrackKind, Transform, TransitionKind,
+    Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape, MediaError,
+    MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode,
+    TimeRange, Track, TrackKind, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -229,6 +229,7 @@ fn clip(clip: &Clip) -> ClipDto {
         Content::Title { title } => ClipKind::Title {
             text: title.text.clone(),
         },
+        Content::Adjustment => ClipKind::Adjustment,
         Content::Caption { words, style } => ClipKind::Caption {
             style: caption_look(style),
             text: words
@@ -276,6 +277,18 @@ fn clip(clip: &Clip) -> ClipDto {
             path: lut.path.clone(),
             strength: lut.strength,
         }),
+        mask: clip.mask.map(|mask| MaskDto {
+            shape: match mask.shape {
+                MaskShape::Rectangle => MaskShapeDto::Rectangle,
+                MaskShape::Ellipse => MaskShapeDto::Ellipse,
+            },
+            x: mask.x,
+            y: mask.y,
+            width: mask.width,
+            height: mask.height,
+            feather: mask.feather,
+            inverted: mask.inverted,
+        }),
         volume: VolumeDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
@@ -304,6 +317,7 @@ fn track(track: &Track) -> TrackDto {
         muted: track.state.muted,
         solo: track.state.solo,
         hidden: track.state.hidden,
+        gain_db: track.state.gain_db,
         clips: track.clips.iter().map(clip).collect(),
     }
 }

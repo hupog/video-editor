@@ -41,7 +41,7 @@ pub enum TrackKind {
     Caption,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -52,6 +52,7 @@ pub struct TrackState {
     pub muted: bool,
     pub solo: bool,
     pub hidden: bool,
+    pub gain_db: f32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -161,6 +162,35 @@ impl ColorAdjust {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskShape {
+    Rectangle,
+    Ellipse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Mask {
+    pub shape: MaskShape,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub feather: f32,
+    pub inverted: bool,
+}
+
+impl Mask {
+    fn is_valid(&self) -> bool {
+        let inside = |value: f32, low: f32| (low..=2.0).contains(&value);
+        inside(self.x, -1.0)
+            && inside(self.y, -1.0)
+            && inside(self.width, 0.01)
+            && inside(self.height, 0.01)
+            && (0.0..=1.0).contains(&self.feather)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Lut {
     pub path: String,
@@ -228,6 +258,7 @@ pub enum Content {
     Title {
         title: Title,
     },
+    Adjustment,
     Caption {
         words: Vec<Word>,
         style: StyleId,
@@ -238,7 +269,7 @@ impl Content {
     fn fits(&self, kind: TrackKind) -> bool {
         match self {
             Self::Asset { .. } => matches!(kind, TrackKind::Video | TrackKind::Audio),
-            Self::Title { .. } => kind == TrackKind::Video,
+            Self::Title { .. } | Self::Adjustment => kind == TrackKind::Video,
             Self::Caption { .. } => kind == TrackKind::Caption,
         }
     }
@@ -261,6 +292,8 @@ pub struct Clip {
     #[serde(default)]
     pub lut: Option<Lut>,
     #[serde(default)]
+    pub mask: Option<Mask>,
+    #[serde(default)]
     pub sound: Sound,
     #[serde(default)]
     pub transition_in: Option<Transition>,
@@ -278,6 +311,7 @@ impl Clip {
             transform: Transform::default(),
             color: ColorAdjust::default(),
             lut: None,
+            mask: None,
             sound: Sound::default(),
             transition_in: None,
         }
@@ -309,7 +343,7 @@ impl Clip {
                 speed,
                 ..
             } => *source_start += speed.timeline_to_source(delta),
-            Content::Title { .. } => {}
+            Content::Title { .. } | Content::Adjustment => {}
             Content::Caption { words, .. } => {
                 for word in words.iter_mut() {
                     word.start = (word.start - delta).max(TimeCode::ZERO);
@@ -358,6 +392,7 @@ impl Clip {
                 .lut
                 .as_ref()
                 .is_none_or(|lut| (0.0..=1.0).contains(&lut.strength))
+            && self.mask.as_ref().is_none_or(Mask::is_valid)
             && (0.0..=MAX_DUCK_DB).contains(&self.sound.duck_db)
             && !self.sound.fade_in.is_negative()
             && !self.sound.fade_out.is_negative()
@@ -441,6 +476,8 @@ pub enum Violation {
     OutsideSource(ClipId),
     #[error("clip {0} has an invalid value")]
     InvalidValue(ClipId),
+    #[error("the volume of track {0} has an invalid value")]
+    InvalidTrackGain(TrackId),
     #[error("identifier {0} is used more than once")]
     Duplicate(uuid::Uuid),
     #[error("the canvas must have an even, non-zero size of at most 8192 pixels")]
@@ -625,6 +662,9 @@ impl Timeline {
         for track in &self.tracks {
             if !seen.insert(*track.id.as_uuid()) {
                 return Err(Violation::Duplicate(*track.id.as_uuid()));
+            }
+            if !track.state.gain_db.is_finite() {
+                return Err(Violation::InvalidTrackGain(track.id));
             }
             for clip in &track.clips {
                 if !seen.insert(*clip.id.as_uuid()) {

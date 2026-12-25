@@ -20,6 +20,8 @@ struct Layer {
     highlight_tint: vec4<f32>,
     curve: vec4<f32>,
     shape: vec4<f32>,
+    mask_place: vec4<f32>,
+    mask_look: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -33,6 +35,7 @@ struct Layer {
 struct Varying {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
+    @location(1) shown: vec2<f32>,
 };
 
 @vertex
@@ -41,6 +44,7 @@ fn quad(@builtin(vertex_index) index: u32) -> Varying {
     var out: Varying;
     out.position = vec4<f32>(layer.origin + layer.axis_x * corner.x + layer.axis_y * corner.y, 0.0, 1.0);
     out.uv = layer.uv_origin + layer.uv_x * corner.x + layer.uv_y * corner.y;
+    out.shown = corner;
     return out;
 }
 
@@ -156,6 +160,33 @@ fn without_spill(signal: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(signal.r, min(signal.g, max(signal.r, signal.b)), signal.b);
 }
 
+fn mask_amount(uv: vec2<f32>) -> f32 {
+    let kind = layer.mask_look.x;
+    if (kind < 0.5) {
+        return 1.0;
+    }
+    let away = abs(uv - layer.mask_place.xy) / (layer.mask_place.zw * 0.5);
+    var reach = max(away.x, away.y);
+    if (kind > 1.5) {
+        reach = length(away);
+    }
+    let soft = max(layer.mask_look.y, 0.004);
+    let inside = 1.0 - smoothstep(1.0 - soft, 1.0 + soft, reach);
+    return mix(inside, 1.0 - inside, layer.mask_look.z);
+}
+
+fn finished(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let edge = smoothstep(0.4, 1.0, distance(uv, vec2<f32>(0.5)) * 1.4142);
+    return shaped(graded(color)) * (1.0 - layer.tone.z * edge);
+}
+
+@fragment
+fn adjusted(in: Varying) -> @location(0) vec4<f32> {
+    let color = textureSample(first, linear_sampler, in.uv).rgb;
+    let opacity = layer.opacity * mask_amount(in.uv);
+    return vec4<f32>(finished(color, in.uv) * opacity, opacity);
+}
+
 @fragment
 fn video(in: Varying) -> @location(0) vec4<f32> {
     let raw = vec3<f32>(
@@ -198,9 +229,8 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     if (layer.transfer > 0.5) {
         color = roll_off(color);
     }
-    let edge = smoothstep(0.4, 1.0, distance(in.uv, vec2<f32>(0.5)) * 1.4142);
-    let shaded = shaped(graded(color)) * (1.0 - layer.tone.z * edge);
-    return vec4<f32>(shaded * opacity, opacity);
+    opacity = opacity * mask_amount(in.shown);
+    return vec4<f32>(finished(color, in.uv) * opacity, opacity);
 }
 
 @fragment
@@ -214,6 +244,7 @@ fn screen(@builtin(vertex_index) index: u32) -> Varying {
     let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
     var out: Varying;
     out.uv = uv;
+    out.shown = uv;
     out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
     return out;
 }

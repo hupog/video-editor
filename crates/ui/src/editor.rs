@@ -1322,6 +1322,7 @@ impl Editor {
             muted: flip(Switch::Mute, track.muted),
             solo: flip(Switch::Solo, track.solo),
             hidden: flip(Switch::Hide, track.hidden),
+            gain_db: track.gain_db,
         }])
     }
 

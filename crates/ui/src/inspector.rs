@@ -5,8 +5,8 @@ use crate::style;
 use crate::texts::Language;
 use contracts::{
     CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TrackType,
-    TransitionDto, TransitionStyle, VolumeDto,
+    LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
+    TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Fill};
@@ -36,6 +36,12 @@ pub(crate) enum Property {
     LutStrength,
     TextSize,
     CaptionHeight,
+    TrackGain(usize),
+    MaskX,
+    MaskY,
+    MaskWidth,
+    MaskHeight,
+    MaskFeather,
 }
 
 #[derive(Clone, Debug)]
@@ -54,6 +60,8 @@ pub(crate) struct Inspected {
     speed: f32,
     transition: Option<TransitionDto>,
     text_style: TextStyleDto,
+    mixer: Vec<TrackDto>,
+    mask: Option<MaskDto>,
 }
 
 fn seconds(ticks: i64) -> f32 {
@@ -93,7 +101,7 @@ impl Inspected {
             track,
             is_media: matches!(clip.kind, ClipKind::Asset { .. }),
             text: match &clip.kind {
-                ClipKind::Asset { .. } => None,
+                ClipKind::Asset { .. } | ClipKind::Adjustment => None,
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => Some(text.clone()),
             },
             look: clip.look,
@@ -102,6 +110,17 @@ impl Inspected {
             volume: clip.volume,
             speed: clip.speed_percent,
             transition: clip.transition,
+            mask: clip.mask,
+            mixer: timeline
+                .tracks
+                .iter()
+                .filter(|track| track.kind == TrackType::Audio)
+                .map(|track| TrackDto {
+                    clips: Vec::new(),
+                    name: track.name.clone(),
+                    ..*track
+                })
+                .collect(),
         }
     }
 
@@ -165,6 +184,16 @@ impl Inspected {
             Property::TextSize => self.text_style.size = value / 100.0,
             Property::CaptionHeight => self.text_style.caption_height = 1.0 - value / 100.0,
             Property::KeyStrength => self.color.key_strength = value / 100.0,
+            Property::MaskX => self.change_mask(|mask| &mut mask.x, value),
+            Property::MaskY => self.change_mask(|mask| &mut mask.y, value),
+            Property::MaskWidth => self.change_mask(|mask| &mut mask.width, value),
+            Property::MaskHeight => self.change_mask(|mask| &mut mask.height, value),
+            Property::MaskFeather => self.change_mask(|mask| &mut mask.feather, value),
+            Property::TrackGain(index) => {
+                if let Some(track) = self.mixer.get_mut(index) {
+                    track.gain_db = value;
+                }
+            }
             Property::LutStrength => {
                 if let Some(lut) = &mut self.lut {
                     lut.strength = value / 100.0;
@@ -210,6 +239,15 @@ impl Inspected {
             | Property::Highlights
             | Property::Vignette
             | Property::KeyStrength => self.color_command(self.color),
+            Property::MaskX
+            | Property::MaskY
+            | Property::MaskWidth
+            | Property::MaskHeight
+            | Property::MaskFeather => TimelineCommandDto::SetMask {
+                clip,
+                mask: self.mask,
+            },
+            Property::TrackGain(index) => self.mixer.get(index)?.command(),
             Property::LutStrength => TimelineCommandDto::SetLut {
                 clip,
                 lut: self.lut.clone(),
@@ -230,6 +268,91 @@ impl Inspected {
             clip: self.clip,
             color,
         }
+    }
+
+    fn change_mask(&mut self, part: fn(&mut MaskDto) -> &mut f32, percent: f32) {
+        if let Some(mask) = &mut self.mask {
+            *part(mask) = percent / 100.0;
+        }
+    }
+
+    fn masking(&self, language: Language) -> Element<'_, Message> {
+        let choice = |label, active, mask: Option<MaskDto>| {
+            button(text(label).size(12))
+                .padding([4, 8])
+                .style(style::toggle(active))
+                .on_press(Message::Edit(TimelineCommandDto::SetMask {
+                    clip: self.clip,
+                    mask,
+                }))
+        };
+        let shape = self.mask.map(|mask| mask.shape);
+        let with = |shape| {
+            let base = self.mask.unwrap_or_else(|| MaskDto::new(shape));
+            Some(MaskDto { shape, ..base })
+        };
+        let mut content = column![
+            heading(language.pick("Máscara", "Mask")),
+            row![
+                choice(language.pick("No", "No"), shape.is_none(), None),
+                choice(
+                    language.pick("Rectángulo", "Rectangle"),
+                    shape == Some(MaskShapeDto::Rectangle),
+                    with(MaskShapeDto::Rectangle)
+                ),
+                choice(
+                    language.pick("Elipse", "Ellipse"),
+                    shape == Some(MaskShapeDto::Ellipse),
+                    with(MaskShapeDto::Ellipse)
+                ),
+            ]
+            .spacing(6),
+        ]
+        .spacing(6);
+        let Some(mask) = self.mask else {
+            return content.into();
+        };
+        let inverted = Some(MaskDto {
+            inverted: !mask.inverted,
+            ..mask
+        });
+        for (label, property, value, low) in [
+            (
+                language.pick("Centro X", "Center X"),
+                Property::MaskX,
+                mask.x,
+                0.0,
+            ),
+            (
+                language.pick("Centro Y", "Center Y"),
+                Property::MaskY,
+                mask.y,
+                0.0,
+            ),
+            (
+                language.pick("Ancho", "Width"),
+                Property::MaskWidth,
+                mask.width,
+                1.0,
+            ),
+            (
+                language.pick("Alto", "Height"),
+                Property::MaskHeight,
+                mask.height,
+                1.0,
+            ),
+            (
+                language.pick("Suavidad", "Feather"),
+                Property::MaskFeather,
+                mask.feather,
+                0.0,
+            ),
+        ] {
+            let limit = if low > 0.0 { 200.0 } else { 100.0 };
+            content = content.push(control(label, property, low..=limit, value * 100.0, 1.0));
+        }
+        let label = language.pick("Invertir", "Invert");
+        content.push(choice(label, mask.inverted, inverted)).into()
     }
 
     fn shaping(&self, language: Language) -> Element<'_, Message> {
@@ -307,18 +430,25 @@ impl Inspected {
             content = content.push(self.design(language));
         }
         let sound = self.is_media && self.track == TrackType::Audio;
-        if self.track == TrackType::Video {
+        if self.track == TrackType::Video && self.source.kind != ClipKind::Adjustment {
             content = content.push(self.look(language, playhead));
         }
         if sound {
-            content = content.push(self.sound(language));
+            let mixer = heading(language.pick("Mezcla de pistas (dB)", "Track mixer (dB)"));
+            content = content.push(self.sound(language)).push(mixer);
+            for (index, track) in self.mixer.iter().enumerate() {
+                let gain = Property::TrackGain(index);
+                content =
+                    content.push(control(&track.name, gain, -40.0..=12.0, track.gain_db, 0.5));
+            }
         }
         if self.is_media {
             content = content
                 .push(heading(language.pick("Velocidad", "Speed")))
                 .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
         }
-        if self.is_media && self.track == TrackType::Video {
+        let is_adjustment = self.source.kind == ClipKind::Adjustment;
+        if is_adjustment || self.is_media && self.track == TrackType::Video {
             let toggle = button(text(language.pick("Medidores", "Scopes")).size(12))
                 .padding([4, 8])
                 .style(style::toggle(scopes.is_some()))
@@ -327,7 +457,9 @@ impl Inspected {
             if let Some(scopes) = scopes {
                 content = content.push(scopes.view(language));
             }
-            content = content.push(self.shaping(language));
+            content = content
+                .push(self.shaping(language))
+                .push(self.masking(language));
         }
         if self.track == TrackType::Video {
             content = content.push(self.transition(language));
@@ -829,6 +961,7 @@ mod tests {
             volume: VolumeDto::default(),
             transition: None,
             lut: None,
+            mask: None,
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
         };
         let timeline = TimelineDto {

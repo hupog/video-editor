@@ -6,9 +6,9 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
     BriefDto, CaptionLook, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream,
     ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
-    KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode, PlaybackService,
-    ProjectService, ServiceError, SettingsService, TextStyleDto, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackType, TrimStyle, VolumeDto,
+    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, MediaLibraryService,
+    PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService, TextStyleDto,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle, VolumeDto,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -1150,4 +1150,68 @@ async fn a_saved_design_is_used_by_new_projects_and_can_be_undone() {
     assert_eq!(core.snapshot(new).await.unwrap().text_style, style);
     let undone = core.undo(project).await.unwrap();
     assert_eq!(undone.text_style, TextStyleDto::default());
+}
+
+#[tokio::test]
+async fn adjustments_masks_color_files_and_track_volumes_are_kept() {
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 5 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let adjust = TimelineCommandDto::PlaceAdjustment {
+        at_ticks: second,
+        duration_ticks: 2 * second,
+    };
+    let first = core.apply(project, 0, vec![place, adjust]).await.unwrap();
+    let layer = clips(&first, TrackType::Video)
+        .into_iter()
+        .find(|clip| clip.kind == ClipKind::Adjustment)
+        .unwrap()
+        .id;
+    let lut = |path: &Path| TimelineCommandDto::SetLut {
+        clip: layer,
+        lut: Some(LutDto {
+            path: path.to_string_lossy().into_owned(),
+            strength: 0.5,
+        }),
+    };
+    let damaged = folder.path().join("damaged.cube");
+    std::fs::write(&damaged, "LUT_3D_SIZE 2\n0 0 0\n").unwrap();
+    let refused = core.apply(project, 1, vec![lut(&damaged)]).await;
+    assert!(matches!(refused, Err(ServiceError::Invalid { .. })));
+
+    let usable = folder.path().join("usable.cube");
+    let content = format!("LUT_3D_SIZE 2\n{}", "0.5 0.5 0.5\n".repeat(8));
+    std::fs::write(&usable, content).unwrap();
+    let mask = Some(MaskDto::new(MaskShapeDto::Ellipse));
+    let mut sound = first.tracks.clone();
+    sound.retain(|track| track.kind == TrackType::Audio);
+    sound[0].gain_db = -6.0;
+    let changes = vec![
+        lut(&usable),
+        TimelineCommandDto::SetMask { clip: layer, mask },
+        sound[0].command(),
+    ];
+    let changed = core.apply(project, 1, changes).await.unwrap();
+    let found = clips(&changed, TrackType::Video)
+        .into_iter()
+        .find(|clip| clip.id == layer)
+        .unwrap();
+    assert_eq!(found.mask, mask);
+    assert!(found.lut.is_some());
+    let louder = changed.tracks.iter().find(|track| track.id == sound[0].id);
+    assert!((louder.unwrap().gain_db + 6.0).abs() < f32::EPSILON);
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, first.tracks);
 }

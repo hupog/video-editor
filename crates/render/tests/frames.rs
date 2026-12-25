@@ -1,4 +1,4 @@
-use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen};
+use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, Mask, MaskShape};
 use render::{
     Compositor, Drawing, Grading, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
     headless_gpu,
@@ -71,6 +71,7 @@ impl Source {
             opacity: 1.0,
             color: ColorAdjust::default(),
             grading: None,
+            mask: None,
         }
     }
 }
@@ -217,4 +218,59 @@ fn tints_curves_and_color_files_reach_their_tones() {
     assert_eq!(sample.len(), 128 * 128 * 4);
     let middle = 64 * 128 * 4;
     assert!(sample[middle + 32 * 4] < sample[middle + 96 * 4]);
+}
+
+#[test]
+fn masks_hide_the_outside_and_adjustments_change_what_is_below() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let behind = Source::eight(|_, _| 60, 128, 128);
+    let front = Source::eight(|_, _| 200, 128, 128);
+    let mask = |shape, inverted| {
+        Some(Mask {
+            shape,
+            x: 0.25,
+            y: 0.5,
+            width: 0.5,
+            height: 1.0,
+            feather: 0.0,
+            inverted,
+        })
+    };
+    let mut drawn = |mask| {
+        let mut masked = front.drawing(TransferCurve::Sdr, 0);
+        masked.mask = mask;
+        let layers = [behind.drawing(TransferCurve::Sdr, 0), masked];
+        let frame = compositor.render(&layers).unwrap();
+        [(16, 64), (48, 64), (2, 34)].map(|(x, y)| luma(&frame, x, y))
+    };
+    let near = |found: [u8; 3], wanted: [u8; 3]| {
+        let pairs = found.into_iter().zip(wanted);
+        pairs
+            .into_iter()
+            .all(|(found, wanted)| close(found, wanted))
+    };
+    assert!(near(drawn(None), [200, 200, 200]));
+    assert!(near(
+        drawn(mask(MaskShape::Rectangle, false)),
+        [200, 60, 200]
+    ));
+    assert!(near(drawn(mask(MaskShape::Ellipse, false)), [200, 60, 60]));
+    assert!(near(drawn(mask(MaskShape::Rectangle, true)), [60, 200, 60]));
+
+    let mut adjustment = front.drawing(TransferCurve::Sdr, 0);
+    adjustment.pixels = Pixels::Below;
+    adjustment.color.exposure = 1.0;
+    adjustment.mask = mask(MaskShape::Rectangle, false);
+    let layers = [
+        behind.drawing(TransferCurve::Sdr, 0),
+        adjustment,
+        Drawing {
+            y: 0.45,
+            ..front.drawing(TransferCurve::Sdr, 0)
+        },
+    ];
+    let frame = compositor.render(&layers).unwrap();
+    assert!(luma(&frame, 16, 40) > 75);
+    assert!(close(luma(&frame, 48, 40), 60));
+    assert!(close(luma(&frame, 16, 120), 200));
 }

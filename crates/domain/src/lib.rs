@@ -32,6 +32,6 @@ pub use project::{
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Lut, Marker,
-    Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform, Transition,
-    TransitionKind, Violation, Word,
+    Mask, MaskShape, Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform,
+    Transition, TransitionKind, Violation, Word,
 };

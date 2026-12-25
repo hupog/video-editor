@@ -50,6 +50,7 @@ impl Default for FakeServices {
             volume: VolumeDto::default(),
             transition: None,
             lut: None,
+            mask: None,
             keyframes: Vec::new(),
         };
         let timeline = TimelineDto {
@@ -66,6 +67,7 @@ impl Default for FakeServices {
                 muted: false,
                 solo: false,
                 hidden: false,
+                gain_db: 0.0,
                 clips: vec![clip],
             }],
             can_undo: false,

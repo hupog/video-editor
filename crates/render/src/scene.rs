@@ -1,6 +1,6 @@
 use domain::{
-    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, StyleId, TimeCode, Timeline, Title,
-    Track, TrackKind, TransitionKind, Word,
+    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, StyleId, TimeCode, Timeline,
+    Title, Track, TrackKind, TransitionKind, Word,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -10,6 +10,7 @@ pub enum LayerSource<'a> {
         time: TimeCode,
     },
     Title(&'a Title),
+    Adjustment,
     Caption {
         words: &'a [Word],
         style: &'a StyleId,
@@ -29,6 +30,7 @@ pub struct Layer<'a> {
     pub opacity: f32,
     pub color: ColorAdjust,
     pub lut: Option<&'a Lut>,
+    pub mask: Option<Mask>,
 }
 
 pub fn layers_at(timeline: &Timeline, time: TimeCode) -> Vec<Layer<'_>> {
@@ -97,6 +99,7 @@ fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
             time: *source_start + speed.timeline_to_source(elapsed),
         },
         Content::Title { title } => LayerSource::Title(title),
+        Content::Adjustment => LayerSource::Adjustment,
         Content::Caption { words, style } => LayerSource::Caption {
             words,
             style,
@@ -115,6 +118,7 @@ fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
         opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
         color: clip.color,
         lut: clip.lut.as_ref(),
+        mask: clip.mask,
     }
 }
 

@@ -138,10 +138,43 @@ pub enum ClipKind {
     Title {
         text: String,
     },
+    Adjustment,
     Caption {
         text: String,
         style: CaptionLook,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskShapeDto {
+    Rectangle,
+    Ellipse,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaskDto {
+    pub shape: MaskShapeDto,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub feather: f32,
+    pub inverted: bool,
+}
+
+impl MaskDto {
+    pub const fn new(shape: MaskShapeDto) -> Self {
+        Self {
+            shape,
+            x: 0.5,
+            y: 0.5,
+            width: 0.6,
+            height: 0.6,
+            feather: 0.1,
+            inverted: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -162,6 +195,7 @@ pub struct ClipDto {
     pub look: LookDto,
     pub color: ColorDto,
     pub lut: Option<LutDto>,
+    pub mask: Option<MaskDto>,
     pub volume: VolumeDto,
     pub transition: Option<TransitionDto>,
     pub keyframes: Vec<KeyframeDto>,
@@ -382,7 +416,21 @@ pub struct TrackDto {
     pub muted: bool,
     pub solo: bool,
     pub hidden: bool,
+    pub gain_db: f32,
     pub clips: Vec<ClipDto>,
+}
+
+impl TrackDto {
+    pub const fn command(&self) -> TimelineCommandDto {
+        TimelineCommandDto::SetTrack {
+            track: self.id,
+            locked: self.locked,
+            muted: self.muted,
+            solo: self.solo,
+            hidden: self.hidden,
+            gain_db: self.gain_db,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -486,6 +534,10 @@ pub enum TimelineCommandDto {
         at_ticks: i64,
         duration_ticks: i64,
     },
+    PlaceAdjustment {
+        at_ticks: i64,
+        duration_ticks: i64,
+    },
     PasteClips {
         content: String,
         at_ticks: i64,
@@ -534,6 +586,10 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         lut: Option<LutDto>,
     },
+    SetMask {
+        clip: Uuid,
+        mask: Option<MaskDto>,
+    },
     SetVolume {
         clip: Uuid,
         volume: VolumeDto,
@@ -568,6 +624,7 @@ pub enum TimelineCommandDto {
         muted: bool,
         solo: bool,
         hidden: bool,
+        gain_db: f32,
     },
     AddMarker {
         at_ticks: i64,

@@ -56,17 +56,22 @@ impl Mixer {
         let mut output = vec![[0.0; 2]; frames(timeline.duration())];
         let mut used: Vec<Piece> = Vec::new();
         let (lowered, voices): (Vec<_>, Vec<_>) =
-            audible_clips(timeline).partition(|clip| clip.sound.duck_db > 0.0);
-        for clip in voices {
+            audible_clips(timeline).partition(|(clip, _)| clip.sound.duck_db > 0.0);
+        for (clip, level) in voices {
             if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
-                mix_clip(clip, piece.from(start), None, &mut output);
+                mix_clip((clip, level), piece.from(start), None, &mut output);
                 used.push(piece);
             }
         }
         let ducking = (!lowered.is_empty()).then(|| Ducking::under(&output));
-        for clip in lowered {
+        for (clip, level) in lowered {
             if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
-                mix_clip(clip, piece.from(start), ducking.as_ref(), &mut output);
+                mix_clip(
+                    (clip, level),
+                    piece.from(start),
+                    ducking.as_ref(),
+                    &mut output,
+                );
                 used.push(piece);
             }
         }

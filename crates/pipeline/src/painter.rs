@@ -154,7 +154,7 @@ impl Painter {
         let texts: Vec<Option<Arc<TextImage>>> = layers
             .iter()
             .map(|layer| match layer.source {
-                LayerSource::Media { .. } => None,
+                LayerSource::Media { .. } | LayerSource::Adjustment => None,
                 LayerSource::Title(title) => {
                     Some(self.text.title(title, timeline.text_style(), self.size))
                 }
@@ -174,6 +174,8 @@ impl Painter {
             .filter_map(|(layer, text)| {
                 let pixels = if let Some(image) = text {
                     Pixels::Text(image)
+                } else if layer.source == LayerSource::Adjustment {
+                    Pixels::Below
                 } else {
                     let reader = &self.readers.get(&layer.clip)?.reader;
                     Pixels::Video(planes(reader.current()?, reader.rotation()))
@@ -258,6 +260,7 @@ fn drawing<'a>(layer: &Layer<'_>, pixels: Pixels<'a>) -> Drawing<'a> {
         opacity: layer.opacity,
         color: layer.color,
         grading: None,
+        mask: layer.mask,
     }
 }
 
