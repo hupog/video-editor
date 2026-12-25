@@ -1,6 +1,7 @@
 use domain::MediaKind;
 
 const LONGEST_NAME: usize = 60;
+const LONGEST_ENTITY: usize = 10;
 
 pub(crate) const EXTENSIONS: [&str; 8] =
     ["jpg", "png", "webp", "webm", "ogg", "mp3", "wav", "flac"];
@@ -70,8 +71,10 @@ pub(crate) fn plain(markup: &str) -> String {
         decoded.push_str(&rest[..at]);
         rest = &rest[at + 1..];
         let found = rest
-            .split_once(';')
-            .and_then(|(name, after)| Some((entity(name)?, after)));
+            .bytes()
+            .take(LONGEST_ENTITY)
+            .position(|letter| letter == b';')
+            .and_then(|end| Some((entity(&rest[..end])?, &rest[end + 1..])));
         if let Some((letter, after)) = found {
             decoded.push(letter);
             rest = after;
@@ -140,5 +143,12 @@ mod tests {
         );
         assert_eq!(plain("a & b &unknown; \u{202E}c"), "a & b &unknown; c");
         assert_eq!(plain("broken <a href"), "broken");
+    }
+
+    #[test]
+    fn many_ampersands_do_not_take_quadratic_time() {
+        let started = std::time::Instant::now();
+        assert_eq!(plain(&"&".repeat(2 << 20)), "&".repeat(200));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
