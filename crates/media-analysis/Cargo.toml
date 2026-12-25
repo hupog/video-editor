@@ -8,7 +8,13 @@ publish.workspace = true
 [dependencies]
 domain.workspace = true
 tract-onnx = "0.23"
-whisper-rs = { version = "0.16", features = ["vulkan", "log_backend"] }
+whisper-rs = { version = "0.16", features = ["log_backend"] }
+
+[target.'cfg(windows)'.dependencies]
+whisper-rs = { version = "0.16", features = ["vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["metal"] }
 
 [lints]
 workspace = true

@@ -8,7 +8,13 @@ use ffmpeg_next as ffmpeg;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-const VIDEO_ENCODERS: [&str; 4] = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"];
+const VIDEO_ENCODERS: [&str; 5] = [
+    "h264_nvenc",
+    "h264_qsv",
+    "h264_amf",
+    "h264_mf",
+    "h264_videotoolbox",
+];
 const VIDEO_BIT_RATE: usize = 12_000_000;
 const AUDIO_BIT_RATE: usize = 192_000;
 const AUDIO_RATE: i32 = 48_000;

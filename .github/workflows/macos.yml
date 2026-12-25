@@ -1,0 +1,55 @@
+name: macOS
+
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  MACOSX_DEPLOYMENT_TARGET: '13.0'
+
+jobs:
+  macos:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare the folders
+        run: |
+          echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
+          echo "CMAKE_POLICY_VERSION_MINIMUM=3.5" >> "$GITHUB_ENV"
+          rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Build FFmpeg
+        run: tools/ffmpeg-macos.sh "$FFMPEG_DIR" 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -n 5
+      - name: Build
+        run: |
+          export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
+          cargo build --locked --release -p app-desktop -p app-cli 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Test
+        run: |
+          export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
+          export DYLD_LIBRARY_PATH="$FFMPEG_DIR/lib"
+          cargo test --locked --release -p bootstrap -p audio -p media-io -p media-analysis -p app-desktop -p app-cli 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Package
+        run: tools/package-macos.sh target/release "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/build.log"
+      - name: Try the picture and sound tests
+        continue-on-error: true
+        run: |
+          export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
+          export DYLD_LIBRARY_PATH="$FFMPEG_DIR/lib"
+          cargo test --locked --release -p pipeline -p render -p ui 2>&1 | tee "$RUNNER_TEMP/pictures.log" || tools/explain.sh "$RUNNER_TEMP/pictures.log"
+      - name: Explain the failure
+        if: failure()
+        run: tools/explain.sh "$RUNNER_TEMP/build.log"

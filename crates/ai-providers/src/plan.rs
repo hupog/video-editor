@@ -302,6 +302,18 @@ impl Plan {
         command
     }
 
+    fn inside_login_shell(&self, arguments: &[String], schema: Option<&Path>) -> Command {
+        let mut command = Command::new("/bin/zsh");
+        command
+            .args(["-ilc", "exec \"$@\"", "zsh", self.name()])
+            .args(arguments)
+            .current_dir(std::env::temp_dir());
+        if let Some(schema) = schema {
+            command.arg("--output-schema").arg(schema);
+        }
+        command
+    }
+
     fn inside_wsl(&self, arguments: &[String], schema: Option<&Path>) -> Command {
         let mut command = Command::new("wsl.exe");
         command.args(["-e", "sh", "-lc"]);
@@ -325,6 +337,9 @@ impl Plan {
         let output = match run(self.native(arguments, schema), text).await {
             Err(error) if error.kind() == ErrorKind::NotFound && cfg!(windows) => {
                 run(self.inside_wsl(arguments, schema), text).await
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound && cfg!(target_os = "macos") => {
+                run(self.inside_login_shell(arguments, schema), text).await
             }
             result => result,
         }
