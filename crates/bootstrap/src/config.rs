@@ -55,6 +55,7 @@ fn suggested(variable: impl Fn(&str) -> Option<String>) -> SetupDto {
             .unwrap_or_default(),
         speech_model: variable("VIDEO_EDITOR_SPEECH_MODEL"),
         ollama_url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
+        panels: Vec::new(),
     }
 }
 

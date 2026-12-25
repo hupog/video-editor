@@ -437,10 +437,12 @@ pub enum LanguageDto {
     English,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SetupDto {
     pub language: LanguageDto,
     pub data_folder: String,
     pub speech_model: Option<String>,
     pub ollama_url: String,
+    #[serde(default)]
+    pub panels: Vec<f32>,
 }

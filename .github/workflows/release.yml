@@ -72,6 +72,8 @@ jobs:
           Copy-Item target\release\video-editor-desktop.exe, target\release\video-editor.exe, "$env:FFMPEG_DIR\bin\*.dll" $name
           Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" "$name\licenses\FFmpeg.txt"
           Copy-Item crates\render\fonts\OFL.txt "$name\licenses\Poppins.txt"
+          cmd /c "cargo xtask licenses > $name\licenses\Rust.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'The licenses could not be collected' }
           & "$name\video-editor.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'The packaged program does not start' }
           Compress-Archive $name "$name.zip"

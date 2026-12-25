@@ -159,8 +159,25 @@ enum Panel {
     Timeline,
 }
 
-fn panels() -> pane_grid::State<Panel> {
+const PANEL_RATIOS: [f32; 3] = [0.65, 0.2, 0.75];
+
+fn ratios(node: &pane_grid::Node, found: &mut Vec<f32>) {
+    if let pane_grid::Node::Split { ratio, a, b, .. } = node {
+        found.push(*ratio);
+        ratios(a, found);
+        ratios(b, found);
+    }
+}
+
+fn panels(saved: &[f32]) -> pane_grid::State<Panel> {
     use pane_grid::{Axis, Configuration};
+    let ratio = |index: usize| {
+        saved
+            .get(index)
+            .copied()
+            .filter(|ratio| (0.05..=0.95).contains(ratio))
+            .unwrap_or(PANEL_RATIOS[index])
+    };
     let split = |axis, ratio, a, b| Configuration::Split {
         axis,
         ratio,
@@ -169,19 +186,19 @@ fn panels() -> pane_grid::State<Panel> {
     };
     let right = split(
         Axis::Vertical,
-        0.75,
+        ratio(2),
         Configuration::Pane(Panel::Monitor),
         Configuration::Pane(Panel::Side),
     );
     let top = split(
         Axis::Vertical,
-        0.2,
+        ratio(1),
         Configuration::Pane(Panel::Media),
         right,
     );
     pane_grid::State::with_configuration(split(
         Axis::Horizontal,
-        0.65,
+        ratio(0),
         top,
         Configuration::Pane(Panel::Timeline),
     ))
@@ -203,6 +220,7 @@ impl Editor {
         project: ProjectSummary,
         size: Size,
         language: Language,
+        layout: &[f32],
     ) -> (Self, Task<Message>) {
         let notice = services
             .open(project.id)
@@ -224,7 +242,7 @@ impl Editor {
             source: None,
             viewer: Viewer::Program,
             next_playhead: None,
-            panels: panels(),
+            panels: panels(layout),
             lanes_offset: 0.0,
             changes: VecDeque::new(),
             applying: false,
@@ -251,6 +269,12 @@ impl Editor {
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let task = Task::batch([load, editor.load_assets()]);
         (editor, task)
+    }
+
+    pub(crate) fn layout(&self) -> Vec<f32> {
+        let mut found = Vec::new();
+        ratios(self.panels.layout(), &mut found);
+        found
     }
 
     pub(crate) fn resized(&mut self, size: Size) {
@@ -1646,4 +1670,21 @@ async fn choose_output(name: String) -> Option<PathBuf> {
         .save_file()
         .await
         .map(|file| file.path().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_sizes_are_restored_and_unusable_ones_are_ignored() {
+        let shown = |saved: &[f32]| {
+            let mut found = Vec::new();
+            ratios(panels(saved).layout(), &mut found);
+            found
+        };
+        assert_eq!(shown(&[]), PANEL_RATIOS);
+        assert_eq!(shown(&[0.5, 0.3, 0.6]), [0.5, 0.3, 0.6]);
+        assert_eq!(shown(&[0.0, 0.3]), [0.65, 0.3, 0.75]);
+    }
 }

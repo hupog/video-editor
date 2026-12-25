@@ -268,6 +268,7 @@ mod tests {
                 data_folder: "proposed".into(),
                 speech_model: None,
                 ollama_url: "http://localhost".into(),
+                panels: Vec::new(),
             }
         }
 
