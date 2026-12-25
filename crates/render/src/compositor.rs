@@ -51,6 +51,7 @@ pub enum Pixels<'a> {
     Video(Planes<'a>),
     Text(&'a TextImage),
     Below,
+    Nested,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +123,7 @@ struct Uploaded {
     textures: Vec<wgpu::Texture>,
     group: wgpu::BindGroup,
     version: Option<i64>,
+    frame: u64,
 }
 
 pub struct Compositor {
@@ -130,6 +132,7 @@ pub struct Compositor {
     video: wgpu::RenderPipeline,
     text: wgpu::RenderPipeline,
     adjusted: wgpu::RenderPipeline,
+    nested: wgpu::RenderPipeline,
     backdrop: (wgpu::Texture, wgpu::BindGroup),
     luma: wgpu::RenderPipeline,
     chroma: wgpu::RenderPipeline,
@@ -148,6 +151,7 @@ pub struct Compositor {
     readback: wgpu::Buffer,
     stride: u32,
     uploads: HashMap<ClipId, Uploaded>,
+    frame: u64,
 }
 
 impl Compositor {
@@ -164,30 +168,22 @@ impl Compositor {
         let pass = |vertex, fragment, format, layout| {
             pipeline(device, &shader, (vertex, fragment), format, layout)
         };
-        let video = pass("quad", "video", COMPOSED, Some(&layout));
-        let text = pass("quad", "pixels", COMPOSED, Some(&layout));
-        let adjusted = pass("quad", "adjusted", COMPOSED, Some(&layout));
+        let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        let [video, text, nested, adjusted] = [
+            ("video", over),
+            ("pixels", over),
+            ("nested", over),
+            ("adjusted", SAME_SHAPE),
+        ]
+        .map(|(name, blend)| pass("quad", name, COMPOSED, Some((&layout, blend))));
         let luma = pass("screen", "luma", wgpu::TextureFormat::R8Unorm, None);
         let chroma = pass("screen", "chroma", wgpu::TextureFormat::Rg8Unorm, None);
         let sampling = pass("screen", "sample", wgpu::TextureFormat::Rgba8Unorm, None);
         let sampler = linear_sampler(device);
-        let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("layers"),
-            size: (MAX_LAYERS * UNIFORM_STRIDE) as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniforms = uniform_buffer(device);
         let uniform_group = uniform_group(device, &uniform_layout, &uniforms, &sampler);
         let target = wgpu::TextureUsages::RENDER_ATTACHMENT;
-        let composed = view(&texture(
-            device,
-            Shape {
-                size,
-                transparent: false,
-                format: COMPOSED,
-            },
-            target | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
-        ));
+        let composed = view(&composed_target(device, size));
         let backdrop = backdrop(device, &texture_layout, size);
         let screen_group = |pipeline: &wgpu::RenderPipeline| {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -236,6 +232,7 @@ impl Compositor {
             video,
             text,
             adjusted,
+            nested,
             backdrop,
             luma,
             chroma,
@@ -250,6 +247,7 @@ impl Compositor {
             readback,
             stride,
             uploads: HashMap::new(),
+            frame: 0,
             gpu,
         }
     }
@@ -260,8 +258,28 @@ impl Compositor {
 
     pub fn compose(&mut self, drawings: &[Drawing<'_>]) {
         let mut encoder = self.encoder();
-        self.draw(&mut encoder, drawings);
+        self.draw_frame(&mut encoder, drawings);
         self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    pub fn compose_nested(&mut self, clip: ClipId, drawings: &[Drawing<'_>]) {
+        let shape = Shape {
+            size: self.size,
+            transparent: true,
+            format: COMPOSED,
+        };
+        let target = view(&self.uploaded(clip, shape).textures[0]);
+        let mut encoder = self.encoder();
+        self.draw(&mut encoder, &target, drawings, wgpu::Color::TRANSPARENT);
+        self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    fn draw_frame(&mut self, encoder: &mut wgpu::CommandEncoder, drawings: &[Drawing<'_>]) {
+        let target = self.composed.clone();
+        self.draw(encoder, &target, drawings, wgpu::Color::BLACK);
+        let frame = self.frame;
+        self.uploads.retain(|_, uploaded| uploaded.frame == frame);
+        self.frame += 1;
     }
 
     pub fn sample(&self) -> Result<Vec<u8>, RenderError> {
@@ -294,7 +312,7 @@ impl Compositor {
 
     pub fn render(&mut self, drawings: &[Drawing<'_>]) -> Result<Nv12Frame, RenderError> {
         let mut encoder = self.encoder();
-        self.draw(&mut encoder, drawings);
+        self.draw_frame(&mut encoder, drawings);
         for (plane, pipeline, group) in [
             (&self.planes[0], &self.luma, &self.luma_group),
             (&self.planes[1], &self.chroma, &self.chroma_group),
@@ -365,10 +383,14 @@ impl Compositor {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
     }
 
-    fn draw(&mut self, encoder: &mut wgpu::CommandEncoder, drawings: &[Drawing<'_>]) {
+    fn draw(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        drawings: &[Drawing<'_>],
+        background: wgpu::Color,
+    ) {
         let drawings = &drawings[..drawings.len().min(MAX_LAYERS)];
-        self.uploads
-            .retain(|clip, _| drawings.iter().any(|drawing| drawing.clip == *clip));
         for (index, drawing) in drawings.iter().enumerate() {
             self.upload(drawing);
             if let Some(grading) = drawing.grading
@@ -383,19 +405,20 @@ impl Compositor {
                 bytemuck::bytes_of(&uniforms(drawing, self.size)),
             );
         }
-        let mut pass = begin(encoder, &self.composed);
+        let mut pass = pass_over(encoder, target, wgpu::LoadOp::Clear(background));
         for (offset, drawing) in (0_u32..).step_by(UNIFORM_STRIDE).zip(drawings) {
             let (pipeline, textures) = match (&drawing.pixels, self.uploads.get(&drawing.clip)) {
                 (Pixels::Video(_), Some(uploaded)) => (&self.video, &uploaded.group),
                 (Pixels::Text(_), Some(uploaded)) => (&self.text, &uploaded.group),
+                (Pixels::Nested, Some(uploaded)) => (&self.nested, &uploaded.group),
                 (Pixels::Below, _) => {
                     drop(pass);
                     encoder.copy_texture_to_texture(
-                        self.composed.texture().as_image_copy(),
+                        target.texture().as_image_copy(),
                         self.backdrop.0.as_image_copy(),
                         self.backdrop.0.size(),
                     );
-                    pass = pass_over(encoder, &self.composed, wgpu::LoadOp::Load);
+                    pass = pass_over(encoder, target, wgpu::LoadOp::Load);
                     (&self.adjusted, &self.backdrop.1)
                 }
                 _ => continue,
@@ -414,6 +437,12 @@ impl Compositor {
     fn upload(&mut self, drawing: &Drawing<'_>) {
         let (shape, version) = match drawing.pixels {
             Pixels::Below => return,
+            Pixels::Nested => {
+                if let Some(uploaded) = self.uploads.get_mut(&drawing.clip) {
+                    uploaded.frame = self.frame;
+                }
+                return;
+            }
             Pixels::Video(planes) => {
                 let format = match planes.depth {
                     SampleDepth::Eight => wgpu::TextureFormat::R8Unorm,
@@ -437,25 +466,16 @@ impl Compositor {
                 None,
             ),
         };
-        let fits = self
-            .uploads
-            .get(&drawing.clip)
-            .is_some_and(|uploaded| uploaded.shape == shape);
-        if !fits {
-            let created = self.allocate(shape);
-            self.uploads.insert(drawing.clip, created);
-        }
-        let Some(uploaded) = self.uploads.get_mut(&drawing.clip) else {
-            return;
-        };
+        let queue = self.gpu.queue.clone();
+        let uploaded = self.uploaded(drawing.clip, shape);
         if version.is_some() && uploaded.version == version {
             return;
         }
         uploaded.version = version;
         match drawing.pixels {
-            Pixels::Below => {}
+            Pixels::Below | Pixels::Nested => {}
             Pixels::Text(image) => write(
-                &self.gpu.queue,
+                &queue,
                 &uploaded.textures[0],
                 &image.pixels,
                 image.width as usize * 4,
@@ -466,9 +486,9 @@ impl Compositor {
                     uploaded.textures.iter().zip(layers.chain(planes.alpha))
                 {
                     match planes.depth {
-                        SampleDepth::Eight => write(&self.gpu.queue, texture, data, stride),
+                        SampleDepth::Eight => write(&queue, texture, data, stride),
                         SampleDepth::Ten => {
-                            write(&self.gpu.queue, texture, &ten_bit(data), stride);
+                            write(&queue, texture, &ten_bit(data), stride);
                         }
                     }
                 }
@@ -476,9 +496,23 @@ impl Compositor {
         }
     }
 
+    fn uploaded(&mut self, clip: ClipId, shape: Shape) -> &mut Uploaded {
+        let same = |uploaded: Uploaded| (uploaded.shape == shape).then_some(uploaded);
+        let kept = self.uploads.remove(&clip).and_then(same);
+        let mut uploaded = kept.unwrap_or_else(|| self.allocate(shape));
+        uploaded.frame = self.frame;
+        self.uploads.entry(clip).insert_entry(uploaded).into_mut()
+    }
+
     fn allocate(&self, shape: Shape) -> Uploaded {
         let (width, height) = shape.size;
-        let sizes = if shape.format == wgpu::TextureFormat::Rgba8Unorm {
+        let drawn_here = shape.format == COMPOSED;
+        let usage = if drawn_here {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::COPY_DST
+        };
+        let sizes = if drawn_here || shape.format == wgpu::TextureFormat::Rgba8Unorm {
             vec![shape.size]
         } else {
             let half = (width.div_ceil(2), height.div_ceil(2));
@@ -492,7 +526,7 @@ impl Compositor {
                 texture(
                     &self.gpu.device,
                     Shape { size, ..shape },
-                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    wgpu::TextureUsages::TEXTURE_BINDING | usage,
                 )
             })
             .collect();
@@ -517,21 +551,30 @@ impl Compositor {
                 }),
             textures,
             version: None,
+            frame: 0,
         }
     }
 }
+
+const SAME_SHAPE: wgpu::BlendState = wgpu::BlendState {
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+    ..wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
+};
 
 fn pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     (vertex, fragment): (&str, &str),
     format: wgpu::TextureFormat,
-    blended_layout: Option<&wgpu::PipelineLayout>,
+    blending: Option<(&wgpu::PipelineLayout, wgpu::BlendState)>,
 ) -> wgpu::RenderPipeline {
-    let blended = blended_layout.is_some();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(fragment),
-        layout: blended_layout,
+        layout: blending.map(|(layout, _)| layout),
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some(vertex),
@@ -544,12 +587,12 @@ fn pipeline(
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format,
-                blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                blend: blending.map(|(_, blend)| blend),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
         }),
         primitive: wgpu::PrimitiveState {
-            topology: if blended {
+            topology: if blending.is_some() {
                 wgpu::PrimitiveTopology::TriangleStrip
             } else {
                 wgpu::PrimitiveTopology::TriangleList
@@ -585,6 +628,27 @@ fn sample_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::Buffer) {
         mapped_at_creation: false,
     });
     (texture(device, shape, usage), buffer)
+}
+
+fn uniform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("layers"),
+        size: (MAX_LAYERS * UNIFORM_STRIDE) as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn composed_target(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+    let shape = Shape {
+        size,
+        transparent: false,
+        format: COMPOSED,
+    };
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC;
+    texture(device, shape, usage)
 }
 
 fn uniform_group(
@@ -882,6 +946,7 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
             result.axis_y = [0.0, -2.0];
             return result;
         }
+        Pixels::Nested => (canvas, [canvas[0] / 2.0, canvas[1] / 2.0]),
         Pixels::Text(image) => (
             [image.width as f32, image.height as f32],
             [canvas[0] / 2.0, image.center_y as f32],

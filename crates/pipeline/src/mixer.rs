@@ -1,6 +1,6 @@
-use audio::{Ducking, audible_clips, clean_voice, frames, limit, mix_clip};
+use audio::{Ducking, Heard, clean_voice, frames, heard_clips, limit, mix_clip};
 use domain::{
-    Asset, AssetId, CancelFlag, Clip, Content, MediaError, TimeCode, TimeRange, Timeline,
+    Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
 };
 use media_io::{AudioFormat, read_audio};
 use std::collections::HashMap;
@@ -53,70 +53,122 @@ impl Mixer {
         unreadable: Unreadable,
         cancel: &CancelFlag,
     ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let mut output = vec![[0.0; 2]; frames(timeline.duration())];
-        let mut used: Vec<Piece> = Vec::new();
-        let (lowered, voices): (Vec<_>, Vec<_>) =
-            audible_clips(timeline).partition(|(clip, _)| clip.sound.duck_db > 0.0);
-        for (clip, level) in voices {
-            if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
-                mix_clip((clip, level), piece.from(start), None, &mut output);
-                used.push(piece);
-            }
-        }
-        let ducking = (!lowered.is_empty()).then(|| Ducking::under(&output));
-        for (clip, level) in lowered {
-            if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
-                mix_clip(
-                    (clip, level),
-                    piece.from(start),
-                    ducking.as_ref(),
-                    &mut output,
-                );
-                used.push(piece);
-            }
-        }
-        self.decoded = used;
+        let mut mixing = Mixing {
+            timeline,
+            assets,
+            unreadable,
+            cancel,
+            decoded: &self.decoded,
+            used: Vec::new(),
+        };
+        let mut output = mixing.layered(timeline.tracks(), timeline.duration(), false)?;
+        self.decoded = mixing.used;
         limit(&mut output);
         Ok(output)
+    }
+}
+
+struct Mixing<'a> {
+    timeline: &'a Timeline,
+    assets: &'a HashMap<AssetId, Asset>,
+    unreadable: Unreadable,
+    cancel: &'a CancelFlag,
+    decoded: &'a [Piece],
+    used: Vec<Piece>,
+}
+
+impl<'a> Mixing<'a> {
+    fn layered(
+        &mut self,
+        tracks: &'a [Track],
+        length: TimeCode,
+        clean: bool,
+    ) -> Result<Vec<[f32; 2]>, MediaError> {
+        let mut output = vec![[0.0; 2]; frames(length)];
+        let (lowered, voices): (Vec<_>, Vec<_>) = heard_clips(self.timeline, tracks)
+            .into_iter()
+            .partition(|heard| heard.clip.sound.duck_db > 0.0);
+        for heard in voices {
+            self.add(&heard, clean, None, &mut output)?;
+        }
+        let ducking = (!lowered.is_empty()).then(|| Ducking::under(&output));
+        for heard in lowered {
+            self.add(&heard, clean, ducking.as_ref(), &mut output)?;
+        }
+        Ok(output)
+    }
+
+    fn add(
+        &mut self,
+        heard: &Heard<'a>,
+        clean: bool,
+        ducking: Option<&Ducking>,
+        output: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let Some(range) = heard.clip.source_range() else {
+            return Ok(());
+        };
+        let clean = clean || heard.clean_voice;
+        match heard.clip.content {
+            Content::Asset { asset_id, .. } => {
+                if let Some(piece) = self.piece(asset_id, clean, range)? {
+                    mix_clip(heard, piece.from(range.start()), ducking, output);
+                    self.used.push(piece);
+                }
+            }
+            Content::Nested { sequence, .. } => {
+                if let Some(sequence) = self.timeline.sequence(sequence) {
+                    let samples = self.nested(sequence, range, clean)?;
+                    mix_clip(heard, &samples, ducking, output);
+                }
+            }
+            Content::Title { .. } | Content::Adjustment | Content::Caption { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn nested(
+        &mut self,
+        sequence: &'a Sequence,
+        range: TimeRange,
+        clean: bool,
+    ) -> Result<Vec<[f32; 2]>, MediaError> {
+        let mut samples = self.layered(sequence.tracks(), sequence.duration(), clean)?;
+        samples.resize(frames(range.end()), [0.0; 2]);
+        samples.drain(..frames(range.start()));
+        Ok(samples)
     }
 
     fn piece(
         &self,
-        clip: &Clip,
-        assets: &HashMap<AssetId, Asset>,
-        used: &[Piece],
-        unreadable: Unreadable,
-        cancel: &CancelFlag,
-    ) -> Result<Option<(Piece, TimeCode)>, MediaError> {
-        let (Content::Asset { asset_id, .. }, Some(range)) = (&clip.content, clip.source_range())
-        else {
+        asset_id: AssetId,
+        clean: bool,
+        range: TimeRange,
+    ) -> Result<Option<Piece>, MediaError> {
+        let Some(asset) = self.assets.get(&asset_id) else {
             return Ok(None);
         };
-        let Some(asset) = assets.get(asset_id) else {
-            return Ok(None);
-        };
-        let clean = clip.sound.clean_voice;
-        let known = used
+        let known = self
+            .used
             .iter()
-            .chain(&self.decoded)
-            .find(|piece| piece.covers(*asset_id, clean, range));
+            .chain(self.decoded)
+            .find(|piece| piece.covers(asset_id, clean, range));
         if let Some(piece) = known {
-            return Ok(Some((piece.clone(), range.start())));
+            return Ok(Some(piece.clone()));
         }
-        match read_audio(&asset.path, Some(range), FORMAT, cancel) {
+        match read_audio(&asset.path, Some(range), FORMAT, self.cancel) {
             Ok(mut samples) => {
                 if clean {
                     clean_voice(&mut samples, FORMAT.channels);
                 }
-                let piece = Piece {
-                    asset: *asset_id,
+                Ok(Some(Piece {
+                    asset: asset_id,
                     clean,
                     range,
                     samples: Arc::new(samples),
-                };
-                Ok(Some((piece, range.start())))
+                }))
             }
-            Err(error) if unreadable == Unreadable::Silence => {
+            Err(error) if self.unreadable == Unreadable::Silence => {
                 tracing::warn!(%error, "a clip will be silent");
                 Ok(None)
             }
@@ -129,8 +181,8 @@ impl Mixer {
 mod tests {
     use super::*;
     use domain::{
-        Canvas, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed, TrackId,
-        TrackKind, apply,
+        Canvas, Clip, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed,
+        TrackId, TrackKind, apply,
     };
 
     #[test]

@@ -1,0 +1,295 @@
+use crate::exporter::common::{flashing_source, ms, request};
+use crate::mixer::{Mixer, Unreadable};
+use crate::painter::Painter;
+use domain::{
+    Animated, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest,
+    Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition,
+    TransitionKind, Word, apply,
+};
+use render::headless_gpu;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const SIZE: (u32, u32) = (1080, 1920);
+
+struct Montage {
+    request: ExportRequest,
+    timeline: Arc<Timeline>,
+    inside: Vec<ClipId>,
+    _folder: tempfile::TempDir,
+}
+
+fn edited(request: &ExportRequest, timeline: &Timeline, commands: &[EditCommand]) -> Timeline {
+    let assets = request.assets.iter();
+    let known = assets.map(|(id, asset)| (*id, asset.facts())).collect();
+    apply(timeline, commands, &known).unwrap()
+}
+
+fn media(timeline: &Timeline, kind: TrackKind) -> Vec<Clip> {
+    let clips = timeline.clips().filter(|(track, _)| track.kind == kind);
+    clips.map(|(_, clip)| clip.clone()).collect()
+}
+
+fn montage() -> Montage {
+    let folder = tempfile::TempDir::new().unwrap();
+    let source = flashing_source(folder.path(), 4);
+    let cuts = [(1000, 2500), (0, 1200), (2500, 3400)];
+    let request = request(&source, PathBuf::new(), &cuts);
+    let add = |name: &str, kind| {
+        let id = TrackId::generate();
+        let command = EditCommand::AddTrack {
+            id,
+            kind,
+            name: name.into(),
+            index: usize::MAX,
+        };
+        (id, command)
+    };
+    let (layers, add_layers) = add("layers", TrackKind::Video);
+    let (top, add_top) = add("top", TrackKind::Video);
+    let (words, add_words) = add("words", TrackKind::Caption);
+    let (music, add_music) = add("music", TrackKind::Audio);
+    let title = |text: &str| Content::Title {
+        title: Title {
+            text: text.into(),
+            style: StyleId::new("title"),
+        },
+    };
+    let clip =
+        |start, length, content| Clip::new(ClipId::generate(), ms(start), ms(length), content);
+    let mut layer = clip(300, 2000, Content::Adjustment);
+    layer.color.exposure = -0.7;
+    layer.transform.opacity = Animated::Fixed(0.6);
+    let mut inner_title = clip(2400, 800, title("Dentro"));
+    inner_title.transform.y = Animated::Fixed(0.2);
+    let mut outer_title = clip(2500, 600, title("Fuera"));
+    outer_title.transform.y = Animated::Fixed(0.35);
+    let caption = Content::Caption {
+        words: vec![Word {
+            text: "hola".into(),
+            start: TimeCode::ZERO,
+            end: ms(3000),
+        }],
+        style: StyleId::new("block"),
+    };
+    let pictures = media(&request.timeline, TrackKind::Video);
+    let sounds = media(&request.timeline, TrackKind::Audio);
+    let mut background = sounds[0].clone();
+    background.id = ClipId::generate();
+    background.link = None;
+    background.start = TimeCode::ZERO;
+    background.duration = ms(2900);
+    background.sound.duck_db = 14.0;
+    background.sound.fade_in = ms(400);
+    let inside = vec![
+        pictures[1].id,
+        pictures[2].id,
+        layer.id,
+        inner_title.id,
+        background.id,
+    ];
+    let commands = [
+        add_layers,
+        add_top,
+        add_words,
+        add_music,
+        EditCommand::AddClips {
+            clips: vec![
+                (layers, layer),
+                (layers, inner_title),
+                (top, outer_title),
+                (words, clip(100, 3000, caption)),
+                (music, background),
+            ],
+            placement: Placement::Strict,
+        },
+        EditCommand::SetTransition {
+            clip: pictures[2].id,
+            transition: Some(Transition {
+                kind: TransitionKind::Dissolve,
+                duration: ms(400),
+            }),
+        },
+    ];
+    let timeline = Arc::new(edited(&request, &request.timeline, &commands));
+    Montage {
+        request,
+        timeline,
+        inside,
+        _folder: folder,
+    }
+}
+
+impl Montage {
+    fn nested(&self, clips: &[ClipId]) -> Timeline {
+        let command = EditCommand::Nest {
+            clips: clips.to_vec(),
+            sequence: SequenceId::generate(),
+        };
+        edited(&self.request, &self.timeline, &[command])
+    }
+
+    fn everything(&self) -> Vec<ClipId> {
+        self.timeline.clips().map(|(_, clip)| clip.id).collect()
+    }
+
+    fn sound(&self, timeline: &Timeline) -> Vec<[f32; 2]> {
+        let cancel = CancelFlag::default();
+        Mixer::default()
+            .mix(timeline, &self.request.assets, Unreadable::Fail, &cancel)
+            .unwrap()
+    }
+
+    fn assert_same(&self, changed: &Timeline, tolerance: u8) {
+        let gpu = headless_gpu().unwrap();
+        let mut painters = [(); 2].map(|()| Painter::new(gpu.clone(), SIZE));
+        let rate = self.timeline.canvas().frame_rate;
+        let last = rate.nearest_frame(self.timeline.duration());
+        for index in (0..last).step_by(5) {
+            let time = rate.time_of_frame(index);
+            let mut frame = |own: usize, timeline: &Timeline| {
+                let assets = &self.request.assets;
+                painters[own].render(timeline, assets, time).unwrap()
+            };
+            let (plain, nested) = (frame(0, &self.timeline), frame(1, changed));
+            let pairs = plain.luma.iter().zip(&nested.luma);
+            let worst = pairs.map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+            assert!(worst <= tolerance, "frame {index} differs by {worst}");
+        }
+        let (plain, nested) = (self.sound(&self.timeline), self.sound(changed));
+        assert_eq!(plain.len(), nested.len());
+        let pairs = plain.as_flattened().iter().zip(nested.as_flattened());
+        let worst = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(worst < 0.001, "the sound differs by {worst}");
+    }
+}
+
+fn nested_clips(timeline: &Timeline, kind: TrackKind) -> Vec<ClipId> {
+    let clips = media(timeline, kind).into_iter();
+    clips
+        .filter(|clip| matches!(clip.content, Content::Nested { .. }))
+        .map(|clip| clip.id)
+        .collect()
+}
+
+#[test]
+fn an_unchanged_nested_clip_looks_and_sounds_like_its_clips() {
+    let montage = montage();
+    let nested = montage.nested(&montage.inside);
+    montage.assert_same(&nested, 0);
+    montage.assert_same(&nested.unnested(), 0);
+    let split = EditCommand::Split {
+        clip: nested_clips(&nested, TrackKind::Video)[0],
+        at: ms(1200),
+    };
+    montage.assert_same(&edited(&montage.request, &nested, &[split]), 0);
+}
+
+#[test]
+fn a_nested_clip_drawn_apart_keeps_its_picture_and_sound() {
+    let montage = montage();
+    let nested = montage.nested(&montage.everything());
+    let sound = nested_clips(&nested, TrackKind::Audio)[0];
+    let mut lowered = nested.clip(sound).unwrap().1.sound.clone();
+    lowered.duck_db = 0.0001;
+    let commands = [
+        EditCommand::SetColor {
+            clip: nested_clips(&nested, TrackKind::Video)[0],
+            color: ColorAdjust {
+                exposure: 0.000_01,
+                ..ColorAdjust::default()
+            },
+        },
+        EditCommand::SetSound {
+            clip: sound,
+            sound: lowered,
+        },
+    ];
+    montage.assert_same(&edited(&montage.request, &nested, &commands), 2);
+}
+
+#[test]
+fn two_levels_look_and_sound_the_same() {
+    let montage = montage();
+    let once = montage.nested(&montage.inside);
+    let twice = EditCommand::Nest {
+        clips: once.clips().map(|(_, clip)| clip.id).collect(),
+        sequence: SequenceId::generate(),
+    };
+    montage.assert_same(&edited(&montage.request, &once, &[twice]), 0);
+}
+
+#[test]
+fn a_dissolve_between_two_halves_shows_two_moments_of_the_same_sequence() {
+    let montage = montage();
+    let nested = montage.nested(&montage.everything());
+    let clip = nested_clips(&nested, TrackKind::Video)[0];
+    let split = EditCommand::Split { clip, at: ms(1500) };
+    let halves = edited(&montage.request, &nested, &[split]);
+    let right = nested_clips(&halves, TrackKind::Video)[1];
+    let commands = [
+        EditCommand::SetTransition {
+            clip: right,
+            transition: Some(Transition {
+                kind: TransitionKind::Dissolve,
+                duration: ms(400),
+            }),
+        },
+        EditCommand::SetTransform {
+            clip: right,
+            transform: domain::Transform {
+                x: Animated::Fixed(0.25),
+                ..domain::Transform::default()
+            },
+        },
+    ];
+    let faded = edited(&montage.request, &halves, &commands);
+    let mut painter = Painter::new(headless_gpu().unwrap(), SIZE);
+    for millis in [1500, 1600, 1700, 1950] {
+        painter
+            .render(&faded, &montage.request.assets, ms(millis))
+            .unwrap();
+    }
+    let layers = render::layers_at(&faded, ms(1600));
+    let mut keys: Vec<_> = layers
+        .iter()
+        .flat_map(render::Layer::with_nested)
+        .map(|layer| layer.clip)
+        .collect();
+    let count = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), count);
+}
+
+#[test]
+fn a_faster_or_quieter_nested_clip_changes_as_a_whole() {
+    let montage = montage();
+    let nested = montage.nested(&montage.everything());
+    let sound = nested_clips(&nested, TrackKind::Audio)[0];
+    let plain = montage.sound(&montage.timeline);
+    let mut quiet = nested.clip(sound).unwrap().1.sound.clone();
+    quiet.gain_db = Animated::Fixed(-20.0);
+    let lower = EditCommand::SetSound {
+        clip: sound,
+        sound: quiet,
+    };
+    let lowered = montage.sound(&edited(&montage.request, &nested, &[lower]));
+    for (loud, low) in plain.iter().zip(&lowered).step_by(97) {
+        assert!((loud[0] * 0.1 - low[0]).abs() < 0.03, "{loud:?} {low:?}");
+    }
+    let faster = EditCommand::SetSpeed {
+        clip: nested_clips(&nested, TrackKind::Video)[0],
+        speed: domain::Speed::new(2, 1).unwrap(),
+        ripple: true,
+    };
+    let fast = edited(&montage.request, &nested, &[faster]);
+    assert_eq!(fast.duration(), ms(1800));
+    let fast = montage.sound(&fast);
+    let loudness = |samples: &[[f32; 2]]| {
+        let total: f32 = samples.iter().map(|sample| sample[0].abs()).sum();
+        total / f32::from(u16::try_from(samples.len() / 1000).unwrap())
+    };
+    let (slow, fast) = (loudness(&plain), loudness(&fast));
+    assert!((slow - fast).abs() < slow * 0.2, "{slow} {fast}");
+}
