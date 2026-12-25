@@ -1,7 +1,10 @@
 use crate::style;
 use crate::texts::Language;
-use contracts::{SetupDto, SetupError, SetupService};
-use iced::widget::{Column, button, column, container, row, scrollable, text, text_input};
+use contracts::{DownloadDto, SetupDto, SetupError, SetupService};
+use iced::task::Handle;
+use iced::widget::{
+    Column, button, column, container, progress_bar, row, scrollable, text, text_input,
+};
 use iced::{Center, Element, Fill, Size, Task};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,6 +26,9 @@ pub(crate) enum Message {
     Browse(Field),
     Browsed(Field, Option<PathBuf>),
     LanguageChanged,
+    Download,
+    Downloading(DownloadDto),
+    StopDownload,
     Save,
 }
 
@@ -31,6 +37,22 @@ pub(crate) struct Form {
     values: SetupDto,
     failure: Option<SetupError>,
     first_run: bool,
+    download: Download,
+}
+
+#[derive(Default)]
+enum Download {
+    #[default]
+    Idle,
+    Running {
+        done: u64,
+        _task: Handle,
+    },
+    Failed,
+}
+
+const fn megabytes(bytes: u64) -> u64 {
+    bytes / 1_000_000
 }
 
 const fn explain(error: SetupError, language: Language) -> &'static str {
@@ -74,6 +96,7 @@ impl Form {
             services,
             failure: None,
             first_run,
+            download: Download::Idle,
         }
     }
 
@@ -104,6 +127,31 @@ impl Form {
             Message::LanguageChanged => {
                 self.values.language = self.language().other().into();
             }
+            Message::Download => {
+                self.failure = None;
+                let steps = self
+                    .services
+                    .download_speech_model(self.values.data_folder.clone());
+                let (task, handle) = Task::run(steps, Message::Downloading).abortable();
+                self.download = Download::Running {
+                    done: 0,
+                    _task: handle.abort_on_drop(),
+                };
+                return task;
+            }
+            Message::Downloading(step) => match step {
+                DownloadDto::Running { done_bytes } => {
+                    if let Download::Running { done, .. } = &mut self.download {
+                        *done = done_bytes;
+                    }
+                }
+                DownloadDto::Ready { path } => {
+                    self.download = Download::Idle;
+                    return self.update(Message::Typed(Field::SpeechModel, path));
+                }
+                DownloadDto::Failed => self.download = Download::Failed,
+            },
+            Message::StopDownload => self.download = Download::Idle,
             Message::Save => {
                 let saved = self
                     .services
@@ -164,6 +212,7 @@ impl Form {
                 Field::SpeechModel,
                 language,
             ))
+            .push(self.download_view())
             .push(field(
                 pick("Dirección de Ollama", "Ollama address"),
                 pick(
@@ -186,15 +235,61 @@ impl Form {
         } else {
             pick("Guardar y reiniciar", "Save and restart")
         };
+        let busy = matches!(self.download, Download::Running { .. });
         let changed = self.first_run || self.values != self.services.current();
         column![
             scrollable(content.padding([0, 12])).height(Fill),
             button(text(save).size(13))
                 .style(style::chosen)
-                .on_press_maybe(changed.then_some(Message::Save)),
+                .on_press_maybe((changed && !busy).then_some(Message::Save)),
         ]
         .spacing(12)
         .into()
+    }
+
+    fn download_view(&self) -> Element<'_, Message> {
+        let pick = |spanish, english| self.language().pick(spanish, english);
+        let total = self.services.speech_model_bytes();
+        let start = |label: &'static str| {
+            button(text(format!("{label} ({} MB)", megabytes(total))).size(12))
+                .style(style::quiet)
+                .on_press(Message::Download)
+        };
+        match &self.download {
+            Download::Running { done, .. } => {
+                let (done, total) = (megabytes(*done), megabytes(total));
+                let count = |value| u16::try_from(value).map_or(0.0, f32::from);
+                row![
+                    progress_bar(0.0..=count(total), count(done)).girth(8),
+                    text(format!("{done} / {total} MB")).size(12),
+                    button(text(pick("Cancelar", "Cancel")).size(12))
+                        .style(style::quiet)
+                        .on_press(Message::StopDownload),
+                ]
+                .spacing(12)
+                .align_y(Center)
+                .into()
+            }
+            Download::Failed => row![
+                text(pick(
+                    "No se ha podido descargar. Comprueba la conexión y el espacio libre.",
+                    "The download failed. Check your connection and the free space.",
+                ))
+                .size(12)
+                .color(style::PLAYHEAD)
+                .width(Fill),
+                start(pick("Reintentar", "Try again")),
+            ]
+            .spacing(12)
+            .align_y(Center)
+            .into(),
+            Download::Idle if self.values.speech_model.is_some() => column![].into(),
+            Download::Idle => start(pick(
+                "Descargar el recomendado",
+                "Download the suggested one",
+            ))
+            .into(),
+        }
     }
 }
 
@@ -255,7 +350,7 @@ pub(crate) fn run(services: SharedSetup) -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::LanguageDto;
+    use contracts::{BoxStream, LanguageDto};
     use iced_test::simulator;
     use std::sync::Mutex;
 
@@ -283,6 +378,14 @@ mod tests {
         fn restart(&self) -> Result<(), SetupError> {
             Ok(())
         }
+
+        fn speech_model_bytes(&self) -> u64 {
+            574_041_195
+        }
+
+        fn download_speech_model(&self, _: String) -> BoxStream<DownloadDto> {
+            Box::pin(futures_util::stream::pending())
+        }
     }
 
     fn press(form: &mut Form, label: &str) {
@@ -309,5 +412,34 @@ mod tests {
         let saved = fake.0.lock().unwrap().clone().unwrap();
         assert_eq!(saved.data_folder, "mine");
         assert_eq!(saved.speech_model, None);
+    }
+
+    #[test]
+    fn a_downloaded_model_is_used_and_starting_waits_for_it() {
+        let fake = Arc::new(Fake(Mutex::default()));
+        let mut form = Form::new(fake.clone(), true);
+        press(&mut form, "Descargar el recomendado (574 MB)");
+        let half = DownloadDto::Running {
+            done_bytes: 287_000_000,
+        };
+        drop(form.update(Message::Downloading(half)));
+        assert!(simulator(form.view()).find("287 / 574 MB").is_ok());
+        press(&mut form, "Empezar");
+        assert!(fake.0.lock().unwrap().is_none());
+        let ready = DownloadDto::Ready {
+            path: "model.bin".into(),
+        };
+        drop(form.update(Message::Downloading(ready)));
+        press(&mut form, "Empezar");
+        let saved = fake.0.lock().unwrap().clone().unwrap();
+        assert_eq!(saved.speech_model.as_deref(), Some("model.bin"));
+    }
+
+    #[test]
+    fn a_failed_download_is_explained_and_can_be_repeated() {
+        let mut form = Form::new(Arc::new(Fake(Mutex::default())), true);
+        press(&mut form, "Descargar el recomendado (574 MB)");
+        drop(form.update(Message::Downloading(DownloadDto::Failed)));
+        assert!(simulator(form.view()).find("Reintentar (574 MB)").is_ok());
     }
 }

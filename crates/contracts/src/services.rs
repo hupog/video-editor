@@ -2,8 +2,8 @@ use crate::error::{Result, SetupError};
 use crate::events::EventEnvelope;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
-    EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary, SetupDto,
-    ThumbnailDto, TimelineCommandDto, TimelineDto,
+    DownloadDto, EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary,
+    SetupDto, ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -95,6 +95,8 @@ pub trait SetupService: Send + Sync {
     fn current(&self) -> SetupDto;
     fn save(&self, setup: SetupDto) -> std::result::Result<(), SetupError>;
     fn restart(&self) -> std::result::Result<(), SetupError>;
+    fn speech_model_bytes(&self) -> u64;
+    fn download_speech_model(&self, data_folder: String) -> BoxStream<DownloadDto>;
 }
 
 #[async_trait]

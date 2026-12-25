@@ -209,6 +209,13 @@ pub struct TrackDto {
     pub clips: Vec<ClipDto>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadDto {
+    Running { done_bytes: u64 },
+    Ready { path: String },
+    Failed,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TimelineDto {
     pub project_id: Uuid,
