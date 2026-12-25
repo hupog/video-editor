@@ -2,7 +2,7 @@
 
 Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, secuencias anidadas, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K, huellas de estilo con vídeos de ejemplo y compilación para macOS.
 
-Pendiente: nada de lo previsto en estas listas salvo las casillas sin marcar.
+Pendiente: ritmo de la música y muletillas, kit de marca, sonido de vídeos largos, publicación y mantenimiento (en curso), y la iteración 5.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -72,6 +72,24 @@ Secuencias anidadas, máscaras con seguimiento, croma, capas de ajuste, multicá
 
 - [x] Sonoridad exportada −14 LUFS ± 1.
 - [ ] Actualización firmada y con vuelta atrás. (Hay aviso de versión nueva; firmar necesita certificados.)
+
+## 5. Herramientas completas y pantalla a medida
+Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición básica, de YouTube y TikTok y de cine, sin llenar la pantalla. Se hace por bloques.
+
+**Pantalla a medida.** Cada opción de edición tiene un identificador en un catálogo único. El clic derecho y el inspector enseñan solo las elegidas para el proyecto, por la persona o por la IA a partir de la petición, y siempre se pueden añadir más. La IA dispone de todas, se vean o no.
+
+- [ ] En un proyecto nuevo, el clic derecho y el inspector enseñan solo las opciones elegidas, y **Más opciones** da acceso al resto.
+- [ ] La IA preselecciona opciones según la petición y la persona puede cambiarlas.
+- [ ] Una opción oculta que un clip ya usa sigue a la vista en ese clip.
+
+| Bloque | Contenido |
+|---|---|
+| Montaje | Pegar ajustes, cerrar todos los huecos, congelar imagen, invertir, velocidad variable, levantar y extraer entre marcas, edición en tres puntos, sustituir un clip, cortar por escenas, agrupar, colores de clip, varias versiones del montaje |
+| Efectos y transiciones | Pila ordenada de efectos por clip y capa de ajuste, modos de fusión, recorte, sombra y borde, estabilización, más transiciones y curvas de animación |
+| Color de cine | Corrección por tono concreto, curvas por canal y de tono, igualar color entre clips, ajustes guardados y comparación con una imagen fija |
+| Sonido | Ecualizador, compresor, puerta de ruido, reducción de eses, reverberación, panorama, efectos por pista y medidores |
+| Títulos y gráficos | Títulos animados, rótulos, formas, créditos, pegatinas, e importar y exportar subtítulos SRT |
+| Formatos de cine | H.265, ProRes, secuencia de imágenes, solo sonido, 23,976 a 60 fps, 4K, e intercambio de montajes con otros editores |
 
 ## Preguntas abiertas
 1. **CI.** Hace falta un repositorio en GitHub. **Propuesta:** crearlo privado al empezar 1a.
