@@ -2,8 +2,8 @@ use crate::editor::Message;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    ClipDto, ClipKind, ColorDto, LookDto, TICKS_PER_SECOND, TimelineCommandDto, TrackType,
-    TransitionDto, TransitionStyle, VolumeDto,
+    ClipDto, ClipKind, ColorDto, Curve, KeyframeDto, LookDto, LookProperty, TICKS_PER_SECOND,
+    TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Fill};
@@ -29,6 +29,9 @@ pub(crate) enum Property {
 #[derive(Clone, Debug)]
 pub(crate) struct Inspected {
     pub(crate) clip: Uuid,
+    source: ClipDto,
+    frame_ticks: i64,
+    dragged: Option<(LookProperty, f32)>,
     track: TrackType,
     is_media: bool,
     pub(crate) text: Option<String>,
@@ -43,9 +46,23 @@ fn seconds(ticks: i64) -> f32 {
     crate::timeline::seconds(ticks)
 }
 
+const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
+    Some(match property {
+        Property::X => (LookProperty::X, 100.0),
+        Property::Y => (LookProperty::Y, 100.0),
+        Property::Scale => (LookProperty::Scale, 100.0),
+        Property::Rotation => (LookProperty::Rotation, 1.0),
+        Property::Opacity => (LookProperty::Opacity, 100.0),
+        _ => return None,
+    })
+}
+
 impl Inspected {
-    pub(crate) fn new(track: TrackType, clip: &ClipDto) -> Self {
+    pub(crate) fn new(track: TrackType, clip: &ClipDto, frame_ticks: i64) -> Self {
         Self {
+            source: clip.clone(),
+            frame_ticks,
+            dragged: None,
             clip: clip.id,
             track,
             is_media: matches!(clip.kind, ClipKind::Asset { .. }),
@@ -61,7 +78,45 @@ impl Inspected {
         }
     }
 
+    fn moment(&self, playhead: i64) -> Option<i64> {
+        let at = playhead - self.source.start_ticks;
+        (0..=self.source.duration_ticks).contains(&at).then_some(at)
+    }
+
+    fn keyframe_here(&self, property: LookProperty, at: i64) -> Option<KeyframeDto> {
+        self.source
+            .keyframes_of(property)
+            .find(|keyframe| (keyframe.at_ticks - at).abs() * 2 < self.frame_ticks)
+            .copied()
+    }
+
+    fn shown(&self, property: LookProperty, playhead: i64) -> f32 {
+        match self.dragged {
+            Some((dragged, value)) if dragged == property => value,
+            _ => self
+                .source
+                .value_at(property, playhead - self.source.start_ticks),
+        }
+    }
+
+    fn keyframe(&self, property: LookProperty, playhead: i64) -> Option<TimelineCommandDto> {
+        let at = self.moment(playhead)?;
+        let here = self.keyframe_here(property, at);
+        Some(TimelineCommandDto::SetKeyframe {
+            clip: self.clip,
+            keyframe: KeyframeDto {
+                property,
+                at_ticks: here.map_or(at, |keyframe| keyframe.at_ticks),
+                value: self.shown(property, playhead),
+                curve: here.map_or(Curve::Smooth, |keyframe| keyframe.curve),
+            },
+        })
+    }
+
     pub(crate) fn set(&mut self, property: Property, value: f32) {
+        if let Some((look, unit)) = animatable(property) {
+            self.dragged = Some((look, value / unit));
+        }
         match property {
             Property::X => self.look.x = value / 100.0,
             Property::Y => self.look.y = value / 100.0,
@@ -79,9 +134,14 @@ impl Inspected {
         }
     }
 
-    pub(crate) fn command(&self, property: Property) -> TimelineCommandDto {
+    pub(crate) fn command(&self, property: Property, playhead: i64) -> Option<TimelineCommandDto> {
         let clip = self.clip;
-        match property {
+        if let Some((look, _)) = animatable(property)
+            && self.source.is_animated(look)
+        {
+            return self.keyframe(look, playhead);
+        }
+        Some(match property {
             Property::X
             | Property::Y
             | Property::Scale
@@ -107,10 +167,10 @@ impl Inspected {
                 clip,
                 color: self.color,
             },
-        }
+        })
     }
 
-    pub(crate) fn view(&self, language: Language) -> Element<'_, Message> {
+    pub(crate) fn view(&self, language: Language, playhead: i64) -> Element<'_, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = &self.text {
             content = content.push(heading(language.pick("Texto", "Text"))).push(
@@ -122,7 +182,7 @@ impl Inspected {
         }
         let sound = self.is_media && self.track == TrackType::Audio;
         if self.track == TrackType::Video {
-            content = content.push(self.look(language));
+            content = content.push(self.look(language, playhead));
         }
         if sound {
             content = content.push(self.sound(language));
@@ -141,36 +201,141 @@ impl Inspected {
         scrollable(content).height(Fill).into()
     }
 
-    fn look(&self, language: Language) -> Element<'_, Message> {
-        let look = &self.look;
-        column![
-            heading(language.pick("Imagen", "Picture")),
-            control("X", Property::X, -100.0..=100.0, look.x * 100.0, 0.5),
-            control("Y", Property::Y, -100.0..=100.0, look.y * 100.0, 0.5),
-            control(
+    fn look(&self, language: Language, playhead: i64) -> Element<'_, Message> {
+        let rows = [
+            ("X", Property::X, -100.0..=100.0, 0.5),
+            ("Y", Property::Y, -100.0..=100.0, 0.5),
+            (
                 language.pick("Escala", "Scale"),
                 Property::Scale,
                 10.0..=400.0,
-                look.scale * 100.0,
-                1.0
+                1.0,
             ),
-            control(
+            (
                 language.pick("Rotación", "Rotation"),
                 Property::Rotation,
                 -180.0..=180.0,
-                look.rotation_degrees,
-                1.0
+                1.0,
             ),
-            control(
+            (
                 language.pick("Opacidad", "Opacity"),
                 Property::Opacity,
                 0.0..=100.0,
-                look.opacity * 100.0,
-                1.0
+                1.0,
             ),
+        ];
+        let mut content = column![heading(language.pick("Imagen", "Picture"))].spacing(6);
+        let mut current = None;
+        for (label, property, range, step) in rows {
+            let Some((look, unit)) = animatable(property) else {
+                continue;
+            };
+            let here = self
+                .moment(playhead)
+                .and_then(|at| self.keyframe_here(look, at));
+            current = current.or(here);
+            let value = self.shown(look, playhead) * unit;
+            content = content.push(
+                row![
+                    self.diamond(look, here, playhead),
+                    control(label, property, range, value, step)
+                ]
+                .spacing(4)
+                .align_y(Center),
+            );
+        }
+        if !self.source.keyframes.is_empty() {
+            content = content.push(self.keyframes(language, playhead, current));
+        }
+        content.into()
+    }
+
+    fn diamond(
+        &self,
+        property: LookProperty,
+        here: Option<KeyframeDto>,
+        playhead: i64,
+    ) -> Element<'_, Message> {
+        let command = match here {
+            Some(keyframe) => Some(TimelineCommandDto::RemoveKeyframe {
+                clip: self.clip,
+                property,
+                at_ticks: keyframe.at_ticks,
+            }),
+            None => self.keyframe(property, playhead),
+        };
+        let mark = if here.is_some() { "◆" } else { "◇" };
+        button(text(mark).size(12))
+            .padding([2, 6])
+            .style(style::toggle(self.source.is_animated(property)))
+            .on_press_maybe(command.map(Message::Edit))
+            .into()
+    }
+
+    fn keyframes(
+        &self,
+        language: Language,
+        playhead: i64,
+        current: Option<KeyframeDto>,
+    ) -> Element<'_, Message> {
+        let at = playhead - self.source.start_ticks;
+        let times = || {
+            self.source
+                .keyframes
+                .iter()
+                .map(|keyframe| keyframe.at_ticks)
+                .filter(|at| (0..=self.source.duration_ticks).contains(at))
+        };
+        let near = self.frame_ticks / 2;
+        let previous = times().filter(|time| *time < at - near).max();
+        let next = times().filter(|time| *time > at + near).min();
+        let jump = |mark: &'static str, to: Option<i64>| {
+            button(text(mark).size(12))
+                .padding([4, 8])
+                .style(style::quiet)
+                .on_press_maybe(to.map(|to| Message::JumpedTo(self.source.start_ticks + to)))
+        };
+        let mut content = row![
+            text(language.pick("Fotogramas clave", "Keyframes"))
+                .size(12)
+                .color(style::MUTED)
+                .width(Fill),
+            jump("‹", previous),
+            jump("›", next),
         ]
         .spacing(6)
-        .into()
+        .align_y(Center);
+        if let Some(keyframe) = current {
+            for (label, curve) in [
+                (language.pick("Suave", "Smooth"), Curve::Smooth),
+                (language.pick("Lineal", "Linear"), Curve::Linear),
+                (language.pick("Fija", "Hold"), Curve::Hold),
+            ] {
+                content = content.push(
+                    button(text(label).size(12))
+                        .padding([4, 8])
+                        .style(style::toggle(keyframe.curve == curve))
+                        .on_press(Message::CurveChosen(curve)),
+                );
+            }
+        }
+        content.wrap().into()
+    }
+
+    pub(crate) fn curves(&self, curve: Curve, playhead: i64) -> Vec<TimelineCommandDto> {
+        let Some(at) = self.moment(playhead) else {
+            return Vec::new();
+        };
+        let near = |keyframe: &&KeyframeDto| (keyframe.at_ticks - at).abs() * 2 < self.frame_ticks;
+        self.source
+            .keyframes
+            .iter()
+            .filter(near)
+            .map(|keyframe| TimelineCommandDto::SetKeyframe {
+                clip: self.clip,
+                keyframe: KeyframeDto { curve, ..*keyframe },
+            })
+            .collect()
     }
 
     fn sound(&self, language: Language) -> Element<'_, Message> {
@@ -304,4 +469,84 @@ fn control(
     .spacing(8)
     .align_y(Center)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_test::simulator;
+
+    const FRAME: i64 = TICKS_PER_SECOND / 30;
+
+    fn zooming() -> Inspected {
+        let keyframe = |at_ticks, value| KeyframeDto {
+            property: LookProperty::Scale,
+            at_ticks,
+            value,
+            curve: Curve::Linear,
+        };
+        let clip = ClipDto {
+            id: Uuid::now_v7(),
+            start_ticks: 10 * TICKS_PER_SECOND,
+            duration_ticks: 4 * TICKS_PER_SECOND,
+            kind: ClipKind::Title {
+                text: "Hola".into(),
+            },
+            link_id: None,
+            disabled: false,
+            speed_percent: 100.0,
+            look: LookDto::default(),
+            color: ColorDto::default(),
+            volume: VolumeDto::default(),
+            transition: None,
+            keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
+        };
+        Inspected::new(TrackType::Video, &clip, FRAME)
+    }
+
+    fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {
+        let mut screen = simulator(inspected.view(Language::Spanish, playhead));
+        screen.click(label).unwrap();
+        screen.into_messages().collect()
+    }
+
+    #[test]
+    fn moving_an_animated_slider_adds_a_keyframe_where_the_playhead_is() {
+        let mut inspected = zooming();
+        inspected.set(Property::Scale, 170.0);
+        let command = inspected.command(Property::Scale, 11 * TICKS_PER_SECOND);
+        let Some(TimelineCommandDto::SetKeyframe { keyframe, .. }) = command else {
+            panic!("expected a keyframe, got {command:?}");
+        };
+        assert_eq!(keyframe.at_ticks, TICKS_PER_SECOND);
+        assert!((keyframe.value - 1.7).abs() < 1e-4);
+        assert!(inspected.command(Property::Scale, 0).is_none());
+        assert!(matches!(
+            inspected.command(Property::Opacity, 0),
+            Some(TimelineCommandDto::SetLook { .. })
+        ));
+    }
+
+    #[test]
+    fn diamonds_remove_the_keyframe_and_the_arrows_visit_the_others() {
+        let inspected = zooming();
+        let start = 10 * TICKS_PER_SECOND;
+        let removed = pressed(&inspected, start, "◆");
+        assert!(matches!(
+            removed[..],
+            [Message::Edit(TimelineCommandDto::RemoveKeyframe {
+                property: LookProperty::Scale,
+                at_ticks: 0,
+                ..
+            })]
+        ));
+        let visited = pressed(&inspected, start, "›");
+        assert!(
+            matches!(visited[..], [Message::JumpedTo(at)] if at == start + 2 * TICKS_PER_SECOND)
+        );
+        let curve = pressed(&inspected, start, "Fija");
+        assert!(matches!(curve[..], [Message::CurveChosen(Curve::Hold)]));
+        assert_eq!(inspected.curves(Curve::Hold, start).len(), 1);
+        assert!(pressed(&inspected, 0, "◇").is_empty());
+    }
 }

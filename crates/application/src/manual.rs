@@ -1,14 +1,14 @@
 use crate::captions;
 use crate::mapping::{edit, internal, invalid};
 use contracts::{
-    ClipEdge, ColorDto, LookDto, PlaceMode, Result, TimelineCommandDto, TrackType, TransitionDto,
-    TransitionStyle, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, LookDto, LookProperty, PlaceMode, Result, TimelineCommandDto,
+    TrackType, TransitionDto, TransitionStyle, TrimStyle, VolumeDto,
 };
 use domain::{
-    Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Edge,
-    EditCommand, EditError, LinkId, Marker, MarkerId, Placement, SequenceId, Sound, Speed, StyleId,
-    TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transcript, Transform,
-    Transition, TransitionKind, TrimMode, Word,
+    Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Easing,
+    Edge, EditCommand, EditError, Keyframe, LinkId, Marker, MarkerId, Placement, SequenceId, Sound,
+    Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transcript,
+    Transform, Transition, TransitionKind, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -97,6 +97,28 @@ pub(crate) fn commands(
                 transform: transform(&found.transform, &look),
             }
         }
+        TimelineCommandDto::SetKeyframe { clip, keyframe } => {
+            let (_, found) = find(timeline, clip)?;
+            let at = time(keyframe.at_ticks);
+            if at < TimeCode::ZERO || at > found.duration {
+                return Err(invalid("the keyframe is outside the clip"));
+            }
+            let keyframe_added = Keyframe {
+                at,
+                value: keyframe.value,
+                easing: easing(keyframe.curve),
+            };
+            animate(found, keyframe.property, |animated| {
+                animated.with_keyframe(keyframe_added)
+            })
+        }
+        TimelineCommandDto::RemoveKeyframe {
+            clip,
+            property,
+            at_ticks,
+        } => animate(find(timeline, clip)?.1, property, |animated| {
+            animated.without_keyframe(time(at_ticks))
+        }),
         TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
         TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
             clip: ClipId::from_uuid(clip),
@@ -568,6 +590,34 @@ fn transform(current: &Transform, look: &LookDto) -> Transform {
         scale: updated(&current.scale, look.scale),
         rotation: updated(&current.rotation, look.rotation_degrees),
         opacity: updated(&current.opacity, look.opacity),
+    }
+}
+
+const fn easing(curve: Curve) -> Easing {
+    match curve {
+        Curve::Linear => Easing::Linear,
+        Curve::Smooth => Easing::Smooth,
+        Curve::Hold => Easing::Hold,
+    }
+}
+
+fn animate(
+    clip: &Clip,
+    property: LookProperty,
+    change: impl FnOnce(&Animated) -> Animated,
+) -> EditCommand {
+    let mut transform = clip.transform.clone();
+    let animated = match property {
+        LookProperty::X => &mut transform.x,
+        LookProperty::Y => &mut transform.y,
+        LookProperty::Scale => &mut transform.scale,
+        LookProperty::Rotation => &mut transform.rotation,
+        LookProperty::Opacity => &mut transform.opacity,
+    };
+    *animated = change(animated);
+    EditCommand::SetTransform {
+        clip: clip.id,
+        transform,
     }
 }
 

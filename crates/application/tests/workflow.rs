@@ -4,10 +4,10 @@ use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
-    BriefDto, ClipDto, ClipEdge, ClipKind, DictationService, EventStream, ExportService,
-    IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto, MediaLibraryService,
-    PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService, TimelineCommandDto,
-    TimelineDto, TimelineService, TrackType, TrimStyle,
+    BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportService,
+    IntegrationEvent, JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto, LookProperty,
+    MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -863,4 +863,76 @@ async fn dictation_returns_text_and_reports_a_missing_microphone() {
     ));
     let text = setup.core.finish_dictation().await.unwrap();
     assert_eq!(text, "un reel de Laura");
+}
+
+#[tokio::test]
+async fn a_look_is_animated_with_keyframes_and_survives_other_changes() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let title = TimelineCommandDto::PlaceTitle {
+        text: "Hola".into(),
+        at_ticks: 0,
+        duration_ticks: 4 * second,
+    };
+    let placed = core.apply(project, 0, vec![title]).await.unwrap();
+    let clip = clips(&placed, TrackType::Video)[0].id;
+    let keyframe = |at_ticks, value, curve| TimelineCommandDto::SetKeyframe {
+        clip,
+        keyframe: KeyframeDto {
+            property: LookProperty::Scale,
+            at_ticks,
+            value,
+            curve,
+        },
+    };
+    let animation = vec![
+        keyframe(3 * second, 2.0, Curve::Linear),
+        keyframe(second, 1.0, Curve::Smooth),
+    ];
+    let animated = core.apply(project, 1, animation).await.unwrap();
+    let shown = clips(&animated, TrackType::Video)[0];
+    for tenth in 0..40 {
+        let at = tenth * second / 10;
+        let expected = domain::Animated::Keyframes(vec![
+            domain::Keyframe {
+                at: TimeCode::from_ticks(second),
+                value: 1.0,
+                easing: domain::Easing::Smooth,
+            },
+            domain::Keyframe {
+                at: TimeCode::from_ticks(3 * second),
+                value: 2.0,
+                easing: domain::Easing::Linear,
+            },
+        ])
+        .sample(TimeCode::from_ticks(at));
+        assert!((shown.value_at(LookProperty::Scale, at) - expected).abs() < 1e-4);
+    }
+
+    let look = LookDto {
+        opacity: 0.5,
+        ..shown.look
+    };
+    let faded = core
+        .apply(project, 2, vec![TimelineCommandDto::SetLook { clip, look }])
+        .await
+        .unwrap();
+    assert_eq!(clips(&faded, TrackType::Video)[0].keyframes.len(), 2);
+
+    let outside = keyframe(9 * second, 1.0, Curve::Linear);
+    assert!(matches!(
+        core.apply(project, 3, vec![outside]).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    let remove = |at_ticks| TimelineCommandDto::RemoveKeyframe {
+        clip,
+        property: LookProperty::Scale,
+        at_ticks,
+    };
+    let still = core
+        .apply(project, 3, vec![remove(second), remove(3 * second)])
+        .await
+        .unwrap();
+    let still = clips(&still, TrackType::Video)[0];
+    assert!(still.keyframes.is_empty() && (still.look.scale - 2.0).abs() < 1e-4);
 }

@@ -49,6 +49,7 @@ impl Default for FakeServices {
             color: ColorDto::default(),
             volume: VolumeDto::default(),
             transition: None,
+            keyframes: Vec::new(),
         };
         let timeline = TimelineDto {
             project_id: project,

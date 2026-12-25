@@ -586,6 +586,21 @@ impl Scene<'_> {
                 ..Text::default()
             });
         }
+        for keyframe in &clip.keyframes {
+            let x = self.x(clip.start_ticks + shift + keyframe.at_ticks);
+            if x < HEADER || x < body.x || x > body.x + body.width {
+                continue;
+            }
+            let center = Point::new(x, body.y + body.height - 6.0);
+            let mark = Path::new(|path| {
+                path.move_to(Point::new(center.x, center.y - 4.0));
+                path.line_to(Point::new(center.x + 4.0, center.y));
+                path.line_to(Point::new(center.x, center.y + 4.0));
+                path.line_to(Point::new(center.x - 4.0, center.y));
+                path.close();
+            });
+            frame.fill(&mark, Color::WHITE.scale_alpha(faded));
+        }
         if clip.transition.is_some() {
             let mark = Path::new(|path| {
                 path.move_to(Point::new(body.x, body.y));
@@ -974,6 +989,7 @@ mod tests {
                     color: ColorDto::default(),
                     volume: VolumeDto::default(),
                     transition: None,
+                    keyframes: Vec::new(),
                 })
                 .collect(),
         }

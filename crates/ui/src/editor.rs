@@ -9,9 +9,9 @@ use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, JobId, JobOutcome, JobState,
-    JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto,
-    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, JobId, JobOutcome,
+    JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND,
+    ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -44,6 +44,8 @@ pub(crate) enum Message {
     Edit(TimelineCommandDto),
     Adjusting(Property, f32),
     Adjusted(Property),
+    CurveChosen(Curve),
+    JumpedTo(i64),
     TextTyped(String),
     TextAccepted,
     ChooseFiles,
@@ -517,10 +519,11 @@ impl Editor {
     }
 
     fn inspect(&mut self) {
+        let frame = self.timeline.as_ref().map_or(0, |found| found.frame_ticks);
         let chosen: Vec<_> = self
             .clips()
             .filter(|(_, clip)| self.selection.contains(&clip.id))
-            .map(|(track, clip)| Inspected::new(track.kind, clip))
+            .map(|(track, clip)| Inspected::new(track.kind, clip, frame))
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
             Ok([only]) => Some(only),
@@ -624,9 +627,20 @@ impl Editor {
                 let command = self
                     .inspected
                     .as_ref()
-                    .map(|inspected| inspected.command(property));
-                return command.map_or_else(Task::none, |command| self.apply(vec![command]));
+                    .and_then(|inspected| inspected.command(property, self.playhead));
+                if let Some(command) = command {
+                    return self.apply(vec![command]);
+                }
+                self.inspect();
             }
+            Message::CurveChosen(curve) => {
+                let commands = self
+                    .inspected
+                    .as_ref()
+                    .map(|inspected| inspected.curves(curve, self.playhead));
+                return commands.map_or_else(Task::none, |commands| self.apply(commands));
+            }
+            Message::JumpedTo(at) => self.seek_program(at),
             Message::TextTyped(value) => {
                 if let Some(inspected) = &mut self.inspected {
                     inspected.text = Some(value);
@@ -1490,7 +1504,7 @@ impl Editor {
 
     fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
         let content = match &self.inspected {
-            Some(inspected) => inspected.view(language),
+            Some(inspected) => inspected.view(language, self.playhead),
             None => self.assistant(language, assistants),
         };
         container(content)

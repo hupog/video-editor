@@ -6,7 +6,12 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 27] = [
+const REASONS: [(&str, &str, &str); 28] = [
+    (
+        "keyframe is outside",
+        "Lleva el cursor dentro del clip para animarlo.",
+        "Move the playhead inside the clip to animate it.",
+    ),
     (
         "is locked",
         "La pista está bloqueada. Desbloquéala con la L de su cabecera.",

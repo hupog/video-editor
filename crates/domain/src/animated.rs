@@ -52,6 +52,35 @@ impl Animated {
         from.value + (to.value - from.value) * eased
     }
 
+    #[must_use]
+    pub fn with_keyframe(&self, keyframe: Keyframe) -> Self {
+        let mut frames = match self {
+            Self::Fixed(_) => Vec::new(),
+            Self::Keyframes(frames) => frames.clone(),
+        };
+        frames.retain(|frame| frame.at != keyframe.at);
+        let index = frames.partition_point(|frame| frame.at < keyframe.at);
+        frames.insert(index, keyframe);
+        Self::Keyframes(frames)
+    }
+
+    #[must_use]
+    pub fn without_keyframe(&self, at: TimeCode) -> Self {
+        let Self::Keyframes(frames) = self else {
+            return self.clone();
+        };
+        let kept: Vec<_> = frames
+            .iter()
+            .copied()
+            .filter(|frame| frame.at != at)
+            .collect();
+        if kept.is_empty() {
+            Self::Fixed(self.sample(at))
+        } else {
+            Self::Keyframes(kept)
+        }
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Fixed(value) => value.is_finite(),
@@ -97,6 +126,28 @@ mod tests {
     fn hold_keeps_the_value_until_the_next_keyframe() {
         let value = ramp(Easing::Hold).sample(TimeCode::from_millis(1999));
         assert!(value.abs() < 1e-4);
+    }
+
+    #[test]
+    fn keyframes_are_kept_in_order_and_the_last_one_leaves_its_value() {
+        let keyframe = |millis, value| Keyframe {
+            at: TimeCode::from_millis(millis),
+            value,
+            easing: Easing::Smooth,
+        };
+        let animated = Animated::Fixed(1.0)
+            .with_keyframe(keyframe(2000, 5.0))
+            .with_keyframe(keyframe(1000, 2.0))
+            .with_keyframe(keyframe(2000, 6.0));
+        assert_eq!(
+            animated,
+            Animated::Keyframes(vec![keyframe(1000, 2.0), keyframe(2000, 6.0)])
+        );
+        let single = animated.without_keyframe(TimeCode::from_millis(1000));
+        assert_eq!(
+            single.without_keyframe(TimeCode::from_millis(2000)),
+            Animated::Fixed(6.0)
+        );
     }
 
     #[test]
