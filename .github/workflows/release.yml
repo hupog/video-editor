@@ -108,7 +108,12 @@ jobs:
           & "$name\video-editor.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'The packaged program does not start' }
           Compress-Archive $name "$name.zip"
-          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "$name.zip.sha256"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($env:TAG.Substring(1))" "/DSource=$PWD\$name" "/O$PWD" tools\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'The installer could not be built' }
+          Start-Process ".\$name-setup.exe" -Wait -ArgumentList '/VERYSILENT', '/NOICONS', "/DIR=$env:RUNNER_TEMP\installed"
+          & "$env:RUNNER_TEMP\installed\video-editor.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The installed program does not start' }
+          foreach ($file in "$name.zip", "$name-setup.exe") { (Get-FileHash $file -Algorithm SHA256).Hash.ToLower() + "  $file" | Set-Content "$file.sha256" }
           "name=$name" >> $env:GITHUB_OUTPUT
       - name: Create the tag and the release
         if: github.ref == 'refs/heads/master'
@@ -116,4 +121,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           NAME: ${{ steps.package.outputs.name }}
-        run: gh release create "$TAG" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        run: gh release create "$TAG" "$NAME-setup.exe" "$NAME-setup.exe.sha256" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

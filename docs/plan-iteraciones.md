@@ -30,7 +30,7 @@ Onboarding, proyectos, importación con diálogo y arrastre, progreso, brief, vi
 - [x] Vista previa y exportación coinciden en las pruebas de fotograma.
 - [ ] El aviso de privacidad muestra exactamente lo que se envía.
 - [ ] Sin red, todo funciona menos la IA en la nube, con un mensaje claro.
-- [ ] Todos los textos existen en español e inglés.
+- [x] Todos los textos existen en español e inglés.
 
 ## 1c. Editor manual, dictado e instalador
 Primera versión del editor profesional, además de dictado local e instalador de Windows:
@@ -46,9 +46,9 @@ Primera versión del editor profesional, además de dictado local e instalador d
 - [x] Timeline de 500 clips con p95 ≤ 16,6 ms, también al arrastrar. (25-12-2026: dibujo 11 ms, edición 3,9 ms.)
 - [x] Tres pistas de vídeo 1080p simultáneas se reproducen sin perder más del 1 % de fotogramas. (25-12-2026: ninguno perdido, con vídeo sintético fácil de decodificar; falta repetirlo con material real.)
 - [x] Deshacer sin límite, también tras reiniciar.
-- [ ] Dictado transcrito localmente y editable antes de enviarlo.
-- [ ] El instalador funciona en un Windows limpio, sin herramientas de desarrollo.
-- [ ] El instalador incluye las licencias de terceros.
+- [ ] Dictado transcrito localmente y editable antes de enviarlo. (Hecho y con pruebas; falta probarlo con un micrófono.)
+- [ ] El instalador funciona en un Windows limpio, sin herramientas de desarrollo. (Instala, arranca y desinstala en el sobremesa; falta un equipo limpio.)
+- [x] El instalador incluye las licencias de terceros.
 
 ## 2. Aprendizaje y más fuentes
 Huellas de estilo, `sqlite-vec`, preferencias aprendidas, otros proveedores, LLM local si superó el spike, medios web y segunda fase del editor: fotogramas clave con curvas, *slip* y *slide*, transiciones, mezclador de audio con atenuación de música, color con curvas, ruedas y LUT, vectorscopio y forma de onda, 1:1 y 16:9.

@@ -22,7 +22,7 @@ El código vive en WSL y se compila en Windows. Las carpetas de cada equipo se d
 - `development` recibe todo el trabajo.
 - Las versiones siguen SemVer y se guardan en `version`, en `[workspace.package]` de `Cargo.toml`.
 
-Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un zip listo para usar. Si falla, las líneas del error salen como anotaciones en la página de la ejecución. Para probar esa compilación desde `development` sin publicar, el mensaje del commit lleva `[build]`.
+Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un instalador y un zip listo para usar. El instalador no pide permisos de administrador y lleva todas las DLL; aún no está firmado, así que Windows avisa al abrirlo. Si falla, las líneas del error salen como anotaciones en la página de la ejecución. Para probar esa compilación desde `development` sin publicar, el mensaje del commit lleva `[build]`.
 
 ## Configuración
 Los valores elegidos en la aplicación se guardan en `settings.json`, en la carpeta de configuración del usuario. Las variables de entorno solo proponen valores antes de guardar los primeros ajustes.
