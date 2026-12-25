@@ -304,3 +304,28 @@ async fn a_voice_can_be_attached_over_linked_sounds_of_other_lengths() {
     let (attached, _) = attach(&setup, "voice.wav", 2).await;
     assert_eq!(sources(&attached, "Voz").len(), 1);
 }
+
+#[tokio::test]
+async fn a_voice_over_a_multicam_lowers_its_sound_and_keeps_the_angles() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let created = multicam(&setup, &["cam-0.mp4", "other-0.mp4"]).await;
+    let switch = angle(&created, 2, 3 * TICKS_PER_SECOND);
+    let switched = setup
+        .core
+        .apply(setup.project, created.revision, vec![switch])
+        .await
+        .unwrap();
+    let before = seen(&switched);
+    let (attached, _) = attach(&setup, "voice.wav", 2).await;
+    assert_eq!(seen(&attached), before);
+    assert_eq!(sources(&attached, "Voz").len(), 1);
+    let lowered = attached
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackType::Audio && !track.muted && track.name != "Voz")
+        .flat_map(|track| &track.clips)
+        .any(|clip| clip.volume.duck_db > 0.0 && clip.contains(3 * TICKS_PER_SECOND));
+    assert!(lowered);
+    let undone = setup.core.undo(setup.project).await.unwrap();
+    assert_eq!(undone.tracks, switched.tracks);
+}
