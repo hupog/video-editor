@@ -3,15 +3,20 @@ use domain::{
     Origin, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
     StoredProject, Timeline,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
 const DOCUMENT_VERSION: u32 = 1;
+const BUSY_LIMIT: Duration = Duration::from_secs(5);
+const BUSY_PAUSE: Duration = Duration::from_millis(5);
 
 type Result<T> = std::result::Result<T, StorageError>;
 
@@ -56,6 +61,21 @@ fn parse_id(text: &str) -> Result<Uuid> {
     Uuid::parse_str(text).map_err(failed)
 }
 
+fn use_write_ahead_log(connection: &Connection) -> rusqlite::Result<()> {
+    let started = Instant::now();
+    loop {
+        match connection.execute_batch("PRAGMA journal_mode = WAL;") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && started.elapsed() < BUSY_LIMIT =>
+            {
+                std::thread::sleep(BUSY_PAUSE);
+            }
+            result => return result,
+        }
+    }
+}
+
 pub struct SqliteRepository {
     connection: Mutex<Connection>,
 }
@@ -70,10 +90,10 @@ impl SqliteRepository {
     }
 
     fn prepare(mut connection: Connection) -> Result<Self> {
+        connection.busy_timeout(BUSY_LIMIT).map_err(failed)?;
+        use_write_ahead_log(&connection).map_err(failed)?;
         connection
-            .execute_batch(
-                "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
-            )
+            .execute_batch("PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;")
             .map_err(failed)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
