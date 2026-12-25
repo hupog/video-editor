@@ -1,4 +1,4 @@
-use crate::format::plain;
+use crate::format::{page_address, plain};
 use domain::{Credit, LicenseTerms, MediaKind, TimeCode, WebError, WebItem, WebPage, WebQuery};
 use reqwest::Url;
 use serde_json::Value;
@@ -74,7 +74,7 @@ fn credit(title: &str, info: &Value) -> Option<Credit> {
         author,
         license: field("LicenseShortName"),
         license_url,
-        origin_url: info["descriptionurl"].as_str()?.to_owned(),
+        origin_url: page_address(info["descriptionurl"].as_str()?)?,
         terms,
     })
 }

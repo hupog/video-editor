@@ -305,3 +305,39 @@ async fn the_real_sites_answer_and_give_usable_files() {
         println!("{} bytes {path:?}", path.metadata().unwrap().len());
     }
 }
+
+#[tokio::test]
+async fn an_origin_address_cannot_add_lines_or_other_schemes_to_the_credits() {
+    let result = |origin: &str| {
+        json!({
+            "id": "a", "title": "Olas", "creator": "Ana", "license": "by",
+            "license_version": "4.0", "license_url": "https://creativecommons.org/x",
+            "url": "https://cdn.example.org/a.mp3", "foreign_landing_url": origin,
+        })
+    };
+    let results = [
+        result("https://example.org/a\nhttps://evil.example \u{1b}[31m\u{202e}"),
+        result("file:///c:/secret"),
+    ];
+    let mut page = commons_page(1, "cc-by-4.0", "audio/ogg", 10);
+    page["imageinfo"][0]["descriptionurl"] = json!("https://commons.wikimedia.org/a\n\u{1b}b");
+    let body = json!({"results": results}).to_string();
+    let other = json!({"query": {"pages": [page]}}).to_string();
+    let site = site(vec![
+        answer("200 OK", "application/json", body.as_bytes()),
+        answer("200 OK", "application/json", other.as_bytes()),
+    ]);
+    let library = library(&site);
+    for source in [WebSource::Openverse, WebSource::Commons] {
+        let found = library
+            .search(&query(MediaKind::Audio, source))
+            .await
+            .unwrap();
+        assert_eq!(found.items.len(), 1);
+        let origin = &found.items[0].credit.origin_url;
+        assert!(
+            origin.is_ascii() && !origin.contains(char::is_control),
+            "{origin:?}"
+        );
+    }
+}

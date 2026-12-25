@@ -1,4 +1,4 @@
-use crate::format::plain;
+use crate::format::{page_address, plain};
 use domain::{Credit, LicenseTerms, MediaKind, TimeCode, WebError, WebItem, WebPage, WebQuery};
 use reqwest::Url;
 use serde_json::Value;
@@ -51,7 +51,7 @@ fn item(result: &Value, kind: MediaKind) -> Option<WebItem> {
             author,
             license: license_name(&code, &field("license_version")),
             license_url,
-            origin_url: result["foreign_landing_url"].as_str()?.to_owned(),
+            origin_url: page_address(result["foreign_landing_url"].as_str()?)?,
             terms,
         },
         kind,

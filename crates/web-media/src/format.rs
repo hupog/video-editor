@@ -1,4 +1,5 @@
 use domain::MediaKind;
+use reqwest::Url;
 
 const LONGEST_NAME: usize = 60;
 const LONGEST_ENTITY: usize = 10;
@@ -54,6 +55,11 @@ fn entity(name: &str) -> Option<char> {
 
 const fn is_hidden(letter: char) -> bool {
     matches!(letter, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+pub(crate) fn page_address(address: &str) -> Option<String> {
+    let url = Url::parse(address).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.into())
 }
 
 pub(crate) fn plain(markup: &str) -> String {
