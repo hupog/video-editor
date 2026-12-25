@@ -1,3 +1,4 @@
+use crate::habits::Preference;
 use crate::history::Revision;
 use crate::ids::{AssetId, ProjectId};
 use crate::media::{Analysis, Asset, MediaInfo};
@@ -47,6 +48,10 @@ pub trait SettingsRepository: Send + Sync {
     fn set_cloud_consent(&self, granted: bool) -> Result<(), StorageError>;
     fn ai_choices(&self) -> Result<Option<AiChoices>, StorageError>;
     fn save_ai_choices(&self, choices: &AiChoices) -> Result<(), StorageError>;
+    fn preferences(&self) -> Result<Vec<Preference>, StorageError>;
+    fn save_preferences(&self, preferences: &[Preference]) -> Result<(), StorageError>;
+    fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>, StorageError>;
+    fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {

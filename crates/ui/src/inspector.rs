@@ -2,8 +2,8 @@ use crate::editor::Message;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    ClipDto, ClipKind, ColorDto, Curve, KeyframeDto, LookDto, LookProperty, TICKS_PER_SECOND,
-    TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyframeDto, LookDto, LookProperty,
+    TICKS_PER_SECOND, TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Fill};
@@ -69,7 +69,7 @@ impl Inspected {
             is_media: matches!(clip.kind, ClipKind::Asset { .. }),
             text: match &clip.kind {
                 ClipKind::Asset { .. } => None,
-                ClipKind::Title { text } | ClipKind::Caption { text } => Some(text.clone()),
+                ClipKind::Title { text } | ClipKind::Caption { text, .. } => Some(text.clone()),
             },
             look: clip.look,
             color: clip.color,
@@ -181,6 +181,9 @@ impl Inspected {
                     .on_submit(Message::TextAccepted)
                     .size(14),
             );
+        }
+        if let ClipKind::Caption { style, .. } = &self.source.kind {
+            content = content.push(self.caption_look(language, *style));
         }
         let sound = self.is_media && self.track == TrackType::Audio;
         if self.track == TrackType::Video {
@@ -356,6 +359,34 @@ impl Inspected {
                 keyframe: KeyframeDto { curve, ..*keyframe },
             })
             .collect()
+    }
+
+    fn caption_look(&self, language: Language, current: CaptionLook) -> Element<'_, Message> {
+        let choices = [
+            (language.pick("Bloque", "Block"), CaptionLook::Block),
+            (language.pick("Karaoke", "Karaoke"), CaptionLook::Karaoke),
+            (
+                language.pick("Palabra a palabra", "Word by word"),
+                CaptionLook::Word,
+            ),
+        ];
+        let buttons = choices.into_iter().fold(row![], |row, (label, look)| {
+            row.push(
+                button(text(label).size(12))
+                    .padding([4, 8])
+                    .style(style::toggle(current == look))
+                    .on_press(Message::Edit(TimelineCommandDto::SetCaptionLook {
+                        clip: self.clip,
+                        look,
+                    })),
+            )
+        });
+        column![
+            heading(language.pick("Estilo de todos los subtítulos", "Style of every caption")),
+            buttons.spacing(6),
+        ]
+        .spacing(6)
+        .into()
     }
 
     fn sound(&self, language: Language) -> Element<'_, Message> {

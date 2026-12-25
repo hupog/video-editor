@@ -1,6 +1,6 @@
 use crate::style;
 use crate::texts::Language;
-use contracts::EditorialProfileDto;
+use contracts::{CaptionLook, EditorialProfileDto, HabitDto, PreferenceDto, TransitionStyle};
 use iced::widget::{Column, Row, button, column, row, scrollable, text, text_editor, text_input};
 use iced::{Center, Element, Fill};
 use std::collections::HashMap;
@@ -24,6 +24,9 @@ pub(crate) enum Message {
     OtherAdded(Field),
     NotesEdited(text_editor::Action),
     Save,
+    Learned(Vec<PreferenceDto>),
+    Use(HabitDto),
+    Forget(HabitDto),
 }
 
 #[derive(Default)]
@@ -31,6 +34,7 @@ pub(crate) struct Profile {
     chosen: HashMap<Field, Vec<String>>,
     typing: HashMap<Field, String>,
     notes: text_editor::Content,
+    learned: Vec<PreferenceDto>,
 }
 
 const FIELDS: [Field; 5] = [
@@ -158,7 +162,8 @@ impl Profile {
             }
             Message::OtherAdded(field) => self.add_other(field),
             Message::NotesEdited(action) => self.notes.perform(action),
-            Message::Save => {}
+            Message::Learned(learned) => self.learned = learned,
+            Message::Save | Message::Use(_) | Message::Forget(_) => {}
         }
     }
 
@@ -204,11 +209,64 @@ impl Profile {
             .style(style::chosen)
             .on_press(Message::Save);
         column![
-            scrollable(content.push(notes).padding([0, 12])).height(Fill),
+            scrollable(
+                content
+                    .push(notes)
+                    .push(self.learned(language))
+                    .padding([0, 12])
+            )
+            .height(Fill),
             save,
         ]
         .spacing(12)
         .into()
+    }
+
+    fn learned(&self, language: Language) -> Element<'_, Message> {
+        let pick = |spanish, english| language.pick(spanish, english);
+        let mut list = column![
+            text(pick("Lo que he aprendido de ti", "What I learned from you")).size(13),
+            text(pick(
+                "Si corriges lo mismo en 5 vídeos exportados, los borradores siguientes ya lo traen. Todo se queda en tu equipo.",
+                "When you correct the same thing in 5 exported videos, the next drafts include it. Everything stays on your computer.",
+            ))
+            .size(12)
+            .color(style::MUTED),
+        ]
+        .spacing(6);
+        if self.learned.is_empty() {
+            list = list.push(text(pick("Todavía nada.", "Nothing yet.")).size(12));
+        }
+        for preference in &self.learned {
+            let state = if preference.active {
+                pick("Se aplica", "In use").to_owned()
+            } else {
+                format!("{} / {}", preference.seen, preference.needed)
+            };
+            let mut entry = row![
+                text(described(&preference.habit, language))
+                    .size(12)
+                    .width(Fill),
+                text(state).size(12).color(style::MUTED),
+            ]
+            .spacing(8)
+            .align_y(Center);
+            if !preference.active {
+                entry = entry.push(
+                    button(text(pick("Usar ya", "Use now")).size(12))
+                        .style(style::quiet)
+                        .on_press(Message::Use(preference.habit.clone())),
+                );
+            }
+            list = list.push(
+                entry.push(
+                    button(text(pick("Olvidar", "Forget")).size(12))
+                        .style(style::quiet)
+                        .on_press(Message::Forget(preference.habit.clone())),
+                ),
+            );
+        }
+        list.into()
     }
 
     fn field(&self, field: Field, language: Language) -> Element<'_, Message> {
@@ -260,10 +318,66 @@ impl Profile {
     }
 }
 
+fn described(habit: &HabitDto, language: Language) -> String {
+    let pick = |spanish, english| language.pick(spanish, english).to_owned();
+    match habit {
+        HabitDto::CaptionStyle(CaptionLook::Block) => {
+            pick("Subtítulos en bloque", "Captions in blocks")
+        }
+        HabitDto::CaptionStyle(CaptionLook::Karaoke) => {
+            pick("Subtítulos de karaoke", "Karaoke captions")
+        }
+        HabitDto::CaptionStyle(CaptionLook::Word) => {
+            pick("Subtítulos palabra a palabra", "Word by word captions")
+        }
+        HabitDto::NoCaptions => pick("Sin subtítulos", "No captions"),
+        HabitDto::NoTitles => pick("Sin títulos", "No titles"),
+        HabitDto::Spelling { heard, written } => {
+            let label = pick("Escribir", "Write");
+            let instead = pick("en lugar de", "instead of");
+            format!("{label} «{written}» {instead} «{heard}»")
+        }
+        HabitDto::Transition(TransitionStyle::Dissolve) => {
+            pick("Fundido entre clips", "Dissolve between clips")
+        }
+        HabitDto::Transition(TransitionStyle::FadeThroughBlack) => pick(
+            "Fundido a negro entre clips",
+            "Fade through black between clips",
+        ),
+        HabitDto::Transition(TransitionStyle::SlideLeft) => {
+            pick("Deslizar entre clips", "Slide between clips")
+        }
+    }
+}
+
 fn chip<'a>(label: String, active: bool, message: Message) -> Element<'a, Message> {
     button(text(label).size(12))
         .padding([4, 10])
         .style(style::toggle(active))
         .on_press(message)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iced_test::simulator;
+
+    #[test]
+    fn learned_habits_are_shown_and_can_be_forgotten() {
+        let habit = HabitDto::CaptionStyle(CaptionLook::Karaoke);
+        let mut profile = Profile::default();
+        profile.update(Message::Learned(vec![PreferenceDto {
+            habit: habit.clone(),
+            seen: 2,
+            needed: 5,
+            active: false,
+        }]));
+        let mut screen = simulator(profile.learned(Language::Spanish));
+        assert!(screen.find("Subtítulos de karaoke").is_ok());
+        assert!(screen.find("2 / 5").is_ok());
+        screen.click("Olvidar").unwrap();
+        let messages: Vec<_> = screen.into_messages().collect();
+        assert!(matches!(&messages[..], [Message::Forget(found)] if *found == habit));
+    }
 }

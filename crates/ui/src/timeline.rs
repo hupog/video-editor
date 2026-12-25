@@ -624,7 +624,7 @@ impl Scene<'_> {
             ClipKind::Asset { asset_id, .. } => {
                 self.names.get(asset_id).cloned().unwrap_or_default()
             }
-            ClipKind::Title { text } | ClipKind::Caption { text } => text.clone(),
+            ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
         };
         if (clip.speed_percent - 100.0).abs() > 0.5 {
             format!("{name} · {:.0} %", clip.speed_percent)

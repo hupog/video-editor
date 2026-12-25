@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
-    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, IntegrationEvent, JobId, JobKind,
-    JobOutcome, JobService, JobState, JobStatusDto, LookDto, ProjectService, ProjectSummary,
-    Result, ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, TrackType, VolumeDto,
+    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, HabitDto, IntegrationEvent, JobId,
+    JobKind, JobOutcome, JobService, JobState, JobStatusDto, LookDto, PreferenceDto,
+    ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -328,6 +328,18 @@ impl SettingsService for FakeServices {
 
     async fn ai_models(&self, _: AiConnectionDto) -> Result<Vec<String>> {
         Ok(vec!["demo".into()])
+    }
+
+    async fn preferences(&self) -> Result<Vec<PreferenceDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn use_preference(&self, _: HabitDto) -> Result<()> {
+        Ok(())
+    }
+
+    async fn forget_preference(&self, _: HabitDto) -> Result<()> {
+        Ok(())
     }
 
     async fn test_ai(&self, _: AiModelDto) -> Result<u64> {

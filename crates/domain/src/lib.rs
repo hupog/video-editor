@@ -1,5 +1,6 @@
 mod animated;
 mod edit;
+mod habits;
 mod history;
 mod ids;
 mod media;
@@ -10,6 +11,7 @@ mod timeline;
 
 pub use animated::{Animated, Easing, Keyframe};
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
+pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{AssetId, ClipId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId};
 pub use media::{

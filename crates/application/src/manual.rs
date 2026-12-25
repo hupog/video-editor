@@ -1,15 +1,15 @@
 use crate::captions;
 use crate::framing::{Shown, follow, reframed};
-use crate::mapping::{edit, internal, invalid, media};
+use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
 use contracts::{
     ClipEdge, ColorDto, Curve, FormatDto, LookDto, LookProperty, PlaceMode, Result, ServiceError,
-    TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, TrimStyle, VolumeDto,
+    TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
     Easing, Edge, EditCommand, EditError, FaceFinder, Keyframe, LinkId, Marker, MarkerId,
     Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId,
-    TrackKind, TrackState, Transcript, Transform, Transition, TransitionKind, TrimMode, Word,
+    TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -101,6 +101,10 @@ pub(crate) fn commands(
                 transform: transform(&found.transform, &look),
             }
         }
+        TimelineCommandDto::SetCaptionLook { clip, look } => EditCommand::SetCaptionStyle {
+            track: find(timeline, clip)?.0.id,
+            style: mapping::caption_style(look),
+        },
         TimelineCommandDto::SetFormat { format } => {
             return Ok(change_format(timeline, assets, format));
         }
@@ -764,11 +768,7 @@ fn sound(volume: VolumeDto) -> Sound {
 
 fn transition_of(transition: TransitionDto) -> Transition {
     Transition {
-        kind: match transition.style {
-            TransitionStyle::Dissolve => TransitionKind::Dissolve,
-            TransitionStyle::FadeThroughBlack => TransitionKind::FadeThroughBlack,
-            TransitionStyle::SlideLeft => TransitionKind::SlideLeft,
-        },
+        kind: transition_kind(transition.style),
         duration: time(transition.duration_ticks),
     }
 }

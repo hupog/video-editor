@@ -102,6 +102,31 @@ pub enum TrackType {
     Caption,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptionLook {
+    Block,
+    Karaoke,
+    Word,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HabitDto {
+    CaptionStyle(CaptionLook),
+    NoCaptions,
+    NoTitles,
+    Spelling { heard: String, written: String },
+    Transition(TransitionStyle),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferenceDto {
+    pub habit: HabitDto,
+    pub seen: usize,
+    pub needed: usize,
+    pub active: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClipKind {
@@ -114,6 +139,7 @@ pub enum ClipKind {
     },
     Caption {
         text: String,
+        style: CaptionLook,
     },
 }
 
@@ -434,6 +460,10 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         property: LookProperty,
         at_ticks: i64,
+    },
+    SetCaptionLook {
+        clip: Uuid,
+        look: CaptionLook,
     },
     SetFormat {
         format: FormatDto,

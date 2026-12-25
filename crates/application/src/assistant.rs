@@ -35,9 +35,15 @@ pub(crate) fn draft_message(
     drafting: &Drafting,
     brief: &Brief,
     profile: Option<&EditorialProfile>,
+    avoids_titles: bool,
 ) -> String {
+    let habit = if avoids_titles {
+        "This user usually removes the titles. Add none unless the request asks for them.\n"
+    } else {
+        ""
+    };
     format!(
-        "{}<request>\n{}\n</request>\nThe video must last between {:.0} and {:.0} seconds.\n\n<material>\n{}</material>",
+        "{}{habit}<request>\n{}\n</request>\nThe video must last between {:.0} and {:.0} seconds.\n\n<material>\n{}</material>",
         profile_text(profile),
         brief.text.trim(),
         brief.duration.start().as_seconds(),

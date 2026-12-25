@@ -4,8 +4,8 @@ use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
-    BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportDto,
-    ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
+    BriefDto, CaptionLook, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream,
+    ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
     KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode, PlaybackService,
     ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
     TimelineService, TrackType, TrimStyle, VolumeDto,
@@ -230,13 +230,14 @@ impl PlaybackEngine for FakePlayer {
 }
 
 fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
-    core_with(folder, assistant, None)
+    core_with(folder, assistant, None, Arc::new(FakeMedia))
 }
 
 fn core_with(
     folder: &TempDir,
     assistant: Arc<Script>,
     player: Option<Arc<dyn PlaybackEngine>>,
+    exporter: Arc<dyn VideoExporter>,
 ) -> Core {
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
     Core::new(Ports {
@@ -244,7 +245,7 @@ fn core_with(
         settings: storage,
         probe: Arc::new(FakeMedia),
         analyzer: Arc::new(FakeMedia),
-        exporter: Arc::new(FakeMedia),
+        exporter,
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
         faces: Arc::new(FakeMedia),
@@ -758,7 +759,12 @@ async fn watching_a_source_is_not_interrupted_by_edits() {
     let setup = setup(Script::new(false, Vec::new())).await;
     let player = Arc::new(FakePlayer::default());
     let script = Script::new(false, Vec::new());
-    let core = core_with(&setup.folder, script, Some(player.clone()));
+    let core = core_with(
+        &setup.folder,
+        script,
+        Some(player.clone()),
+        Arc::new(FakeMedia),
+    );
     let asset = core.assets(setup.project).await.unwrap()[0].id;
     core.open(setup.project).unwrap();
     core.open_source(setup.project, asset).unwrap();
@@ -791,7 +797,7 @@ fn captions(timeline: &TimelineDto) -> Vec<(i64, String)> {
             .clips
             .iter()
             .map(|clip| match &clip.kind {
-                ClipKind::Caption { text } => (clip.start_ticks, text.clone()),
+                ClipKind::Caption { text, .. } => (clip.start_ticks, text.clone()),
                 other => panic!("not a caption: {other:?}"),
             })
             .collect()
@@ -1048,4 +1054,80 @@ async fn a_draft_from_horizontal_video_is_framed_on_the_face() {
     assert!((look.x - 0.355).abs() < 0.01, "{look:?}");
     let undone = core.undo(project).await.unwrap();
     assert_eq!(undone.tracks, draft.tracks);
+}
+
+struct Written;
+
+impl VideoExporter for Written {
+    fn export(&self, _: &ExportRequest, _: &CancelFlag, _: &dyn Fn(f32)) -> Result<(), MediaError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn five_exports_with_the_same_correction_teach_the_next_draft() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]; 7]);
+    let folder = TempDir::new().unwrap();
+    let source = folder.path().join("talk.mp4");
+    std::fs::write(&source, b"media").unwrap();
+    let core = core_with(&folder, script, None, Arc::new(Written));
+    let model = AiModelDto {
+        connection: AiConnectionDto::Local,
+        model: "script".into(),
+    };
+    let chosen = AiSettingsDto {
+        drafts: Some(model.clone()),
+        changes: Some(model),
+    };
+    core.save_ai_settings(chosen).await.unwrap();
+    let mut styles = Vec::new();
+    for round in 0..7 {
+        let project = core.create("Demo".into()).await.unwrap().id;
+        let paths = vec![source.to_string_lossy().into_owned()];
+        let job = core.import(project, paths).await.unwrap();
+        finish(&core, job).await;
+        let asset = core.assets(project).await.unwrap()[0].id;
+        let job = core.analyze(project, asset).await.unwrap();
+        finish(&core, job).await;
+        let job = core.generate_draft(project, brief()).await.unwrap();
+        finish(&core, job).await;
+        let draft = core.snapshot(project).await.unwrap();
+        let caption = clips(&draft, TrackType::Caption)[0];
+        let ClipKind::Caption { style, .. } = &caption.kind else {
+            panic!("not a caption");
+        };
+        styles.push(*style);
+        if round < 5 {
+            let change = TimelineCommandDto::SetCaptionLook {
+                clip: caption.id,
+                look: CaptionLook::Karaoke,
+            };
+            core.apply(project, draft.revision, vec![change])
+                .await
+                .unwrap();
+            let output = folder.path().join(format!("{round}.mp4"));
+            let output = options(output.to_string_lossy().into_owned());
+            let job = core.export(project, output).await.unwrap();
+            let state = finish(&core, job).await;
+            assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
+        }
+        if round == 5 {
+            let known = core.preferences().await.unwrap();
+            assert_eq!((known.len(), known[0].seen, known[0].active), (1, 5, true));
+            core.forget_preference(known[0].habit.clone())
+                .await
+                .unwrap();
+        }
+    }
+    let block = CaptionLook::Block;
+    let expected = [
+        block,
+        block,
+        block,
+        block,
+        block,
+        CaptionLook::Karaoke,
+        block,
+    ];
+    assert_eq!(styles, expected);
 }

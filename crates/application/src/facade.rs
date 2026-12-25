@@ -7,17 +7,18 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
     AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, DictationService,
-    EditorialProfileDto, EventEnvelope, EventStream, ExportDto, ExportService, IntegrationEvent,
-    JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
-    PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
-    SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    EditorialProfileDto, EventEnvelope, EventStream, ExportDto, ExportService, HabitDto,
+    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
+    PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService, ProjectSummary, Result,
+    SegmentDto, ServiceError, SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    ClipId, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, History, HistoryChange,
-    MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Project,
-    ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode, Timeline,
-    Transform, VideoExporter,
+    ClipId, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
+    HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
+    Preference, Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository,
+    TimeCode, Timeline, Transform, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -392,7 +393,13 @@ impl Shared {
             .settings
             .profile()
             .map_err(mapping::storage("profile"))?;
-        Ok(assistant::draft_message(drafting, brief, profile.as_ref()))
+        let avoids_titles = self.active_habits()?.contains(&Habit::NoTitles);
+        Ok(assistant::draft_message(
+            drafting,
+            brief,
+            profile.as_ref(),
+            avoids_titles,
+        ))
     }
 
     fn refine_message(&self, drafting: &Drafting, request: &str) -> Result<String> {
@@ -421,8 +428,24 @@ impl Shared {
             |value| job.progress(value),
         )
         .await?;
-        let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
-        let (revision, summary) = self.accept(id, base, drafting, framing)?;
+        let mut extra = self.frame_faces(id, &drafting, &job.cancel).await?;
+        let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let request = brief.text.to_lowercase();
+        let wants_captions = ["subt", "caption"]
+            .iter()
+            .any(|word| request.contains(word));
+        extra.extend(domain::habitual_edits(
+            &self.active_habits()?,
+            &before,
+            drafting.timeline(),
+            wants_captions,
+        ));
+        let (revision, summary) = self.accept(id, base, drafting, extra)?;
+        let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        self.ports
+            .settings
+            .save_last_draft(id, &accepted)
+            .map_err(mapping::storage("settings"))?;
         self.ports
             .projects
             .record_draft(
@@ -455,6 +478,46 @@ impl Shared {
         let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
         let (revision, summary) = self.accept(id, base, drafting, framing)?;
         Ok(JobOutcome::TimelineEdited { revision, summary })
+    }
+
+    fn preferences(&self) -> Result<Vec<Preference>> {
+        self.ports
+            .settings
+            .preferences()
+            .map_err(mapping::storage("settings"))
+    }
+
+    fn active_habits(&self) -> Result<Vec<Habit>> {
+        let preferences = self.preferences()?.into_iter();
+        Ok(preferences
+            .filter(Preference::is_active)
+            .map(|preference| preference.habit)
+            .collect())
+    }
+
+    fn change_preferences(&self, change: impl FnOnce(&mut Vec<Preference>)) -> Result<()> {
+        let mut preferences = self.preferences()?;
+        change(&mut preferences);
+        self.ports
+            .settings
+            .save_preferences(&preferences)
+            .map_err(mapping::storage("settings"))
+    }
+
+    fn learn(&self, id: ProjectId, exported: &Timeline) -> Result<()> {
+        let draft = self
+            .ports
+            .settings
+            .last_draft(id)
+            .map_err(mapping::storage("settings"))?;
+        let Some(draft) = draft else {
+            return Ok(());
+        };
+        let habits = domain::corrections(&draft, exported);
+        if habits.is_empty() {
+            return Ok(());
+        }
+        self.change_preferences(|known| domain::learn(known, id, habits))
     }
 
     async fn frame_faces(
@@ -920,9 +983,8 @@ impl TimelineService for Core {
 #[async_trait]
 impl ExportService for Core {
     async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId> {
-        let requests = self
-            .shared
-            .export_requests(ProjectId::from_uuid(project), &options)?;
+        let id = ProjectId::from_uuid(project);
+        let requests = self.shared.export_requests(id, &options)?;
         let shared = Arc::clone(&self.shared);
         Ok(self.jobs.spawn(JobKind::Export, Lane::Heavy, move |job| {
             blocking(move || {
@@ -934,6 +996,11 @@ impl ExportService for Core {
                         .exporter
                         .export(request, &job.cancel, &report)
                         .map_err(mapping::media)?;
+                }
+                if let Some(request) = requests.first()
+                    && let Err(error) = shared.learn(id, &request.timeline)
+                {
+                    tracing::warn!(%error, "the corrections were not remembered");
                 }
                 let written = |request: &ExportRequest| request.output.display().to_string();
                 Ok(JobOutcome::Exported {
@@ -1015,6 +1082,26 @@ impl SettingsService for Core {
             .models(mapping::connection_from(connection))
             .await
             .map_err(|error| mapping::provider(&error))
+    }
+
+    async fn preferences(&self) -> Result<Vec<PreferenceDto>> {
+        let known = self.shared.preferences()?;
+        Ok(known.iter().map(mapping::preference).collect())
+    }
+
+    async fn use_preference(&self, habit: HabitDto) -> Result<()> {
+        self.shared.change_preferences(|known| {
+            for preference in known {
+                if mapping::preference(preference).habit == habit {
+                    preference.chosen = true;
+                }
+            }
+        })
+    }
+
+    async fn forget_preference(&self, habit: HabitDto) -> Result<()> {
+        self.shared
+            .change_preferences(|known| known.retain(|own| mapping::preference(own).habit != habit))
     }
 
     async fn test_ai(&self, model: AiModelDto) -> Result<u64> {

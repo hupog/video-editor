@@ -1,7 +1,7 @@
 use domain::{
     AiChoices, Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange,
-    Origin, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
-    StoredProject, Timeline,
+    Origin, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
+    StorageError, StoredProject, Timeline,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -170,6 +170,22 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_ai_choices(&self, choices: &AiChoices) -> Result<()> {
         self.write_setting("ai_choices", choices)
+    }
+
+    fn preferences(&self) -> Result<Vec<Preference>> {
+        Ok(self.read_setting("preferences")?.unwrap_or_default())
+    }
+
+    fn save_preferences(&self, preferences: &[Preference]) -> Result<()> {
+        self.write_setting("preferences", &preferences)
+    }
+
+    fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>> {
+        self.read_setting(&format!("last_draft/{project}"))
+    }
+
+    fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<()> {
+        self.write_setting(&format!("last_draft/{project}"), draft)
     }
 }
 

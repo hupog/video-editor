@@ -1,12 +1,14 @@
 use contracts::{
-    AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, ClipDto, ClipKind, ColorDto,
-    Curve, EditorialProfileDto, KeyframeDto, LookDto, LookProperty, MarkerDto, ServiceError,
-    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
+    ColorDto, Curve, EditorialProfileDto, HabitDto, KeyframeDto, LookDto, LookProperty, MarkerDto,
+    PreferenceDto, ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle,
+    VolumeDto,
 };
 use domain::{
-    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Easing, EditError,
-    EditorialProfile, History, MediaError, MediaKind, ModelChoice, ProjectId, StorageError,
-    TimeCode, TimeRange, Track, TrackKind, Transform, TransitionKind,
+    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
+    Easing, EditError, EditorialProfile, Habit, History, MediaError, MediaKind, ModelChoice,
+    Preference, ProjectId, StorageError, StyleId, TimeCode, TimeRange, Track, TrackKind, Transform,
+    TransitionKind,
 };
 use uuid::Uuid;
 
@@ -138,6 +140,56 @@ fn speed_percent(clip: &Clip) -> f32 {
     }
 }
 
+pub(crate) fn caption_look(style: &StyleId) -> CaptionLook {
+    match style.as_str() {
+        "karaoke" => CaptionLook::Karaoke,
+        "word" => CaptionLook::Word,
+        _ => CaptionLook::Block,
+    }
+}
+
+pub(crate) fn caption_style(look: CaptionLook) -> StyleId {
+    StyleId::new(match look {
+        CaptionLook::Block => "block",
+        CaptionLook::Karaoke => "karaoke",
+        CaptionLook::Word => "word",
+    })
+}
+
+const fn transition_style(kind: TransitionKind) -> TransitionStyle {
+    match kind {
+        TransitionKind::Dissolve => TransitionStyle::Dissolve,
+        TransitionKind::FadeThroughBlack => TransitionStyle::FadeThroughBlack,
+        TransitionKind::SlideLeft => TransitionStyle::SlideLeft,
+    }
+}
+
+pub(crate) const fn transition_kind(style: TransitionStyle) -> TransitionKind {
+    match style {
+        TransitionStyle::Dissolve => TransitionKind::Dissolve,
+        TransitionStyle::FadeThroughBlack => TransitionKind::FadeThroughBlack,
+        TransitionStyle::SlideLeft => TransitionKind::SlideLeft,
+    }
+}
+
+pub(crate) fn preference(preference: &Preference) -> PreferenceDto {
+    PreferenceDto {
+        habit: match &preference.habit {
+            Habit::CaptionStyle(style) => HabitDto::CaptionStyle(caption_look(style)),
+            Habit::NoCaptions => HabitDto::NoCaptions,
+            Habit::NoTitles => HabitDto::NoTitles,
+            Habit::Spelling { heard, written } => HabitDto::Spelling {
+                heard: heard.clone(),
+                written: written.clone(),
+            },
+            Habit::Transition(kind) => HabitDto::Transition(transition_style(*kind)),
+        },
+        seen: preference.seen.len(),
+        needed: EXPORTS_TO_LEARN,
+        active: preference.is_active(),
+    }
+}
+
 fn keyframes(transform: &Transform) -> Vec<KeyframeDto> {
     let properties = [
         (LookProperty::X, &transform.x),
@@ -177,7 +229,8 @@ fn clip(clip: &Clip) -> ClipDto {
         Content::Title { title } => ClipKind::Title {
             text: title.text.clone(),
         },
-        Content::Caption { words, .. } => ClipKind::Caption {
+        Content::Caption { words, style } => ClipKind::Caption {
+            style: caption_look(style),
             text: words
                 .iter()
                 .map(|word| word.text.as_str())
@@ -213,11 +266,7 @@ fn clip(clip: &Clip) -> ClipDto {
             duck_db: clip.sound.duck_db,
         },
         transition: clip.transition_in.map(|transition| TransitionDto {
-            style: match transition.kind {
-                TransitionKind::Dissolve => TransitionStyle::Dissolve,
-                TransitionKind::FadeThroughBlack => TransitionStyle::FadeThroughBlack,
-                TransitionKind::SlideLeft => TransitionStyle::SlideLeft,
-            },
+            style: transition_style(transition.kind),
             duration_ticks: transition.duration.ticks(),
         }),
         keyframes: keyframes(&clip.transform),

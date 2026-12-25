@@ -103,6 +103,14 @@ fn listen(event: Event, status: event::Status, _: window::Id) -> Option<Message>
     }
 }
 
+fn learned(found: contracts::Result<Vec<contracts::PreferenceDto>>) -> Message {
+    let found = found.unwrap_or_else(|error| {
+        tracing::warn!(%error, "the learned habits were not loaded");
+        Vec::new()
+    });
+    Message::Profile(profile::Message::Learned(found))
+}
+
 impl App {
     fn new(
         services: SharedServices,
@@ -131,7 +139,12 @@ impl App {
             async move { services.profile().await },
             Message::ProfileLoaded,
         );
-        let task = Task::batch([app.load_projects(), profile, app.load_assistants()]);
+        let task = Task::batch([
+            app.load_projects(),
+            profile,
+            app.load_learned(),
+            app.load_assistants(),
+        ]);
         (app, task)
     }
 
@@ -211,7 +224,10 @@ impl App {
             Message::Key(Shortcut::Dismiss) if self.choosing_ai => self.choosing_ai = false,
             Message::Key(_) | Message::Dropped(_) if self.choosing_ai => {}
             Message::AssistantsClosed => self.choosing_ai = false,
-            Message::TabChosen(tab) => self.tab = tab,
+            Message::TabChosen(tab) => {
+                self.tab = tab;
+                return self.load_learned();
+            }
             Message::Setup(message) => return self.form.update(message).map(Message::Setup),
             Message::Assistants(message) => {
                 if matches!(&message, assistants::Message::Loaded(Ok(chosen)) if chosen.is_off()) {
@@ -287,6 +303,11 @@ impl App {
         })
     }
 
+    fn load_learned(&self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        Task::perform(async move { services.preferences().await }, learned)
+    }
+
     fn edit_profile(&mut self, message: profile::Message) -> Task<Message> {
         let services = Arc::clone(&self.services);
         match message {
@@ -296,6 +317,20 @@ impl App {
                     async move { services.save_profile(profile).await },
                     Message::ProfileSaved,
                 )
+            }
+            profile::Message::Use(habit) => {
+                let change = async move {
+                    services.use_preference(habit).await?;
+                    services.preferences().await
+                };
+                Task::perform(change, learned)
+            }
+            profile::Message::Forget(habit) => {
+                let change = async move {
+                    services.forget_preference(habit).await?;
+                    services.preferences().await
+                };
+                Task::perform(change, learned)
             }
             other => {
                 self.notice = None;
