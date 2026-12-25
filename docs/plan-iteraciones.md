@@ -1,8 +1,8 @@
 # Plan de iteraciones
 
-Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
+Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
 
-Pendiente: huellas de estilo con `sqlite-vec`, medios web, secuencias anidadas y multicámara.
+Pendiente: huellas de estilo con `sqlite-vec`, secuencias anidadas y recorrer los botones con el teclado.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -57,7 +57,7 @@ Huellas de estilo, `sqlite-vec`, preferencias aprendidas, otros proveedores, LLM
 
 - [x] Tras 5 exportaciones con la misma corrección, el siguiente borrador la aplica.
 - [x] El usuario puede ver y borrar cada preferencia aprendida.
-- [ ] Todo medio descargado guarda licencia y origen.
+- [x] Todo medio descargado guarda licencia y origen.
 - [x] Con modelo local no sale tráfico de red. (25-12-2026: las pruebas del núcleo pasan sin red externa y las peticiones a Ollama no usan el proxy del sistema. Falta observar el tráfico de la aplicación completa.)
 
 ## 3. Capa de diseño
