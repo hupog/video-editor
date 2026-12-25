@@ -1,10 +1,27 @@
-use contracts::{JobKind, ServiceError};
+use contracts::{JobKind, LanguageDto, ServiceError};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Language {
-    #[default]
     Spanish,
     English,
+}
+
+impl From<LanguageDto> for Language {
+    fn from(language: LanguageDto) -> Self {
+        match language {
+            LanguageDto::Spanish => Self::Spanish,
+            LanguageDto::English => Self::English,
+        }
+    }
+}
+
+impl From<Language> for LanguageDto {
+    fn from(language: Language) -> Self {
+        match language {
+            Language::Spanish => Self::Spanish,
+            Language::English => Self::English,
+        }
+    }
 }
 
 impl Language {
@@ -50,6 +67,12 @@ impl Language {
                 )
                 .into(),
             ServiceError::Cancelled => self.pick("Cancelado.", "Cancelled.").into(),
+            ServiceError::Unavailable { service, .. } if service == "speech" => self
+                .pick(
+                    "Falta el modelo de voz para analizar el vídeo. Elígelo en Ajustes, en la pantalla inicial.",
+                    "Analyzing the video needs a speech model. Choose it in Settings, on the start screen.",
+                )
+                .into(),
             ServiceError::Unavailable { .. } => self
                 .pick(
                     "La IA no está disponible. Pruébala en Ajustes de IA; el resto del editor funciona.",

@@ -6,13 +6,14 @@ mod keys;
 mod menu;
 mod monitor;
 mod profile;
+mod setup;
 mod style;
 mod texts;
 mod timeline;
 
 use contracts::{
     AiEditService, AnalysisService, EventStream, ExportService, JobService, MediaLibraryService,
-    PlaybackService, ProjectService, SettingsService, TimelineService,
+    PlaybackService, ProjectService, SettingsService, SetupService, TimelineService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -47,8 +48,16 @@ impl<T> Services for T where
 
 pub(crate) type SharedServices = Arc<dyn Services>;
 
-pub fn run(services: Arc<dyn Services>, surface: Arc<dyn VideoSurface>) -> iced::Result {
-    app::run(services, surface)
+pub fn run(
+    services: Arc<dyn Services>,
+    surface: Arc<dyn VideoSurface>,
+    setup: Arc<dyn SetupService>,
+) -> iced::Result {
+    app::run(services, surface, setup)
+}
+
+pub fn run_setup(setup: Arc<dyn SetupService>) -> iced::Result {
+    setup::run(setup)
 }
 
 pub fn show_start_error(message: &str) {

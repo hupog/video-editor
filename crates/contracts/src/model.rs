@@ -88,6 +88,12 @@ pub struct AiSettingsDto {
     pub changes: Option<AiModelDto>,
 }
 
+impl AiSettingsDto {
+    pub const fn is_off(&self) -> bool {
+        self.drafts.is_none() && self.changes.is_none()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackType {
@@ -420,4 +426,20 @@ pub struct JobStatusDto {
     pub id: JobId,
     pub kind: JobKind,
     pub state: JobState,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LanguageDto {
+    Spanish,
+    #[default]
+    English,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetupDto {
+    pub language: LanguageDto,
+    pub data_folder: String,
+    pub speech_model: Option<String>,
+    pub ollama_url: String,
 }

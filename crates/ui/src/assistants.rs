@@ -39,7 +39,8 @@ enum Check {
 #[derive(Default)]
 pub(crate) struct Assistants {
     settings: AiSettingsDto,
-    models: HashMap<AiConnectionDto, Vec<String>>,
+    models: HashMap<AiConnectionDto, Result<Vec<String>>>,
+    pending: HashMap<Job, AiConnectionDto>,
     typing: HashMap<Job, String>,
     consent: bool,
     check: Option<(AiModelDto, Check)>,
@@ -144,6 +145,11 @@ impl Assistants {
         }
     }
 
+    fn connection(&self, job: Job) -> Option<AiConnectionDto> {
+        let saved = || self.chosen(job).map(|chosen| chosen.connection);
+        self.pending.get(&job).copied().or_else(saved)
+    }
+
     pub(crate) fn summary(&self, job: Job, language: Language) -> String {
         self.chosen(job).map_or_else(
             || language.pick("Sin IA", "No AI").into(),
@@ -158,6 +164,7 @@ impl Assistants {
         chosen: Option<AiModelDto>,
     ) -> Task<Message> {
         self.typing.remove(&job);
+        self.pending.remove(&job);
         match job {
             Job::Drafts => self.settings.drafts = chosen,
             Job::Changes => self.settings.changes = chosen,
@@ -174,7 +181,7 @@ impl Assistants {
         match message {
             Message::Loaded(Ok(settings)) => self.settings = settings,
             Message::ModelsLoaded(connection, models) => {
-                self.models.insert(connection, models.unwrap_or_default());
+                self.models.insert(connection, models);
             }
             Message::ConsentLoaded(Ok(consent)) => self.consent = consent,
             Message::ConsentChanged(granted) => {
@@ -189,21 +196,17 @@ impl Assistants {
             }
             Message::ConnectionChosen(job, None) => return self.choose(services, job, None),
             Message::ConnectionChosen(job, Some(connection)) => {
-                let models = self.models.get(&connection);
-                let Some(model) = models.and_then(|models| models.first()).cloned() else {
-                    self.check = None;
-                    self.failure = Some(ServiceError::Unavailable {
-                        service: "ollama".into(),
-                        retry_after_ms: None,
-                    });
-                    return Task::none();
-                };
-                self.failure = None;
-                return self.choose(services, job, Some(AiModelDto { connection, model }));
+                self.typing.remove(&job);
+                self.pending.insert(job, connection);
+                let services = Arc::clone(services);
+                return Task::perform(
+                    async move { services.ai_models(connection).await },
+                    move |models| Message::ModelsLoaded(connection, models),
+                );
             }
             Message::ModelChosen(job, model) => {
                 let model = model.trim().to_owned();
-                let connection = self.chosen(job).map(|chosen| chosen.connection);
+                let connection = self.connection(job);
                 if let Some(connection) = connection.filter(|_| !model.is_empty()) {
                     return self.choose(services, job, Some(AiModelDto { connection, model }));
                 }
@@ -306,8 +309,7 @@ impl Assistants {
     }
 
     fn job(&self, job: Job, title: &'static str, language: Language) -> Element<'_, Message> {
-        let chosen = self.chosen(job);
-        let connection = chosen.map(|chosen| chosen.connection);
+        let connection = self.connection(job);
         let off = chip(
             language.pick("Sin IA", "No AI").into(),
             connection.is_none(),
@@ -322,31 +324,53 @@ impl Assistants {
                     Message::ConnectionChosen(job, Some(*option)),
                 ))
             });
-        let mut view = Column::new()
+        let view = Column::new()
             .spacing(8)
             .push(text(title).size(14))
             .push(connections.push(off).wrap().vertical_spacing(6));
-        let Some(chosen) = chosen else {
+        let Some(connection) = connection else {
             return view.into();
         };
-        view = view.push(
-            text(hint(chosen.connection, language))
-                .size(12)
-                .color(style::MUTED),
-        );
-        let known = self
-            .models
-            .get(&chosen.connection)
-            .map_or(&[][..], Vec::as_slice);
-        let own = (!known.contains(&chosen.model)).then_some(&chosen.model);
+        let chosen = self
+            .chosen(job)
+            .filter(|chosen| chosen.connection == connection);
+        let view = view
+            .push(
+                text(hint(connection, language))
+                    .size(12)
+                    .color(style::MUTED),
+            )
+            .push(self.models(job, connection, chosen, language));
+        match chosen {
+            Some(chosen) => view.push(self.test(chosen, language)).into(),
+            None => view.into(),
+        }
+    }
+
+    fn models(
+        &self,
+        job: Job,
+        connection: AiConnectionDto,
+        chosen: Option<&AiModelDto>,
+        language: Language,
+    ) -> Element<'_, Message> {
+        let found = self.models.get(&connection);
+        let known = match found {
+            Some(Ok(models)) => models.as_slice(),
+            _ => &[],
+        };
+        let current = chosen.map(|chosen| &chosen.model);
+        let own = current.filter(|model| !known.contains(model)).cloned();
         let models = known
             .iter()
+            .cloned()
             .chain(own)
             .fold(Row::new().spacing(6), |list, model| {
+                let active = current == Some(&model);
                 list.push(chip(
                     model.clone(),
-                    *model == chosen.model,
-                    Message::ModelChosen(job, model.clone()),
+                    active,
+                    Message::ModelChosen(job, model),
                 ))
             })
             .push(chip(
@@ -354,13 +378,21 @@ impl Assistants {
                 self.typing.contains_key(&job),
                 Message::OtherOpened(job),
             ));
-        view = view
-            .push(
-                text(language.pick("Modelo", "Model"))
+        let title = if chosen.is_some() {
+            text(language.pick("Modelo", "Model")).color(style::MUTED)
+        } else {
+            text(language.pick("Elige un modelo para terminar", "Choose a model to finish"))
+                .color(style::ACCENT)
+        };
+        let mut view = Column::new().spacing(8).push(title.size(12));
+        if let Some(Err(error)) = found {
+            view = view.push(
+                text(remedy(connection, error, language))
                     .size(12)
-                    .color(style::MUTED),
-            )
-            .push(models.wrap().vertical_spacing(6));
+                    .color(style::PLAYHEAD),
+            );
+        }
+        view = view.push(models.wrap().vertical_spacing(6));
         if let Some(value) = self.typing.get(&job) {
             view = view.push(
                 text_input(
@@ -375,7 +407,7 @@ impl Assistants {
                 .size(13),
             );
         }
-        view.push(self.test(chosen, language)).into()
+        view.into()
     }
 
     fn test(&self, chosen: &AiModelDto, language: Language) -> Element<'_, Message> {
@@ -452,9 +484,12 @@ mod tests {
             models: HashMap::from([
                 (
                     AiConnectionDto::ClaudePlan,
-                    vec!["sonnet".into(), "opus".into()],
+                    Ok(vec!["sonnet".into(), "opus".into()]),
                 ),
-                (AiConnectionDto::ChatGptPlan, vec!["gpt-5.6-terra".into()]),
+                (
+                    AiConnectionDto::ChatGptPlan,
+                    Ok(vec!["gpt-5.6-terra".into()]),
+                ),
             ]),
             check: Some((plan, Check::Passed(2216))),
             ..Assistants::default()
@@ -502,5 +537,23 @@ mod tests {
         assert!(help.contains("codex login"));
         let mut screen = simulator(assistants.view(Language::Spanish));
         assert!(screen.find(help.as_str()).is_ok());
+    }
+
+    #[test]
+    fn a_connection_is_saved_only_after_choosing_a_model() {
+        let mut assistants = assistants();
+        assistants
+            .pending
+            .insert(Job::Drafts, AiConnectionDto::ChatGptPlan);
+        assert_eq!(
+            assistants.chosen(Job::Drafts).unwrap().connection,
+            AiConnectionDto::ClaudePlan
+        );
+        let mut screen = simulator(assistants.view(Language::Spanish));
+        assert!(screen.find("Elige un modelo para terminar").is_ok());
+        assert!(matches!(
+            &clicked(&assistants, "gpt-5.6-terra")[..],
+            [Message::ModelChosen(Job::Drafts, _)]
+        ));
     }
 }

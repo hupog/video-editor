@@ -37,6 +37,10 @@ pub(crate) fn storage(entity: &str) -> impl Fn(StorageError) -> ServiceError + '
 pub(crate) fn media(error: MediaError) -> ServiceError {
     match error {
         MediaError::Cancelled => ServiceError::Cancelled,
+        MediaError::NoSpeechModel => ServiceError::Unavailable {
+            service: "speech".into(),
+            retry_after_ms: None,
+        },
         MediaError::Unsupported(reason) => invalid(format!("this file is not supported: {reason}")),
         failed @ MediaError::Failed { .. } => internal(&failed),
     }

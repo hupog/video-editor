@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "ai-providers"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anthropic",
  "async-trait",
@@ -204,7 +204,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "app-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bootstrap",
  "clap",
@@ -215,7 +215,7 @@ dependencies = [
 
 [[package]]
 name = "app-desktop"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bootstrap",
  "tracing-subscriber",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "application"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "async-trait",
  "contract-tests",
@@ -494,7 +494,7 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "arc-swap",
  "cpal",
@@ -741,16 +741,21 @@ dependencies = [
 
 [[package]]
 name = "bootstrap"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "ai-providers",
  "application",
+ "contracts",
  "dirs",
  "domain",
  "media-io",
  "pipeline",
+ "serde_json",
  "storage",
+ "sys-locale",
+ "tempfile",
  "thiserror 2.0.24",
+ "tracing",
  "video-surface",
 ]
 
@@ -933,7 +938,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "clap",
  "contracts",
@@ -1035,7 +1040,7 @@ checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
 name = "contract-tests"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "async-trait",
  "contracts",
@@ -1047,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "contracts"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-core",
@@ -1403,7 +1408,7 @@ dependencies = [
 
 [[package]]
 name = "domain"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "async-trait",
  "proptest",
@@ -2998,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "media-analysis"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "domain",
  "whisper-rs",
@@ -3006,7 +3011,7 @@ dependencies = [
 
 [[package]]
 name = "media-io"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "domain",
  "ffmpeg-next",
@@ -3788,7 +3793,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pipeline"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "audio",
  "domain",
@@ -4341,7 +4346,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "render"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bytemuck",
  "cosmic-text",
@@ -5031,7 +5036,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "storage"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "domain",
  "rusqlite",
@@ -5517,7 +5522,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "bytemuck",
  "contracts",
@@ -5662,7 +5667,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "video-surface"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "wgpu",
 ]
@@ -6463,7 +6468,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "serde_json",
 ]

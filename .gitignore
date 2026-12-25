@@ -7,3 +7,4 @@ target/
 graphify-out/
 spikes/**/out/
 spikes/media/
+tools/local.env

@@ -1,7 +1,7 @@
 mod config;
 
 pub use application::Core;
-pub use config::{Config, ConfigError};
+pub use config::{Config, NoSettingsFolder, Setup};
 
 use ai_providers::Connections;
 use application::Ports;
@@ -15,8 +15,6 @@ use video_surface::VideoSurface;
 
 #[derive(Debug, Error)]
 pub enum StartError {
-    #[error(transparent)]
-    Config(#[from] ConfigError),
     #[error("the data folder could not be created")]
     DataFolder(#[from] std::io::Error),
     #[error("the project database could not be opened")]
@@ -42,10 +40,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         probe: Arc::new(Probe),
         analyzer: Arc::new(LocalAnalyzer::new(config.speech_model.clone())),
         exporter: Arc::new(GpuExporter),
-        ai: Arc::new(Connections::new(
-            config.ollama_url.clone(),
-            config.assistant.clone(),
-        )),
+        ai: Arc::new(Connections::new(config.ollama_url.clone())),
         preview: Arc::new(Preview),
         player,
     }))

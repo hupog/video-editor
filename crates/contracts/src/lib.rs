@@ -3,12 +3,13 @@ mod events;
 mod model;
 mod services;
 
-pub use error::{Result, ServiceError};
+pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use model::*;
 pub use services::{
     AiEditService, AnalysisService, BoxStream, EventStream, ExportService, JobService,
-    MediaLibraryService, PlaybackService, ProjectService, SettingsService, TimelineService,
+    MediaLibraryService, PlaybackService, ProjectService, SettingsService, SetupService,
+    TimelineService,
 };
 
 pub const CONTRACT_VERSION: u32 = 1;

@@ -39,6 +39,18 @@ struct Installed {
 #[derive(Deserialize)]
 struct InstalledModel {
     name: String,
+    #[serde(default)]
+    capabilities: Option<Vec<String>>,
+}
+
+impl InstalledModel {
+    fn can_edit(&self) -> bool {
+        self.capabilities.as_ref().is_none_or(|capabilities| {
+            ["completion", "tools"]
+                .iter()
+                .all(|needed| capabilities.iter().any(|found| found == needed))
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,6 +98,7 @@ impl Ollama {
         Ok(installed
             .models
             .into_iter()
+            .filter(InstalledModel::can_edit)
             .map(|model| model.name)
             .collect())
     }

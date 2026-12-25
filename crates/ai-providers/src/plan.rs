@@ -17,6 +17,7 @@ const REPLY_RULES: &str = "\
 Reply with a JSON object with `message` (a short note) and `calls`, the list of tool calls you request, in order. \
 Each call has `name` and `arguments`, a JSON object encoded as a string that follows the tool's schema. \
 You will receive the result of every call in the next message.";
+const CLAUDE_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
 const CODEX_OFF: [&str; 10] = [
     "shell_tool",
     "unified_exec",
@@ -50,6 +51,18 @@ struct Reply {
 struct RequestedCall {
     name: String,
     arguments: String,
+}
+
+#[derive(Deserialize)]
+struct Catalog {
+    models: Vec<CatalogModel>,
+}
+
+#[derive(Deserialize)]
+struct CatalogModel {
+    slug: String,
+    #[serde(default)]
+    visibility: String,
 }
 
 #[derive(Debug)]
@@ -291,17 +304,61 @@ impl Plan {
 
     fn inside_wsl(&self, arguments: &[String], schema: Option<&Path>) -> Command {
         let mut command = Command::new("wsl.exe");
-        command.args(["--cd", "/tmp", "-e", "sh", "-lc"]);
+        command.args(["-e", "sh", "-lc"]);
         if let Some(schema) = schema {
-            let script =
-                "schema=$(wslpath -a \"$1\") && shift && exec \"$@\" --output-schema \"$schema\"";
+            let script = "cd \"${TMPDIR:-/tmp}\" && schema=$(wslpath -a \"$1\") && shift && exec \"$@\" --output-schema \"$schema\"";
             let schema = schema.to_string_lossy().replace('\\', "/");
             command.args([script, "sh", &schema]);
         } else {
-            command.args(["exec \"$@\"", "sh"]);
+            command.args(["cd \"${TMPDIR:-/tmp}\" && exec \"$@\"", "sh"]);
         }
         command.arg(self.name()).args(arguments);
         command
+    }
+
+    async fn launch(
+        &self,
+        arguments: &[String],
+        schema: Option<&Path>,
+        text: &str,
+    ) -> Result<String, AiError> {
+        let output = match run(self.native(arguments, schema), text).await {
+            Err(error) if error.kind() == ErrorKind::NotFound && cfg!(windows) => {
+                run(self.inside_wsl(arguments, schema), text).await
+            }
+            result => result,
+        }
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound => AiError::Unavailable,
+            ErrorKind::TimedOut => AiError::Timeout,
+            _ => AiError::Protocol(error.to_string()),
+        })?;
+        if output.status.code() == Some(127) {
+            return Err(AiError::Unavailable);
+        }
+        let printed = String::from_utf8_lossy(&output.stdout);
+        if printed.trim().is_empty() {
+            return Err(failure(&String::from_utf8_lossy(&output.stderr)));
+        }
+        Ok(printed.into_owned())
+    }
+
+    pub async fn models(&self) -> Result<Vec<String>, AiError> {
+        match self.program {
+            PlanProgram::Claude => Ok(CLAUDE_ALIASES.map(str::to_owned).into()),
+            PlanProgram::Codex => {
+                let arguments = ["debug", "models"].map(str::to_owned);
+                let printed = self.launch(&arguments, None, "").await?;
+                let catalog: Catalog =
+                    serde_json::from_str(&printed).map_err(|error| unreadable(&error))?;
+                Ok(catalog
+                    .models
+                    .into_iter()
+                    .filter(|model| model.visibility == "list")
+                    .map(|model| model.slug)
+                    .collect())
+            }
+        }
     }
 
     async fn ask(&self, session: Option<&str>, text: &str) -> Result<Answer, AiError> {
@@ -315,24 +372,7 @@ impl Plan {
                 Some(path)
             }
         };
-        let output = match run(self.native(&arguments, schema.as_deref()), text).await {
-            Err(error) if error.kind() == ErrorKind::NotFound && cfg!(windows) => {
-                run(self.inside_wsl(&arguments, schema.as_deref()), text).await
-            }
-            result => result,
-        }
-        .map_err(|error| match error.kind() {
-            ErrorKind::NotFound => AiError::Unavailable,
-            ErrorKind::TimedOut => AiError::Timeout,
-            _ => broken(error),
-        })?;
-        if output.status.code() == Some(127) {
-            return Err(AiError::Unavailable);
-        }
-        let printed = String::from_utf8_lossy(&output.stdout);
-        if printed.trim().is_empty() {
-            return Err(failure(&String::from_utf8_lossy(&output.stderr)));
-        }
+        let printed = self.launch(&arguments, schema.as_deref(), text).await?;
         match self.program {
             PlanProgram::Claude => claude_answer(&printed),
             PlanProgram::Codex => codex_answer(&printed),

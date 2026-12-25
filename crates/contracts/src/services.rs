@@ -1,9 +1,9 @@
-use crate::error::Result;
+use crate::error::{Result, SetupError};
 use crate::events::EventEnvelope;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
-    EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary, ThumbnailDto,
-    TimelineCommandDto, TimelineDto,
+    EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary, SetupDto,
+    ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -88,4 +88,10 @@ pub trait SettingsService: Send + Sync {
 
 pub trait EventStream: Send + Sync {
     fn subscribe(&self) -> BoxStream<EventEnvelope>;
+}
+
+pub trait SetupService: Send + Sync {
+    fn current(&self) -> SetupDto;
+    fn save(&self, setup: SetupDto) -> std::result::Result<(), SetupError>;
+    fn restart(&self) -> std::result::Result<(), SetupError>;
 }

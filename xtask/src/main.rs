@@ -1,4 +1,5 @@
 mod arch;
+mod paths;
 
 use std::process::ExitCode;
 
@@ -7,7 +8,11 @@ fn main() -> ExitCode {
         eprintln!("usage: cargo xtask arch");
         return ExitCode::FAILURE;
     }
-    match arch::check_workspace() {
+    let checked = arch::check_workspace().and_then(|mut violations| {
+        violations.extend(paths::check_files()?);
+        Ok(violations)
+    });
+    match checked {
         Ok(violations) if violations.is_empty() => {
             println!("architecture ok");
             ExitCode::SUCCESS

@@ -1,4 +1,4 @@
-use bootstrap::Config;
+use bootstrap::Setup;
 use clap::Parser;
 use std::process::ExitCode;
 use tracing_subscriber::EnvFilter;
@@ -11,10 +11,10 @@ async fn main() -> ExitCode {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
-    let core = match Config::from_env()
-        .map_err(Into::into)
-        .and_then(|config| bootstrap::start(&config))
-    {
+    let started = Setup::load()
+        .map_err(|error| error.to_string())
+        .and_then(|setup| bootstrap::start(&setup.config()).map_err(|error| error.to_string()));
+    let core = match started {
         Ok(core) => core,
         Err(error) => {
             eprintln!("No se pudo arrancar: {error}");

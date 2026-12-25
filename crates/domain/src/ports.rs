@@ -72,6 +72,8 @@ pub trait ProjectRepository: Send + Sync {
 pub enum MediaError {
     #[error("cancelled")]
     Cancelled,
+    #[error("no speech model is configured")]
+    NoSpeechModel,
     #[error("this file is not supported: {0}")]
     Unsupported(String),
     #[error("{context}")]
@@ -215,7 +217,6 @@ pub trait AiProvider: Send + Sync {
 
 #[async_trait]
 pub trait AiConnections: Send + Sync {
-    fn default_choice(&self) -> Option<ModelChoice>;
     fn connect(&self, choice: &ModelChoice) -> Result<Arc<dyn AiProvider>, AiError>;
     async fn models(&self, connection: Connection) -> Result<Vec<String>, AiError>;
 }

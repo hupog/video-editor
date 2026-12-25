@@ -263,13 +263,7 @@ impl Shared {
             .settings
             .ai_choices()
             .map_err(mapping::storage("settings"))?;
-        Ok(saved.unwrap_or_else(|| {
-            let default = self.ports.ai.default_choice();
-            AiChoices {
-                drafts: default.clone(),
-                changes: default,
-            }
-        }))
+        Ok(saved.unwrap_or_default())
     }
 
     fn assistant(&self, task: AiTask) -> Result<Arc<dyn AiProvider>> {

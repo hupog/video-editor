@@ -4,6 +4,6 @@ mod ollama;
 mod plan;
 
 pub use claude::Claude;
-pub use connections::{Connections, LOCAL_MODEL};
+pub use connections::Connections;
 pub use ollama::Ollama;
 pub use plan::{Plan, PlanProgram};

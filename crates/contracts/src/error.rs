@@ -34,3 +34,17 @@ pub enum ServiceError {
     #[error("internal error, see the log entry {diagnostic_id}")]
     Internal { diagnostic_id: String },
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+pub enum SetupError {
+    #[error("the folder cannot be used")]
+    DataFolder,
+    #[error("the speech model file does not exist")]
+    SpeechModel,
+    #[error("the Ollama address is not valid")]
+    OllamaUrl,
+    #[error("the settings could not be saved")]
+    NotSaved,
+    #[error("the application could not restart")]
+    NotRestarted,
+}

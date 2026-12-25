@@ -3,31 +3,38 @@
 Editor de escritorio en Rust para vídeos verticales cortos. La IA prepara un borrador y después se edita a mano en un timeline profesional.
 
 ## Abrir la aplicación
-En Windows: `C:\Users\hugog\dev\video-editor-app\iniciar.cmd`. Se actualiza con `tools/package.sh`.
+`tools/package.sh` crea la carpeta con `video-editor-desktop.exe`. La primera vez, la aplicación pregunta la carpeta de los proyectos, el modelo de voz y la dirección de Ollama; después se cambian en la pestaña **Ajustes**. La IA de cada tarea se elige en **Ajustes de IA**.
 
 ## Desarrollo
-El código vive en WSL y se compila en Windows.
+El código vive en WSL y se compila en Windows. Las carpetas de cada equipo se detectan solas; hace falta el SDK de Vulkan 1.4.328.1, porque Whisper no enlaza con versiones más nuevas. Lo que no se encuentre se indica en `tools/local.env` (plantilla: `tools/local.env.example`), que no se guarda en git. No se admiten rutas de un equipo concreto en el repositorio: `cargo xtask arch` falla si encuentra alguna.
 
 | Tarea | Orden |
 |---|---|
 | Lint del núcleo | `mise exec -- cargo clippy --all-targets -- -D warnings` |
 | Pruebas del núcleo | `mise exec -- cargo test` |
 | Reglas de arquitectura | `mise exec -- cargo xtask arch` |
-| Pruebas de vídeo, GPU y audio | `VE_TARGET=ve-target-ai tools/windows.sh 'cargo test --release -p media-io -p media-analysis -p render -p audio -p pipeline'` |
+| Pruebas de vídeo, GPU y audio | `tools/windows.sh 'cargo test --release -p media-io -p media-analysis -p render -p audio -p pipeline'` |
 | Línea de órdenes | `tools/app.sh --help` |
 
-## Configuración
-Todo son variables de entorno; `.env.example` las lista.
+## Versiones
 
-| Variable | Uso | Por defecto |
+- `master` es la rama principal: cada estado es una versión publicada.
+- `development` recibe todo el trabajo.
+- Las versiones siguen SemVer y se guardan en `version`, en `[workspace.package]` de `Cargo.toml`.
+
+Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un zip listo para usar.
+
+## Configuración
+Los valores elegidos en la aplicación se guardan en `settings.json`, en la carpeta de configuración del usuario. Las variables de entorno solo proponen valores antes de guardar los primeros ajustes.
+
+| Variable | Uso | Si falta |
 |---|---|---|
-| `VIDEO_EDITOR_DATA_DIR` | Proyectos y modelos | carpeta de datos locales del usuario |
-| `VIDEO_EDITOR_SPEECH_MODEL` | Modelo de Whisper | `models/ggml-large-v3-turbo-q5_0.bin` en la carpeta de datos |
-| `VIDEO_EDITOR_ASSISTANT` | IA inicial, hasta que se elige otra en la app: `claude`, `ollama` o `none` | `none` |
-| `VIDEO_EDITOR_ASSISTANT_MODEL` | Modelo de IA | `claude-opus-5-6` o `gemma4:12b` |
-| `VIDEO_EDITOR_OLLAMA_URL` | Servidor de Ollama | `http://127.0.0.1:11434` |
-| `ANTHROPIC_API_KEY` | Clave, solo con `claude` | |
-| `VIDEO_EDITOR_LOG` | Nivel de registro; el escritorio lo guarda en `editor.log`, en la carpeta de datos | `error` (órdenes), `warn` (escritorio) |
+| `VIDEO_EDITOR_CONFIG_DIR` | Carpeta de `settings.json` | carpeta de configuración del usuario |
+| `VIDEO_EDITOR_DATA_DIR` | Carpeta propuesta para los proyectos | carpeta de datos locales del usuario |
+| `VIDEO_EDITOR_SPEECH_MODEL` | Modelo de Whisper propuesto | se pide |
+| `VIDEO_EDITOR_OLLAMA_URL` | Dirección de Ollama propuesta | la que usa Ollama al instalarse |
+| `ANTHROPIC_API_KEY` | Clave para la conexión `claude-key` | |
+| `VIDEO_EDITOR_LOG` | Nivel de registro; el escritorio lo guarda en `editor.log`, en la carpeta de los proyectos | `error` (órdenes), `warn` (escritorio) |
 
 ### Elegir la IA
 
@@ -35,7 +42,7 @@ En la app, pestaña **Ajustes de IA** o botón **Cambiar IA** del editor. Por l�
 
 | Conexión | Necesita |
 |---|---|
-| `local` | Ollama con el modelo descargado |
+| `local` | Ollama con un modelo que use herramientas; el medido es `gemma4:12b` |
 | `claude-plan` | Claude Code con la sesión iniciada por el usuario (`claude auth login`) |
 | `chatgpt-plan` | Codex con la sesión iniciada por el usuario (`codex login`) |
 | `claude-key` | `ANTHROPIC_API_KEY` |

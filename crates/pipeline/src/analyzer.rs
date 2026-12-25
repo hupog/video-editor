@@ -15,12 +15,12 @@ const BREATH: TimeCode = TimeCode::from_millis(160);
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 
 pub struct LocalAnalyzer {
-    model: PathBuf,
+    model: Option<PathBuf>,
     transcriber: Mutex<Option<Arc<Transcriber>>>,
 }
 
 impl LocalAnalyzer {
-    pub const fn new(model: PathBuf) -> Self {
+    pub const fn new(model: Option<PathBuf>) -> Self {
         Self {
             model,
             transcriber: Mutex::new(None),
@@ -35,7 +35,8 @@ impl LocalAnalyzer {
         if let Some(transcriber) = &*loaded {
             return Ok(Arc::clone(transcriber));
         }
-        let transcriber = Arc::new(Transcriber::load(&self.model)?);
+        let model = self.model.as_deref().filter(|model| model.is_file());
+        let transcriber = Arc::new(Transcriber::load(model.ok_or(MediaError::NoSpeechModel)?)?);
         *loaded = Some(Arc::clone(&transcriber));
         Ok(transcriber)
     }

@@ -4,6 +4,7 @@ use anthropic::types::beta::messages::{
     BetaMessage, BetaMessageParam, BetaOutputConfig, BetaStopReason, BetaTool, BetaToolInputSchema,
     BetaToolResultBlockParam, MessageCreateParams,
 };
+use anthropic::types::models::ModelListParams;
 use anthropic::{ApiErrorKind, CallError, Client};
 use async_trait::async_trait;
 use domain::{AiError, AiProvider, AssistantTurn, ChatMessage, ChatRequest, ToolCall, Usage};
@@ -24,6 +25,16 @@ impl Claude {
     pub fn from_env(model: String) -> Result<Self, AiError> {
         let client = Client::from_env().map_err(|_| AiError::Unauthorized)?;
         Ok(Self::new(client, model))
+    }
+
+    pub async fn available() -> Result<Vec<String>, AiError> {
+        let client = Client::from_env().map_err(|_| AiError::Unauthorized)?;
+        let page = client
+            .models()
+            .list(ModelListParams::new())
+            .await
+            .map_err(|error| failure(&error))?;
+        Ok(page.data.into_iter().map(|model| model.id).collect())
     }
 
     fn params(&self, request: &ChatRequest) -> Result<MessageCreateParams, AiError> {

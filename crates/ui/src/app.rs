@@ -3,9 +3,10 @@ use crate::assistants::{self, Assistants};
 use crate::editor::{self, Editor};
 use crate::keys::{Shortcut, shortcut};
 use crate::profile::{self, Profile};
+use crate::setup::{self, Form, SharedSetup};
 use crate::style;
 use crate::texts::Language;
-use contracts::{EditorialProfileDto, ProjectSummary, Result};
+use contracts::{EditorialProfileDto, ProjectSummary, Result, SetupDto};
 use iced::widget::{
     Column, button, column, container, opaque, row, scrollable, stack, text, text_input,
 };
@@ -31,6 +32,7 @@ enum Message {
     AssistantsClosed,
     Profile(profile::Message),
     ProfileSaved(Result<()>),
+    Setup(setup::Message),
     LanguageChanged,
     Frame,
     Resized(Size),
@@ -43,11 +45,14 @@ enum Tab {
     #[default]
     Profile,
     Assistants,
+    Setup,
 }
 
 struct App {
     services: SharedServices,
     surface: Arc<dyn VideoSurface>,
+    setup: SharedSetup,
+    form: Form,
     language: Language,
     size: Size,
     projects: Vec<ProjectSummary>,
@@ -60,9 +65,19 @@ struct App {
     editor: Option<Editor>,
 }
 
-pub(crate) fn run(services: SharedServices, surface: Arc<dyn VideoSurface>) -> iced::Result {
+pub(crate) fn run(
+    services: SharedServices,
+    surface: Arc<dyn VideoSurface>,
+    setup: SharedSetup,
+) -> iced::Result {
     iced::application(
-        move || App::new(Arc::clone(&services), Arc::clone(&surface)),
+        move || {
+            App::new(
+                Arc::clone(&services),
+                Arc::clone(&surface),
+                Arc::clone(&setup),
+            )
+        },
         App::update,
         App::view,
     )
@@ -87,11 +102,18 @@ fn listen(event: Event, status: event::Status, _: window::Id) -> Option<Message>
 }
 
 impl App {
-    fn new(services: SharedServices, surface: Arc<dyn VideoSurface>) -> (Self, Task<Message>) {
+    fn new(
+        services: SharedServices,
+        surface: Arc<dyn VideoSurface>,
+        setup: SharedSetup,
+    ) -> (Self, Task<Message>) {
+        let form = Form::new(Arc::clone(&setup), false);
         let app = Self {
+            setup,
+            language: form.language(),
+            form,
             services,
             surface,
-            language: Language::default(),
             size: WINDOW,
             projects: Vec::new(),
             name: String::new(),
@@ -160,7 +182,11 @@ impl App {
             Message::Key(_) | Message::Dropped(_) if self.choosing_ai => {}
             Message::AssistantsClosed => self.choosing_ai = false,
             Message::TabChosen(tab) => self.tab = tab,
+            Message::Setup(message) => return self.form.update(message).map(Message::Setup),
             Message::Assistants(message) => {
+                if matches!(&message, assistants::Message::Loaded(Ok(chosen)) if chosen.is_off()) {
+                    self.tab = Tab::Assistants;
+                }
                 return self
                     .assistants
                     .update(&self.services, message)
@@ -210,7 +236,17 @@ impl App {
             | Message::ProfileSaved(Err(error)) => {
                 self.notice = Some(self.language.error(&error));
             }
-            Message::LanguageChanged => self.language = self.language.other(),
+            Message::LanguageChanged => {
+                self.language = self.language.other();
+                let chosen = SetupDto {
+                    language: self.language.into(),
+                    ..self.setup.current()
+                };
+                if let Err(error) = self.setup.save(chosen) {
+                    tracing::warn!(%error, "the language was not saved");
+                }
+                self.form = Form::new(Arc::clone(&self.setup), false);
+            }
         }
         Task::none()
     }
@@ -294,11 +330,13 @@ impl App {
                 self.language.pick("Ajustes de IA", "AI settings"),
                 Tab::Assistants
             ),
+            tab(self.language.pick("Ajustes", "Settings"), Tab::Setup),
         ]
         .spacing(6);
         let content = match self.tab {
             Tab::Profile => self.profile.view(self.language).map(Message::Profile),
             Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
+            Tab::Setup => self.form.view().map(Message::Setup),
         };
         container(column![tabs, content].spacing(16))
             .padding(16)

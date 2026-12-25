@@ -3,10 +3,11 @@
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipDto, ClipEdge,
-    ClipKind, EventStream, ExportService, IntegrationEvent, JobId, JobOutcome, JobService,
-    JobState, LookDto, MediaLibraryService, PlaceMode, ProjectService, ServiceError,
-    SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
+    BriefDto, ClipDto, ClipEdge, ClipKind, EventStream, ExportService, IntegrationEvent, JobId,
+    JobOutcome, JobService, JobState, LookDto, MediaLibraryService, PlaceMode, ProjectService,
+    ServiceError, SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType,
+    TrimStyle,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage,
@@ -161,13 +162,6 @@ struct Scripted(Arc<Script>);
 
 #[async_trait]
 impl AiConnections for Scripted {
-    fn default_choice(&self) -> Option<ModelChoice> {
-        Some(ModelChoice {
-            connection: Connection::Local,
-            model: "script".into(),
-        })
-    }
-
     fn connect(&self, _: &ModelChoice) -> Result<Arc<dyn AiProvider>, AiError> {
         Ok(self.0.clone())
     }
@@ -202,6 +196,15 @@ async fn setup(assistant: Arc<Script>) -> Setup {
     let source = folder.path().join("talk.mp4");
     std::fs::write(&source, b"media").unwrap();
     let core = core_at(&folder, assistant);
+    let model = AiModelDto {
+        connection: AiConnectionDto::Local,
+        model: "script".into(),
+    };
+    let chosen = AiSettingsDto {
+        drafts: Some(model.clone()),
+        changes: Some(model),
+    };
+    core.save_ai_settings(chosen).await.unwrap();
     let project = core.create("Demo".into()).await.unwrap().id;
     let path = source.to_string_lossy().into_owned();
     let job = core.import(project, vec![path]).await.unwrap();

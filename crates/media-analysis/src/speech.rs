@@ -19,16 +19,38 @@ fn failed(context: &'static str) -> impl Fn(WhisperError) -> MediaError {
     }
 }
 
+fn preset(model: &Path) -> Option<DtwModelPreset> {
+    let name = model.file_name()?.to_string_lossy().to_lowercase();
+    let presets = [
+        ("large-v3-turbo", DtwModelPreset::LargeV3Turbo),
+        ("large-v3", DtwModelPreset::LargeV3),
+        ("large-v2", DtwModelPreset::LargeV2),
+        ("large-v1", DtwModelPreset::LargeV1),
+        ("medium.en", DtwModelPreset::MediumEn),
+        ("medium", DtwModelPreset::Medium),
+        ("small.en", DtwModelPreset::SmallEn),
+        ("small", DtwModelPreset::Small),
+        ("base.en", DtwModelPreset::BaseEn),
+        ("base", DtwModelPreset::Base),
+        ("tiny.en", DtwModelPreset::TinyEn),
+        ("tiny", DtwModelPreset::Tiny),
+    ];
+    presets
+        .into_iter()
+        .find(|(known, _)| name.contains(known))
+        .map(|(_, preset)| preset)
+}
+
 impl Transcriber {
     pub fn load(model: &Path) -> Result<Self, MediaError> {
         whisper_rs::install_logging_hooks();
         let mut parameters = WhisperContextParameters::default();
-        parameters.dtw_parameters(DtwParameters {
-            mode: DtwMode::ModelPreset {
-                model_preset: DtwModelPreset::LargeV3Turbo,
-            },
-            ..DtwParameters::default()
-        });
+        if let Some(model_preset) = preset(model) {
+            parameters.dtw_parameters(DtwParameters {
+                mode: DtwMode::ModelPreset { model_preset },
+                ..DtwParameters::default()
+            });
+        }
         let context = WhisperContext::new_with_params(model, parameters)
             .map_err(failed("load the speech model"))?;
         Ok(Self {
