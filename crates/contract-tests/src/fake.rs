@@ -244,6 +244,10 @@ impl TimelineService for FakeServices {
         self.snapshot(project).await
     }
 
+    async fn create_multicam(&self, project: Uuid, _: Vec<Uuid>) -> Result<JobId> {
+        self.known(project).map(|_| self.job)
+    }
+
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {
         let state = self.known(project)?;
         let known = |id: &Uuid| {

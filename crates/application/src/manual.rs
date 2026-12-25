@@ -1,10 +1,12 @@
 use crate::captions;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
+use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, LookDto, LookProperty, MaskShapeDto, PlaceMode,
-    Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, MaskShapeDto,
+    PlaceMode, Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle,
+    VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
@@ -123,19 +125,7 @@ pub(crate) fn commands(
             return Ok(change_format(timeline, assets, format));
         }
         TimelineCommandDto::SetKeyframe { clip, keyframe } => {
-            let (_, found) = find(timeline, clip)?;
-            let at = time(keyframe.at_ticks);
-            if at < TimeCode::ZERO || at > found.duration {
-                return Err(invalid("the keyframe is outside the clip"));
-            }
-            let keyframe_added = Keyframe {
-                at,
-                value: keyframe.value,
-                easing: easing(keyframe.curve),
-            };
-            animate(found, keyframe.property, |animated| {
-                animated.with_keyframe(keyframe_added)
-            })
+            set_keyframe(find(timeline, clip)?.1, keyframe)?
         }
         TimelineCommandDto::RemoveKeyframe {
             clip,
@@ -150,6 +140,9 @@ pub(crate) fn commands(
             speed: speed(percent)?,
             ripple: true,
         },
+        TimelineCommandDto::SwitchAngle { track, at_ticks } => {
+            return multicam::switch(timeline, assets, track, time(at_ticks));
+        }
         other => simple(other),
     };
     Ok(vec![single])
@@ -494,7 +487,7 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
     let main = main_track(timeline).map_or(&[][..], |track| &track.clips);
     let created: Vec<_> = main
         .iter()
-        .filter(|clip| !clip.disabled)
+        .filter(|clip| !clip.disabled || multicam::is_covered(timeline, clip))
         .flat_map(|clip| spoken_captions(transcripts, clip, &style))
         .collect();
     let voices: Vec<_> = voice_clips(timeline)
@@ -536,17 +529,23 @@ fn place_above(
     (at, duration): (TimeCode, TimeCode),
 ) -> Vec<EditCommand> {
     let placed = Clip::new(ClipId::generate(), at, duration, content);
-    let free = timeline
+    let upper: Vec<_> = timeline
         .tracks()
         .iter()
         .filter(|track| track.kind == TrackKind::Video && !track.state.locked)
         .skip(1)
-        .find(|track| {
-            track
-                .clips
-                .iter()
-                .all(|clip| clip.end() <= at || clip.start >= placed.end())
-        })
+        .collect();
+    let is_free = |track: &&&Track| {
+        track
+            .clips
+            .iter()
+            .all(|clip| clip.end() <= at || clip.start >= placed.end())
+    };
+    let free = upper
+        .iter()
+        .rev()
+        .take_while(is_free)
+        .last()
         .map(|track| track.id);
     let mut commands = Vec::new();
     let track = free.unwrap_or_else(|| {
@@ -787,6 +786,21 @@ const fn easing(curve: Curve) -> Easing {
         Curve::Smooth => Easing::Smooth,
         Curve::Hold => Easing::Hold,
     }
+}
+
+fn set_keyframe(clip: &Clip, keyframe: KeyframeDto) -> Result<EditCommand> {
+    let at = time(keyframe.at_ticks);
+    if at < TimeCode::ZERO || at > clip.duration {
+        return Err(invalid("the keyframe is outside the clip"));
+    }
+    let added = Keyframe {
+        at,
+        value: keyframe.value,
+        easing: easing(keyframe.curve),
+    };
+    Ok(animate(clip, keyframe.property, |animated| {
+        animated.with_keyframe(added)
+    }))
 }
 
 fn animate(

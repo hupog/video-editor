@@ -68,6 +68,7 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | I, O | entrada y salida en el visor de origen |
 | , . | insertar o sobrescribir en el cabezal el tramo del visor de origen |
 | M, D | marcador, activar o desactivar clip |
+| 1 a 9 | cámara que se ve desde el cabezal, en una multicámara |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
 
 Estos son los atajos habituales. Se cambian en la pestaña **Atajos** de la pantalla inicial.
@@ -84,6 +85,16 @@ El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz,
 
 ## Color
 El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y medidores de luz y color. Una capa de ajuste (clic derecho en la línea de tiempo) aplica todo eso a lo que tiene debajo. Los LUT se leen desde donde estén: si el archivo se mueve, el clip se ve sin él.
+
+## Multicámara
+Para una escena grabada a la vez con varias cámaras o móviles y, si se quiere, una grabadora de sonido:
+
+1. En **Medios**, pulsar **Multicámara** en cada grabación, en el orden en que se numerarán las cámaras, y después **Crear multicámara**. Se sincronizan por el sonido. Si alguna no coincide con las demás, no se crea nada y se indica cuál.
+2. Cada cámara queda en su pista, al final del montaje. Suena la grabadora o, si no hay, la primera cámara; los demás sonidos quedan en pistas silenciadas.
+3. Las teclas 1 a 9, o los botones bajo el visor, eligen qué cámara se ve desde el cabezal hasta el siguiente cambio. También durante la reproducción.
+4. Ctrl y arrastrar el borde de un clip mueve ese cambio en todas las pistas a la vez. Son clips normales: se cortan, se borran y se deshacen como los demás.
+
+Las grabaciones tienen que compartir al menos tres segundos de sonido. Por línea de comandos: `multicam <proyecto> <grabación> <grabación>…`.
 
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.

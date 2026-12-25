@@ -6,6 +6,7 @@ mod inspector;
 mod keys;
 mod menu;
 mod monitor;
+mod multicam;
 mod profile;
 mod scopes;
 mod setup;

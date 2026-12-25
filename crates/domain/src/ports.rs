@@ -94,6 +94,8 @@ pub enum MediaError {
     NoSpeechModel,
     #[error("this file is not supported: {0}")]
     Unsupported(String),
+    #[error("no shared sound: {0}")]
+    NoSharedSound(String),
     #[error("{context}")]
     Failed {
         context: String,
@@ -153,6 +155,15 @@ pub trait FaceFinder: Send + Sync {
         times: &[TimeCode],
         cancel: &CancelFlag,
     ) -> Result<Vec<Vec<Face>>, MediaError>;
+}
+
+pub trait SoundMatcher: Send + Sync {
+    fn offsets(
+        &self,
+        recordings: &[Asset],
+        cancel: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<Vec<TimeCode>, MediaError>;
 }
 
 pub trait MediaPreview: Send + Sync {

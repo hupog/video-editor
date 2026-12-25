@@ -513,6 +513,7 @@ dependencies = [
  "domain",
  "ebur128",
  "nnnoiseless",
+ "rustfft",
  "thiserror 2.0.24",
  "tracing",
 ]

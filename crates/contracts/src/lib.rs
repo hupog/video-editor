@@ -1,3 +1,4 @@
+mod angles;
 mod error;
 mod events;
 mod model;
@@ -5,6 +6,7 @@ mod services;
 mod voice;
 mod web;
 
+pub use angles::AngleDto;
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use model::*;

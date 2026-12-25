@@ -6,6 +6,7 @@ mod framing;
 mod jobs;
 mod manual;
 mod mapping;
+mod multicam;
 mod narration;
 mod script;
 

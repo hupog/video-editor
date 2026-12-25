@@ -4,6 +4,7 @@ use crate::inspector::{Inspected, Property, heading};
 use crate::keys::{Keys, Shortcut};
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
+use crate::multicam;
 use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
@@ -69,6 +70,10 @@ pub(crate) enum Message {
     SourceScrubbed(f64),
     Marked(Mark),
     PlaceSource(PlaceMode),
+    RecordingChosen(Uuid),
+    RecordingsCleared,
+    CreateMulticam,
+    CameraChosen(usize),
     PanelResized(ResizeEvent),
     AddTitle,
     AddTrack(TrackType),
@@ -205,6 +210,7 @@ pub(crate) struct Editor {
     clipboard: Option<String>,
     menu: Option<Menu>,
     source: Option<Source>,
+    recordings: Vec<Uuid>,
     viewer: Viewer,
     next_playhead: Option<i64>,
     panels: pane_grid::State<Panel>,
@@ -332,6 +338,7 @@ impl Editor {
             clipboard: None,
             menu: None,
             source: None,
+            recordings: Vec::new(),
             viewer: Viewer::Program,
             next_playhead: None,
             panels: panels(layout),
@@ -625,7 +632,7 @@ impl Editor {
     fn load_pictures(&mut self) -> Task<Message> {
         let wanted: HashSet<(Uuid, i64)> = self
             .clips()
-            .filter(|(track, _)| track.kind == TrackType::Video)
+            .filter(|(track, clip)| track.kind == TrackType::Video && !clip.disabled)
             .filter_map(|(_, clip)| match clip.kind {
                 ClipKind::Asset {
                     asset_id,
@@ -1026,9 +1033,27 @@ impl Editor {
                 }
             }
             Message::PlaceSource(mode) => return self.place_source(*mode),
+            Message::RecordingChosen(asset) => {
+                match self.recordings.iter().position(|chosen| chosen == asset) {
+                    Some(index) => drop(self.recordings.remove(index)),
+                    None => self.recordings.push(*asset),
+                }
+            }
+            Message::RecordingsCleared => self.recordings.clear(),
+            Message::CreateMulticam => return self.create_multicam(),
+            Message::CameraChosen(camera) => return self.shortcut(Shortcut::Camera(*camera)),
             _ => {}
         }
         Task::none()
+    }
+
+    fn create_multicam(&mut self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        let (id, recordings) = (self.project.id, std::mem::take(&mut self.recordings));
+        Task::perform(
+            async move { services.create_multicam(id, recordings).await },
+            Message::JobStarted,
+        )
     }
 
     fn export(&mut self, message: Message) -> Task<Message> {
@@ -1288,6 +1313,22 @@ impl Editor {
             } => {
                 self.notice = Some(voice::attached(without_captions.as_ref(), language));
                 Task::batch([self.load_assets(), self.reload()])
+            }
+
+            JobOutcome::MulticamCreated { cameras } => {
+                let ready = if cameras > 1 {
+                    language.pick(
+                        "Cámaras sincronizadas al final del montaje. Pulsa 1, 2, 3… para elegir cuál se ve.",
+                        "Cameras aligned at the end of the timeline. Press 1, 2, 3… to choose which one is shown.",
+                    )
+                } else {
+                    language.pick(
+                        "Vídeo y sonido sincronizados al final del montaje.",
+                        "Picture and sound aligned at the end of the timeline.",
+                    )
+                };
+                self.notice = Some(ready.into());
+                self.reload()
             }
             JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
@@ -1600,6 +1641,10 @@ impl Editor {
                     disabled: enabled,
                 })
             }
+            Shortcut::Camera(camera) if !self.watching_source() => self
+                .timeline
+                .as_ref()
+                .and_then(|timeline| multicam::switch(timeline, at_ticks, camera)),
             _ => None,
         };
         command.map_or_else(Task::none, |command| self.apply(vec![command]))
@@ -1804,7 +1849,12 @@ impl Editor {
                                 Message::Place(asset.id, PlaceMode::Overwrite)
                             ),
                         ]
-                        .spacing(4),
+                        .push(asset.has_audio.then(|| {
+                            multicam::choose(&self.recordings, &self.assets, asset, language)
+                        }))
+                        .spacing(4)
+                        .wrap()
+                        .vertical_spacing(4),
                     ]
                     .spacing(4),
                 ]
@@ -1832,6 +1882,7 @@ impl Editor {
             ]
             .spacing(6)
             .align_y(Center),
+            multicam::chosen(self.recordings.len(), language),
             scrollable(list).height(Fill),
         ]
         .spacing(10)
@@ -1913,6 +1964,14 @@ impl Editor {
         .padding(8);
         if let Some(source) = source {
             content = content.push(source.controls(language));
+        } else if let Some(timeline) = shown {
+            content = content.push(multicam::panel(
+                timeline,
+                self.playhead,
+                &self.names,
+                &self.thumbnails,
+                language,
+            ));
         }
         container(content.push(transport))
             .width(Fill)

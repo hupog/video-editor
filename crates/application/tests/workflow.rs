@@ -19,8 +19,8 @@ use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
     ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder, LightCopies,
     MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice,
-    PlaybackEngine, PlaybackState, Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript,
-    TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+    PlaybackEngine, PlaybackState, SoundMatcher, Thumbnail, TimeCode, TimeRange, Timeline,
+    ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -55,8 +55,13 @@ impl MediaProbe for FakeMedia {
         }
         let is_large = path.ends_with("large.mp4");
         let (width, height) = if is_large { (3840, 2160) } else { (1920, 1080) };
+        let is_sound = path.extension().is_some_and(|extension| extension == "wav");
         Ok(MediaInfo {
-            kind: MediaKind::Video,
+            kind: if is_sound {
+                MediaKind::Audio
+            } else {
+                MediaKind::Video
+            },
             duration: Some(TimeCode::from_millis(60_000)),
             width,
             height,
@@ -141,6 +146,26 @@ impl FaceFinder for FakeMedia {
             width: 0.1,
         };
         Ok(vec![vec![face]; times.len()])
+    }
+}
+
+impl SoundMatcher for FakeMedia {
+    fn offsets(
+        &self,
+        recordings: &[Asset],
+        _: &CancelFlag,
+        _: &dyn Fn(f32),
+    ) -> Result<Vec<TimeCode>, MediaError> {
+        recordings
+            .iter()
+            .map(|asset| {
+                let name = asset.path.file_stem().unwrap().to_string_lossy();
+                let started = name.rsplit('-').next().unwrap().parse();
+                started
+                    .map(TimeCode::from_millis)
+                    .map_err(|_| MediaError::NoSharedSound(name.into_owned()))
+            })
+            .collect()
     }
 }
 
@@ -281,6 +306,7 @@ fn core_with(
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
         faces: Arc::new(FakeMedia),
+        sounds: Arc::new(FakeMedia),
         player,
         dictation: Arc::new(FakeMedia),
         light_copies: folder.path().join("light-copies"),
@@ -1301,4 +1327,213 @@ async fn only_large_videos_get_one_light_copy_for_the_preview() {
     assert_eq!(*writer.0.lock().unwrap(), [(1280, 720, 1)]);
     assert_eq!(player.1.load(Ordering::Relaxed), 1);
     assert_eq!(core.prepare_preview(project, large).await.unwrap(), None);
+}
+
+async fn import(setup: &Setup, names: &[&str]) -> Vec<Uuid> {
+    let paths = names
+        .iter()
+        .map(|name| {
+            let path = setup.folder.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            path.to_string_lossy().into_owned()
+        })
+        .collect();
+    let job = setup.core.import(setup.project, paths).await.unwrap();
+    match finish(&setup.core, job).await {
+        JobState::Succeeded {
+            outcome: JobOutcome::AssetsImported { assets },
+        } => assets,
+        state => panic!("the import must succeed: {state:?}"),
+    }
+}
+
+async fn multicam(setup: &Setup, names: &[&str]) -> Arc<TimelineDto> {
+    let assets = import(setup, names).await;
+    let job = setup.core.create_multicam(setup.project, assets).await;
+    let state = finish(&setup.core, job.unwrap()).await;
+    assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
+    setup.core.snapshot(setup.project).await.unwrap()
+}
+
+fn seen(timeline: &TimelineDto) -> Vec<(i64, usize)> {
+    let mut found: Vec<(i64, usize)> = Vec::new();
+    for second in 0..timeline.duration_ticks / contracts::TICKS_PER_SECOND {
+        let at = second * contracts::TICKS_PER_SECOND;
+        let pictures = timeline
+            .tracks
+            .iter()
+            .filter(|track| track.kind == TrackType::Video);
+        let is_seen = |clip: &ClipDto| !clip.disabled && clip.contains(at);
+        let shown: Vec<_> = pictures
+            .zip(1..)
+            .filter(|(track, _)| track.clips.iter().any(is_seen))
+            .map(|(_, number)| number)
+            .collect();
+        assert_eq!(shown.len(), 1, "one camera is seen at second {second}");
+        if found.last().is_none_or(|last| last.1 != shown[0]) {
+            found.push((second, shown[0]));
+        }
+    }
+    found
+}
+
+fn angle(timeline: &TimelineDto, number: usize, at_ticks: i64) -> TimelineCommandDto {
+    TimelineCommandDto::SwitchAngle {
+        track: timeline.angles_at(at_ticks)[number - 1].track,
+        at_ticks,
+    }
+}
+
+#[tokio::test]
+async fn cameras_are_aligned_with_one_sound_in_a_single_step() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let names = ["cam-2010.mp4", "cam-0.mp4", "sound-1000.wav"];
+    let created = multicam(&setup, &names).await;
+    assert_eq!(seen(&created), [(0, 2), (3, 1)]);
+    for clip in clips(&created, TrackType::Video) {
+        let ClipKind::Asset {
+            source_start_ticks, ..
+        } = clip.kind
+        else {
+            panic!("a camera plays media");
+        };
+        let started = clip.start_ticks - source_start_ticks;
+        assert!([0, 201 * second / 100].contains(&started), "{started}");
+        assert_eq!(clip.start_ticks % created.frame_ticks, 0);
+    }
+    let heard: Vec<_> = created
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackType::Audio && !track.muted)
+        .collect();
+    assert_eq!(heard.len(), 1);
+    let heard = &heard[0].clips;
+    assert_eq!(heard[0].start_ticks, 0);
+    let end = heard.last().unwrap().start_ticks + heard.last().unwrap().duration_ticks;
+    assert_eq!(end, created.duration_ticks);
+    assert!(
+        heard
+            .windows(2)
+            .all(|pair| pair[0].start_ticks + pair[0].duration_ticks == pair[1].start_ticks)
+    );
+    let undone = setup.core.undo(setup.project).await.unwrap();
+    assert_eq!(undone.tracks, []);
+}
+
+#[tokio::test]
+async fn an_angle_is_seen_until_the_next_switch_and_its_cut_can_be_moved() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let (core, project) = (&setup.core, setup.project);
+    let second = contracts::TICKS_PER_SECOND;
+    let names = ["cam-0.mp4", "other-0.mp4", "third-0.mp4"];
+    let created = multicam(&setup, &names).await;
+    let mut current = Arc::clone(&created);
+    for (number, at) in [(2, 10), (3, 20), (1, 5), (3, 12)] {
+        let command = angle(&current, number, at * second + second / 100);
+        current = core
+            .apply(project, current.revision, vec![command])
+            .await
+            .unwrap();
+    }
+    assert_eq!(seen(&current), [(0, 1), (10, 2), (12, 3)]);
+    let again = angle(&current, 3, 13 * second);
+    let same = core.apply(project, current.revision, vec![again]).await;
+    assert_eq!(same.unwrap().revision, current.revision);
+
+    let right = current.angles_at(12 * second)[1].clip.unwrap().id;
+    let roll = TimelineCommandDto::Trim {
+        clip: right,
+        edge: ClipEdge::Start,
+        delta_ticks: 3 * second,
+        style: TrimStyle::Roll,
+    };
+    let rolled = core.apply(project, current.revision, vec![roll]).await;
+    let rolled = rolled.unwrap();
+    assert_eq!(seen(&rolled), [(0, 1), (10, 2), (15, 3)]);
+    assert_eq!(rolled.duration_ticks, created.duration_ticks);
+
+    let removed = TimelineCommandDto::RemoveClips {
+        clips: vec![rolled.angles_at(11 * second)[0].clip.unwrap().id],
+        ripple: true,
+    };
+    let shorter = core.apply(project, rolled.revision, vec![removed]).await;
+    let shorter = shorter.unwrap();
+    assert_eq!(seen(&shorter), [(0, 1), (10, 3)]);
+    assert_eq!(shorter.duration_ticks, 55 * second);
+
+    let mut undone = shorter;
+    for _ in 0..5 {
+        undone = core.undo(project).await.unwrap();
+    }
+    assert_eq!(undone.tracks, created.tracks);
+}
+
+#[tokio::test]
+async fn a_second_multicam_reuses_the_tracks_after_the_first() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let first = multicam(&setup, &["cam-0.mp4", "other-0.mp4"]).await;
+    let both = multicam(&setup, &["new-0.mp4", "extra-3000.mp4"]).await;
+    assert_eq!(both.tracks.len(), first.tracks.len());
+    assert_eq!(both.duration_ticks, first.duration_ticks + 63 * second);
+    assert_eq!(both.angles_at(61 * second), [], "only one camera records");
+    assert_eq!(both.angles_at(64 * second).len(), 2);
+    let missing = TimelineCommandDto::SwitchAngle {
+        track: both.angles_at(64 * second)[1].track,
+        at_ticks: 61 * second,
+    };
+    let refused = setup
+        .core
+        .apply(setup.project, both.revision, vec![missing])
+        .await;
+    assert!(matches!(refused, Err(ServiceError::Invalid { .. })));
+}
+
+#[tokio::test]
+async fn recordings_without_a_shared_sound_are_refused_by_name() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let assets = import(&setup, &["cam-0.mp4", "party.mp4"]).await;
+    let alone = setup.core.create_multicam(setup.project, vec![assets[0]]);
+    assert!(matches!(alone.await, Err(ServiceError::Invalid { .. })));
+    let job = setup.core.create_multicam(setup.project, assets).await;
+    let state = finish(&setup.core, job.unwrap()).await;
+    assert!(matches!(
+        state,
+        JobState::Failed { error: ServiceError::Invalid { reason } } if reason.contains("party")
+    ));
+    let timeline = setup.core.snapshot(setup.project).await.unwrap();
+    assert_eq!(timeline.revision, 0);
+}
+
+#[tokio::test]
+async fn captions_and_titles_work_over_every_angle() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let (core, project) = (&setup.core, setup.project);
+    let second = contracts::TICKS_PER_SECOND;
+    let assets = import(&setup, &["cam-0.mp4", "late-9000.mp4", "third-0.mp4"]).await;
+    let analysis = core.analyze(project, assets[0]).await.unwrap();
+    finish(core, analysis).await;
+    let job = core.create_multicam(project, assets).await.unwrap();
+    finish(core, job).await;
+    let created = core.snapshot(project).await.unwrap();
+    let commands = vec![
+        angle(&created, 3, 0),
+        TimelineCommandDto::CreateCaptions,
+        TimelineCommandDto::PlaceTitle {
+            text: "Hola".into(),
+            at_ticks: 0,
+            duration_ticks: second,
+        },
+    ];
+    let edited = core.apply(project, created.revision, commands).await;
+    let edited = edited.unwrap();
+    let captions = clips(&edited, TrackType::Caption);
+    assert!(matches!(captions[0].kind, ClipKind::Caption { .. }));
+    let top = edited
+        .tracks
+        .iter()
+        .rfind(|track| track.kind == TrackType::Video)
+        .unwrap();
+    assert!(matches!(top.clips[0].kind, ClipKind::Title { .. }));
 }

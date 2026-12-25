@@ -211,6 +211,16 @@ impl FrameRate {
         self.time_of_frame(self.nearest_frame(time))
     }
 
+    pub fn frame_start(&self, time: TimeCode) -> TimeCode {
+        let nearest = self.nearest_frame(time);
+        let start = self.time_of_frame(nearest);
+        if start > time {
+            self.time_of_frame(nearest - 1)
+        } else {
+            start
+        }
+    }
+
     pub fn frame_duration(&self) -> TimeCode {
         self.time_of_frame(1)
     }
@@ -248,6 +258,9 @@ mod tests {
         assert_eq!(rate.nearest_frame(TimeCode::from_millis(49)), 1);
         assert_eq!(rate.nearest_frame(TimeCode::from_millis(51)), 2);
         assert_eq!(rate.nearest_frame(TimeCode::from_millis(-49)), -1);
+        let third = rate.time_of_frame(3);
+        assert_eq!(rate.frame_start(TimeCode::from_millis(133)), third);
+        assert_eq!(rate.frame_start(third), third);
     }
 
     #[test]

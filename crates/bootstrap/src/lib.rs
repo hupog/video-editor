@@ -7,7 +7,9 @@ use ai_providers::Connections;
 use application::Ports;
 use domain::{PlaybackEngine, StorageError};
 use media_io::Probe;
-use pipeline::{GpuExporter, LocalAnalyzer, LocalDictation, LocalFaces, Player, Preview};
+use pipeline::{
+    GpuExporter, LocalAnalyzer, LocalDictation, LocalFaces, LocalSounds, Player, Preview,
+};
 use std::sync::Arc;
 use storage::SqliteRepository;
 use thiserror::Error;
@@ -48,6 +50,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         ai: Arc::new(Connections::new(config.ollama_url.clone())),
         preview: Arc::new(Preview),
         faces: Arc::new(LocalFaces::default()),
+        sounds: Arc::new(LocalSounds),
         player,
         light_copies: config.data_dir.join("light-copies"),
         web: Arc::new(Library::new(WEB_AGENT)),
