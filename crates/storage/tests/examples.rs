@@ -41,7 +41,7 @@ fn examples_survive_a_restart_and_can_be_replaced_and_forgotten() {
 }
 
 #[test]
-fn a_database_from_before_the_examples_keeps_its_data() {
+fn a_database_from_before_the_examples_keeps_its_data_and_asks_for_consent() {
     let folder = tempfile::TempDir::new().unwrap();
     let path = folder.path().join("projects.sqlite");
     let old = Connection::open(&path).unwrap();
@@ -50,15 +50,19 @@ fn a_database_from_before_the_examples_keeps_its_data() {
     old.execute_batch(
         r#"INSERT INTO setting (name, value)
            VALUES ('cloud_consent', '{"schema_version":1,"data":true}');
+           INSERT INTO project (id, name, timeline)
+           VALUES ('00000000-0000-0000-0000-000000000001', 'Demo', '');
            PRAGMA user_version = 1;"#,
     )
     .unwrap();
     drop(old);
     for round in 0..2 {
         let opened = SqliteRepository::open(&path).unwrap();
-        assert!(opened.cloud_consent().unwrap());
+        assert_eq!(opened.list().unwrap()[0].name, "Demo");
+        assert_eq!(opened.cloud_consent().unwrap(), round > 0);
         assert_eq!(opened.examples().unwrap().len(), round);
         opened.save_example(&example("new")).unwrap();
+        opened.set_cloud_consent(true).unwrap();
     }
 }
 
