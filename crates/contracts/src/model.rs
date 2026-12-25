@@ -1,4 +1,5 @@
 use crate::error::ServiceError;
+use crate::examples::ExampleChoiceDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
@@ -52,6 +53,8 @@ pub struct BriefDto {
     pub text: String,
     pub min_seconds: u32,
     pub max_seconds: u32,
+    #[serde(default)]
+    pub example: ExampleChoiceDto,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,6 +719,7 @@ pub enum JobKind {
     Script,
     Voice,
     Multicam,
+    Example,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -746,6 +750,9 @@ pub enum JobOutcome {
     },
     MulticamCreated {
         cameras: usize,
+    },
+    ExampleAdded {
+        id: Uuid,
     },
 }
 

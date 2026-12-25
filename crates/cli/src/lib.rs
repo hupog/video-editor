@@ -1,14 +1,16 @@
+mod examples;
 mod messages;
 mod web;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
-    EditorialProfileDto, ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService,
-    JobState, LanguageDto, MediaLibraryService, ProjectService, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, VoiceService,
-    WebMediaService,
+    EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
+    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
+    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
+    TimelineService, VoiceService, WebMediaService,
 };
+pub use examples::ExampleAction;
 use futures_util::StreamExt;
 use std::io::Write;
 use std::time::Instant;
@@ -26,6 +28,7 @@ pub trait Services:
     + SettingsService
     + WebMediaService
     + VoiceService
+    + ExampleService
 {
 }
 
@@ -40,6 +43,7 @@ impl<T> Services for T where
         + SettingsService
         + WebMediaService
         + VoiceService
+        + ExampleService
 {
 }
 
@@ -68,6 +72,17 @@ pub struct Brief {
     pub brief: String,
     #[command(flatten)]
     pub limits: Limits,
+    #[command(flatten)]
+    pub example: Model,
+}
+
+#[derive(Clone, Copy, Debug, Default, Args)]
+#[group(multiple = false)]
+pub struct Model {
+    #[arg(long, help = "Hazlo como este ejemplo («examples list»)")]
+    pub like: Option<Uuid>,
+    #[arg(long, help = "No usa tus vídeos parecidos como ejemplo")]
+    pub no_examples: bool,
 }
 
 #[derive(Clone, Copy, Debug, Args)]
@@ -84,6 +99,11 @@ impl From<Brief> for BriefDto {
             text: brief.brief,
             min_seconds: brief.limits.min,
             max_seconds: brief.limits.max,
+            example: match (brief.example.like, brief.example.no_examples) {
+                (Some(example), _) => ExampleChoiceDto::Like(example),
+                (None, true) => ExampleChoiceDto::None,
+                (None, false) => ExampleChoiceDto::Similar,
+            },
         }
     }
 }
@@ -249,7 +269,14 @@ pub enum Command {
         #[command(subcommand)]
         action: AiAction,
     },
-    #[command(about = "Permite o prohíbe enviar texto y miniaturas a la nube")]
+    #[command(about = "Gestiona los vídeos que sirven de ejemplo a la IA")]
+    Examples {
+        #[command(subcommand)]
+        action: ExampleAction,
+    },
+    #[command(
+        about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
+    )]
     Consent {
         #[arg(value_parser = clap::value_parser!(bool), action = clap::ArgAction::Set)]
         allow: bool,
@@ -284,15 +311,7 @@ pub async fn run<S: Services>(
             finish(services, job, "Borrador", out).await?;
             show(&*services.snapshot(project).await?, out)?;
         }
-        Command::Preview { project, brief } => {
-            let brief = brief.into();
-            let request = AiRequestDto::Draft { brief };
-            writeln!(
-                out,
-                "{}",
-                services.preview_outbound(project, request).await?
-            )?;
-        }
+        Command::Preview { project, brief } => preview(services, project, brief, out).await?,
         Command::Refine { project, request } => {
             let job = services.refine(project, request).await?;
             finish(services, job, "Cambio", out).await?;
@@ -356,8 +375,23 @@ pub async fn run<S: Services>(
         } => web::add(services, project, number, search, out).await?,
         Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
+        Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
+    Ok(())
+}
+
+async fn preview<S: Services>(
+    services: &S,
+    project: Uuid,
+    brief: Brief,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let request = AiRequestDto::Draft {
+        brief: brief.into(),
+    };
+    let sent = services.preview_outbound(project, request).await?;
+    writeln!(out, "{sent}")?;
     Ok(())
 }
 
@@ -442,7 +476,11 @@ async fn script<S: Services>(
     limits: Limits,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
-    let brief = Brief { brief, limits };
+    let brief = Brief {
+        brief,
+        limits,
+        example: Model::default(),
+    };
     let job = services.write_script(project, brief.into()).await?;
     if let JobOutcome::ScriptWritten { voice } = finish(services, job, "Guion", out).await? {
         let prompt = voice.prompt(LanguageDto::Spanish);

@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[path = "workflow/examples.rs"]
+mod examples;
 #[path = "workflow/voice.rs"]
 mod voice;
 #[path = "workflow/web.rs"]
@@ -10,10 +12,11 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
     BriefDto, CaptionLook, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream,
-    ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
-    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, MediaLibraryService,
-    PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService, TextStyleDto,
-    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle, VolumeDto,
+    ExampleChoiceDto, ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome,
+    JobService, JobState, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto,
+    MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService,
+    TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    VolumeDto,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -81,7 +84,8 @@ impl MediaAnalyzer for FakeMedia {
         progress: &dyn Fn(f32),
     ) -> Result<Analysis, MediaError> {
         progress(0.5);
-        if asset.path.ends_with("unheard.wav") {
+        let is_mute = asset.path.ends_with("unheard.mp4") && asset.info.has_audio;
+        if is_mute || asset.path.ends_with("unheard.wav") {
             return Err(MediaError::NoSpeechModel);
         }
         let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(5000)).unwrap();
@@ -90,7 +94,14 @@ impl MediaAnalyzer for FakeMedia {
         } else {
             "Hola"
         };
+        let finished = ["finished.mp4", "unheard.mp4"];
+        let scene_cuts = if finished.iter().any(|name| asset.path.ends_with(name)) {
+            vec![TimeCode::from_millis(20_000), TimeCode::from_millis(40_000)]
+        } else {
+            Vec::new()
+        };
         Ok(Analysis {
+            scene_cuts,
             transcript: Transcript {
                 language: "es".into(),
                 segments: vec![TranscriptSegment {
@@ -309,7 +320,8 @@ fn core_seeing(
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
     Core::new(Ports {
         projects: storage.clone(),
-        settings: storage,
+        settings: storage.clone(),
+        examples: storage,
         probe: Arc::new(FakeMedia),
         analyzer: Arc::new(FakeMedia),
         exporter,
@@ -387,6 +399,7 @@ fn brief() -> BriefDto {
         text: "Un vídeo de prueba".into(),
         min_seconds: 3,
         max_seconds: 6,
+        example: ExampleChoiceDto::Similar,
     }
 }
 
@@ -809,6 +822,7 @@ async fn each_task_uses_the_assistant_chosen_for_it() {
         text: "Demo".into(),
         min_seconds: 1,
         max_seconds: 5,
+        example: ExampleChoiceDto::None,
     };
     assert_eq!(
         setup.core.generate_draft(setup.project, brief).await,

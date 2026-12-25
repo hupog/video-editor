@@ -1,5 +1,6 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
+use crate::examples::{self, Examples};
 use crate::inspector::{Inspected, Property, heading};
 use crate::keys::{Keys, Shortcut};
 use crate::menu::{Choice, Context, Menu};
@@ -111,6 +112,7 @@ pub(crate) enum Message {
     TimelineScrolled(f32),
     Web(web::Event),
     Voice(voice::Message),
+    Examples(examples::Message),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +245,7 @@ pub(crate) struct Editor {
     web: web::Search,
     duty: Option<&'static str>,
     voice: Voice,
+    examples: Examples,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -371,12 +374,14 @@ impl Editor {
             web: web::Search::default(),
             duty: None,
             voice: Voice::default(),
+            examples: Examples::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let voice = Voice::load(&editor.services, id).map(Message::Voice);
-        let task = Task::batch([load, editor.load_assets(), voice]);
+        let examples = Examples::load(&editor.services).map(Message::Examples);
+        let task = Task::batch([load, editor.load_assets(), voice, examples]);
         (editor, task)
     }
 
@@ -1134,6 +1139,10 @@ impl Editor {
             Message::AddTrack(kind) => {
                 return self.apply(vec![TimelineCommandDto::AddTrack { kind }]);
             }
+            Message::Examples(message) => {
+                let changed = self.examples.update(&self.services, message);
+                return changed.map(Message::Examples);
+            }
             Message::BriefTyped(value) => self.brief = value,
             Message::MinimumChosen(value) => {
                 self.limits = (value, self.limits.1.max(value + 5));
@@ -1254,6 +1263,7 @@ impl Editor {
             text: self.brief.clone(),
             min_seconds: self.limits.0,
             max_seconds: self.limits.1,
+            example: self.examples.choice(),
         }
     }
 
@@ -1306,7 +1316,7 @@ impl Editor {
                 }
                 Task::batch(tasks)
             }
-            JobOutcome::PreviewPrepared { .. } => Task::none(),
+            JobOutcome::PreviewPrepared { .. } | JobOutcome::ExampleAdded { .. } => Task::none(),
             JobOutcome::AssetAnalyzed { .. } => self.load_assets(),
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);
@@ -1341,7 +1351,8 @@ impl Editor {
             JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
                 self.notice = Some(format!("{label} {}", paths.join(" · ")));
-                self.credits(web::Event::Exported)
+                let examples = Examples::load(&self.services).map(Message::Examples);
+                Task::batch([self.credits(web::Event::Exported), examples])
             }
         }
     }
@@ -2034,6 +2045,7 @@ impl Editor {
                 self.limits.1,
                 Message::MaximumChosen
             ),
+            self.examples.picker(language).map(Message::Examples),
             action(
                 language.pick("Generar borrador", "Generate draft"),
                 ready.then_some(Message::Generate)
@@ -2178,8 +2190,8 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
     column![
         heading(language.pick("Antes de enviar", "Before sending")),
         text(language.pick(
-            "Este texto saldrá de tu equipo hacia la IA en la nube. No se envían vídeos.",
-            "This text will leave your computer for the cloud assistant. No video is sent.",
+            "Este texto saldrá de tu equipo hacia la IA en la nube. No se envían vídeos, imágenes ni sonido. El permiso vale también para los siguientes envíos.",
+            "This text will leave your computer for the cloud assistant. No video, picture or sound is sent. The permission also covers what you send later.",
         ))
         .size(13),
         scrollable(text(outbound).size(11).style(style::muted)).height(Fill),

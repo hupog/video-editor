@@ -1,8 +1,10 @@
+mod examples;
 mod voice;
 mod web;
 
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
+use crate::inspiration;
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
 use crate::mapping::{self, invalid};
@@ -12,19 +14,19 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
     AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, DictationService,
-    EditorialProfileDto, EventEnvelope, EventStream, ExportDto, ExportService, HabitDto,
-    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
-    PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService, ProjectSummary, Result,
-    SegmentDto, ServiceError, SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto,
-    TimelineDto, TimelineService,
+    EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto, ExportService,
+    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto,
+    MediaLibraryService, PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService,
+    ProjectSummary, Result, SegmentDto, ServiceError, SettingsService, TextStyleDto, ThumbnailDto,
+    TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    ClipId, Cube, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
-    HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, Origin,
-    PlaybackEngine, PlaybackState, Preference, Project, ProjectId, ProjectRepository, Revision,
-    SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline, Transform, VideoExporter,
-    WebLibrary,
+    ClipId, Cube, Dictation, DraftRecord, EditCommand, Example, ExampleRepository, ExportRequest,
+    FaceFinder, Habit, History, HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview,
+    MediaProbe, Origin, PlaybackEngine, PlaybackState, Preference, Project, ProjectId,
+    ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline,
+    Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -53,6 +55,7 @@ pub struct Ports {
     pub player: Option<Arc<dyn PlaybackEngine>>,
     pub dictation: Arc<dyn Dictation>,
     pub light_copies: PathBuf,
+    pub examples: Arc<dyn ExampleRepository>,
     pub web: Arc<dyn WebLibrary>,
     pub web_folder: PathBuf,
 }
@@ -431,18 +434,28 @@ impl Shared {
         Ok((drafting, revision))
     }
 
-    fn draft_message(&self, drafting: &Drafting, brief: &Brief) -> Result<String> {
+    fn draft_message(
+        &self,
+        drafting: &Drafting,
+        brief: &Brief,
+        examples: &[Example],
+        choice: ExampleChoiceDto,
+    ) -> Result<String> {
         let profile = self
             .ports
             .settings
             .profile()
             .map_err(mapping::storage("profile"))?;
-        let avoids_titles = self.active_habits()?.contains(&Habit::NoTitles);
+        let avoids_titles = self
+            .draft_habits(examples, choice)?
+            .contains(&Habit::NoTitles);
+        let is_chosen = matches!(choice, ExampleChoiceDto::Like(_));
         Ok(assistant::draft_message(
             drafting,
             brief,
             profile.as_ref(),
             avoids_titles,
+            &inspiration::section(examples, is_chosen),
         ))
     }
 
@@ -459,11 +472,18 @@ impl Shared {
         ))
     }
 
-    async fn generate(&self, id: ProjectId, brief: Brief, job: &JobHandle) -> Result<JobOutcome> {
+    async fn generate(
+        &self,
+        id: ProjectId,
+        brief: Brief,
+        choice: ExampleChoiceDto,
+        job: &JobHandle,
+    ) -> Result<JobOutcome> {
         let provider = self.assistant(AiTask::Draft)?;
         let started = Instant::now();
         let (mut drafting, base) = self.drafting(id, Some(&brief))?;
-        let message = self.draft_message(&drafting, &brief)?;
+        let examples = self.examples_for(id, &brief.text, choice)?;
+        let message = self.draft_message(&drafting, &brief, &examples, choice)?;
         let usage = assistant::run(
             provider.as_ref(),
             &mut drafting,
@@ -479,7 +499,7 @@ impl Shared {
             .iter()
             .any(|word| request.contains(word));
         extra.extend(domain::habitual_edits(
-            &self.active_habits()?,
+            &self.draft_habits(&examples, choice)?,
             &before,
             drafting.timeline(),
             wants_captions,
@@ -1004,14 +1024,16 @@ impl AnalysisService for Core {
 impl AiEditService for Core {
     async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId> {
         let id = ProjectId::from_uuid(project);
+        let choice = brief.example;
         let brief = mapping::brief(brief)?;
         self.shared.assistant(AiTask::Draft)?;
         self.shared.drafting(id, Some(&brief))?;
+        self.shared.examples_for(id, &brief.text, choice)?;
         let shared = Arc::clone(&self.shared);
         Ok(self
             .jobs
             .spawn(JobKind::Draft, Lane::Network, move |job| async move {
-                shared.generate(id, brief, &job).await
+                shared.generate(id, brief, choice, &job).await
             }))
     }
 
@@ -1047,9 +1069,12 @@ impl AiEditService for Core {
         let id = ProjectId::from_uuid(project);
         match request {
             AiRequestDto::Draft { brief } => {
+                let choice = brief.example;
                 let brief = mapping::brief(brief)?;
                 let (drafting, _) = self.shared.drafting(id, Some(&brief))?;
-                self.shared.draft_message(&drafting, &brief)
+                let examples = self.shared.examples_for(id, &brief.text, choice)?;
+                self.shared
+                    .draft_message(&drafting, &brief, &examples, choice)
             }
             AiRequestDto::Change { request } => {
                 let (drafting, _) = self.shared.drafting(id, None)?;
@@ -1164,6 +1189,11 @@ impl ExportService for Core {
                     && let Err(error) = shared.learn(id, &request.timeline)
                 {
                     tracing::warn!(%error, "the corrections were not remembered");
+                }
+                if let Some(request) = requests.first()
+                    && let Err(error) = shared.remember_style(id, &request.timeline)
+                {
+                    tracing::warn!(%error, "the style was not remembered");
                 }
                 let written = |request: &ExportRequest| request.output.display().to_string();
                 Ok(JobOutcome::Exported {

@@ -42,7 +42,8 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
     let analyzer = Arc::new(LocalAnalyzer::new(config.speech_model.clone()));
     Ok(Core::new(Ports {
         projects: storage.clone(),
-        settings: storage,
+        settings: storage.clone(),
+        examples: storage,
         probe: Arc::new(Probe),
         analyzer: analyzer.clone(),
         dictation: Arc::new(LocalDictation::new(analyzer)),

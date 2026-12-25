@@ -3,6 +3,7 @@ mod captions;
 mod drafting;
 mod facade;
 mod framing;
+mod inspiration;
 mod jobs;
 mod manual;
 mod mapping;

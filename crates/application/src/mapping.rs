@@ -1,3 +1,4 @@
+pub(crate) mod examples;
 pub(crate) mod web;
 
 use contracts::{

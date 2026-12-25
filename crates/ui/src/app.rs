@@ -1,6 +1,7 @@
 use crate::SharedServices;
 use crate::assistants::{self, Assistants};
 use crate::editor::{self, Editor};
+use crate::examples::{self, Examples};
 use crate::keys::{Keys, Shortcut};
 use crate::profile::{self, Profile};
 use crate::setup::{self, Form, SharedSetup};
@@ -30,6 +31,7 @@ enum Message {
     Open(Uuid),
     ProfileLoaded(Result<Option<EditorialProfileDto>>),
     Assistants(assistants::Message),
+    Examples(examples::Message),
     TabChosen(Tab),
     AssistantsClosed,
     Profile(profile::Message),
@@ -51,6 +53,7 @@ enum Message {
 enum Tab {
     #[default]
     Profile,
+    Examples,
     Assistants,
     Shortcuts,
     Setup,
@@ -69,6 +72,7 @@ struct App {
     name: String,
     profile: Profile,
     assistants: Assistants,
+    examples: Examples,
     tab: Tab,
     choosing_ai: bool,
     notice: Option<String>,
@@ -148,6 +152,7 @@ impl App {
             name: String::new(),
             profile: Profile::default(),
             assistants: Assistants::default(),
+            examples: Examples::default(),
             tab: Tab::default(),
             choosing_ai: false,
             notice: None,
@@ -224,19 +229,30 @@ impl App {
         task.map(Message::Editor)
     }
 
+    fn load_examples(&self) -> Task<Message> {
+        Examples::load(&self.services).map(Message::Examples)
+    }
+
+    fn leave(&mut self) -> Task<Message> {
+        self.services.pause();
+        self.remember_panels();
+        let quiet = self
+            .editor
+            .as_mut()
+            .map_or_else(Task::none, Editor::stop_listening)
+            .map(Message::Editor);
+        self.editor = None;
+        Task::batch([
+            quiet,
+            self.load_projects(),
+            self.load_assistants(),
+            self.load_examples(),
+        ])
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Editor(editor::Message::Leave) => {
-                self.services.pause();
-                self.remember_panels();
-                let quiet = self
-                    .editor
-                    .as_mut()
-                    .map_or_else(Task::none, Editor::stop_listening)
-                    .map(Message::Editor);
-                self.editor = None;
-                return Task::batch([quiet, self.load_projects(), self.load_assistants()]);
-            }
+            Message::Editor(editor::Message::Leave) => return self.leave(),
             Message::Editor(editor::Message::ChooseAssistants) => {
                 self.choosing_ai = true;
                 return self.load_assistants();
@@ -246,7 +262,7 @@ impl App {
             Message::AssistantsClosed => self.choosing_ai = false,
             Message::TabChosen(tab) => {
                 self.tab = tab;
-                return self.load_learned();
+                return Task::batch([self.load_learned(), self.load_examples()]);
             }
             Message::Setup(message) => return self.form.update(message).map(Message::Setup),
             Message::Assistants(message) => {
@@ -257,6 +273,10 @@ impl App {
                     .assistants
                     .update(&self.services, message)
                     .map(Message::Assistants);
+            }
+            Message::Examples(message) => {
+                let changed = self.examples.update(&self.services, message);
+                return changed.map(Message::Examples);
             }
             Message::Editor(message) => return self.edit(message),
             Message::Dropped(path) => {
@@ -452,6 +472,7 @@ impl App {
                 self.language.pick("Tu perfil", "Your profile"),
                 Tab::Profile
             ),
+            tab(self.language.pick("Ejemplos", "Examples"), Tab::Examples),
             tab(
                 self.language.pick("Ajustes de IA", "AI settings"),
                 Tab::Assistants
@@ -462,6 +483,7 @@ impl App {
         .spacing(6);
         let content = match self.tab {
             Tab::Profile => self.profile.view(self.language).map(Message::Profile),
+            Tab::Examples => self.examples.page(self.language).map(Message::Examples),
             Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
             Tab::Shortcuts => self.shortcuts.view(self.language).map(Message::Shortcuts),
             Tab::Setup => self.form.view().map(Message::Setup),

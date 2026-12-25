@@ -8,7 +8,12 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 41] = [
+const REASONS: [(&str, &str, &str); 42] = [
+    (
+        "example must be a video",
+        "El ejemplo tiene que ser un vídeo.",
+        "The example must be a video.",
+    ),
     (
         "valid .cube",
         "Ese archivo no es una LUT 3D .cube válida.",
@@ -262,6 +267,7 @@ impl Language {
                 self.pick("Preparando vista previa ligera", "Preparing light preview")
             }
             JobKind::Script => self.pick("Escribiendo el guion", "Writing the script"),
+            JobKind::Example => self.pick("Midiendo el ejemplo", "Measuring the example"),
             JobKind::Voice => self.pick("Añadiendo la voz", "Adding the voice"),
         }
     }

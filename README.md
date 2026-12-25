@@ -80,6 +80,15 @@ Estos son los atajos habituales. Se cambian en la pestaña **Atajos** de la pant
 ## Exportar
 Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está.
 
+## Vídeos de ejemplo
+Cada vídeo que exportas guarda un resumen de su estilo: duración, planos y su ritmo, subtítulos, títulos, transiciones y palabras por minuto. Los borradores nuevos reciben como guía los tres más parecidos, según la petición y tu perfil. Exportar otra vez el mismo proyecto actualiza su resumen.
+
+- **Añadir un vídeo que te guste:** pestaña **Ejemplos** de la pantalla inicial o panel de la IA. Se mide en tu equipo y no se copia. Solo se rellena lo que se puede comprobar: planos, duración y lo que se dice (si hay modelo de voz). Los subtítulos, títulos y transiciones ya grabados en la imagen no se reconocen, y el tempo de la música no se mide.
+- **Hazlo como este:** en el panel de la IA, **Elegir un ejemplo…**. Si es un proyecto exportado, el borrador toma además su tipo de subtítulos y su transición habitual, por delante de las preferencias aprendidas. Con **Ninguno**, la IA no recibe ejemplos.
+- **Ver y borrar:** todos salen en la pestaña **Ejemplos**. Un proyecto borrado de la lista vuelve si lo exportas otra vez.
+
+Por línea de comandos: `examples list`, `examples add <vídeo>`, `examples remove <ejemplo>`, y `draft` con `--like <ejemplo>` o `--no-examples`.
+
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).
 
@@ -118,4 +127,6 @@ El título, el autor, la licencia y la página de origen se guardan con el archi
 Por línea de comandos: `web-search video olas`, `web-add <proyecto> 2 video olas`, `credits <proyecto>`. Con `--source openverse` se cambia de fuente.
 
 ## Red
-Con la IA local no sale nada del equipo. Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**. Al pulsar **Buscar** en «Buscar en internet», el texto escrito se envía a la fuente elegida (`commons.wikimedia.org` o `api.openverse.org`) y se piden las miniaturas a `*.wikimedia.org` o `api.openverse.org`. Al pulsar **Añadir**, el archivo se descarga de la web que lo guarda, por ejemplo Flickr o Freesound. Si no se busca, no se contacta con ninguna.
+Con la IA local no sale nada del equipo. Con una IA en la nube salen solo textos y números: la petición, el perfil, los nombres de los archivos del proyecto, lo que se dice en ellos, el montaje actual y, de cada vídeo de ejemplo usado, sus medidas, la petición con la que se hizo y sus frases de inicio y final. Nunca imágenes, vídeos ni sonido. La aplicación enseña el texto exacto antes del primer envío; `preview` lo enseña siempre.
+
+Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**. Al pulsar **Buscar** en «Buscar en internet», el texto escrito se envía a la fuente elegida (`commons.wikimedia.org` o `api.openverse.org`) y se piden las miniaturas a `*.wikimedia.org` o `api.openverse.org`. Al pulsar **Añadir**, el archivo se descarga de la web que lo guarda, por ejemplo Flickr o Freesound. Si no se busca, no se contacta con ninguna.

@@ -1,6 +1,7 @@
 mod app;
 mod assistants;
 mod editor;
+mod examples;
 mod grading;
 mod inspector;
 mod keys;
@@ -19,9 +20,9 @@ mod voice;
 mod web;
 
 use contracts::{
-    AiEditService, AnalysisService, DictationService, EventStream, ExportService, JobService,
-    MediaLibraryService, PlaybackService, ProjectService, SettingsService, SetupService,
-    TimelineService, VoiceService, WebMediaService,
+    AiEditService, AnalysisService, DictationService, EventStream, ExampleService, ExportService,
+    JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
+    SetupService, TimelineService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -40,6 +41,7 @@ pub trait Services:
     + VoiceService
     + EventStream
     + WebMediaService
+    + ExampleService
 {
 }
 
@@ -57,6 +59,7 @@ impl<T> Services for T where
         + VoiceService
         + EventStream
         + WebMediaService
+        + ExampleService
 {
 }
 
