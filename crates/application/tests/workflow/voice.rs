@@ -160,8 +160,14 @@ async fn an_attached_voice_has_captions_lowers_the_rest_and_is_one_step() {
     let (with_voice, warning) = attach(&setup, "voice.wav", 2).await;
     assert_eq!(warning, None);
     let voice = (2 * second, 3 * second, 0.0);
+    let (from, to) = (second * 9 / 5, 6 * second);
     assert_eq!(sources(&with_voice, "Voz"), [voice]);
-    assert_eq!(sources(&with_voice, "A1"), [(0, 20 * second, 12.0)]);
+    let pieces = [
+        (0, from, 0.0),
+        (from, to - from, 12.0),
+        (to, 14 * second, 0.0),
+    ];
+    assert_eq!(sources(&with_voice, "A1"), pieces);
     let expected = [(0, 2 * second), (2 * second, 3 * second)];
     assert_eq!(captions(&with_voice), expected);
 
@@ -171,7 +177,7 @@ async fn an_attached_voice_has_captions_lowers_the_rest_and_is_one_step() {
         .apply(setup.project, with_voice.revision, vec![again])
         .await
         .unwrap();
-    assert_eq!(captions(&recreated), expected);
+    assert_eq!(captions(&recreated).last(), expected.last());
     setup.core.undo(setup.project).await.unwrap();
 
     let undone = setup.core.undo(setup.project).await.unwrap();

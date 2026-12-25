@@ -1,12 +1,15 @@
 use crate::manual::{Transcripts, add_track};
 use crate::manual::{caption_destination, caption_style, caption_track, spoken_captions};
 use domain::{
-    AssetId, Clip, ClipId, Content, EditCommand, Placement, Sound, Speed, TimeCode, Timeline,
-    Track, TrackId, TrackKind,
+    AssetCatalog, AssetId, Clip, ClipId, Content, EditCommand, EditError, Placement, Sound, Speed,
+    TimeCode, Timeline, Track, TrackId, TrackKind,
 };
 
 const VOICE_TRACK: &str = "Voz";
 const LOWERED_DB: f32 = 12.0;
+const LOWERING: TimeCode = TimeCode::from_millis(200);
+const RAISING: TimeCode = TimeCode::from_millis(1000);
+const SHORTEST_PIECE: TimeCode = TimeCode::from_millis(500);
 
 fn is_voice(track: &Track) -> bool {
     track.kind == TrackKind::Audio && track.name == VOICE_TRACK
@@ -51,7 +54,8 @@ pub(crate) fn attach(
     (asset, duration): (AssetId, TimeCode),
     at: TimeCode,
     transcripts: &Transcripts,
-) -> Attached {
+    catalog: &AssetCatalog,
+) -> Result<Attached, EditError> {
     let content = Content::Asset {
         asset_id: asset,
         source_start: TimeCode::ZERO,
@@ -76,7 +80,7 @@ pub(crate) fn attach(
         clips: vec![(track, voice.clone())],
         placement: Placement::Strict,
     });
-    commands.extend(lowered_under(timeline, &voice));
+    commands.extend(lowered_under(timeline, &voice, transcripts, catalog)?);
     let style = caption_style(caption_track(timeline));
     let spoken = spoken_captions(transcripts, &voice, &style);
     let has_captions = !spoken.is_empty();
@@ -84,24 +88,66 @@ pub(crate) fn attach(
         let captions = caption_destination(timeline, &mut commands);
         commands.extend(captions_over(captions, &voice, spoken));
     }
-    Attached {
+    Ok(Attached {
         commands,
         has_captions,
-    }
+    })
 }
 
-fn lowered_under(timeline: &Timeline, voice: &Clip) -> impl Iterator<Item = EditCommand> {
+fn competing<'a>(timeline: &'a Timeline, voice: &'a Clip) -> impl Iterator<Item = &'a Clip> {
     timeline
         .tracks()
         .iter()
         .filter(|track| track.kind == TrackKind::Audio && !track.state.locked && !is_voice(track))
         .flat_map(|track| &track.clips)
         .filter(|clip| overlaps(clip, voice) && clip.sound.duck_db <= 0.0)
-        .map(|clip| EditCommand::SetSound {
-            clip: clip.id,
-            sound: Sound {
-                duck_db: LOWERED_DB,
-                ..clip.sound.clone()
-            },
-        })
+}
+
+fn may_speak(clip: &Clip, transcripts: &Transcripts) -> bool {
+    let (Content::Asset { asset_id, .. }, Some(source)) = (&clip.content, clip.source_range())
+    else {
+        return false;
+    };
+    transcripts.get(asset_id).is_none_or(|transcript| {
+        transcript
+            .words_within(source)
+            .any(|word| word.text.contains(char::is_alphanumeric))
+    })
+}
+
+fn can_be_split(timeline: &Timeline, clip: &Clip, at: TimeCode) -> bool {
+    let is_free = |(track, other): (&Track, &Clip)| {
+        !track.state.locked || clip.link.is_none() || other.link != clip.link
+    };
+    at - clip.start >= SHORTEST_PIECE
+        && clip.end() - at >= SHORTEST_PIECE
+        && timeline.clips().all(is_free)
+}
+
+fn lowered_under(
+    timeline: &Timeline,
+    voice: &Clip,
+    transcripts: &Transcripts,
+    catalog: &AssetCatalog,
+) -> Result<Vec<EditCommand>, EditError> {
+    let frames = timeline.canvas().frame_rate;
+    let mut draft = timeline.clone();
+    let mut commands = Vec::new();
+    for edge in [voice.start - LOWERING, voice.end() + RAISING] {
+        let at = frames.snap(edge);
+        let splits: Vec<_> = competing(&draft, voice)
+            .filter(|clip| may_speak(clip, transcripts) && can_be_split(&draft, clip, at))
+            .map(|clip| EditCommand::Split { clip: clip.id, at })
+            .collect();
+        draft = domain::apply(&draft, &splits, catalog)?;
+        commands.extend(splits);
+    }
+    commands.extend(competing(&draft, voice).map(|clip| EditCommand::SetSound {
+        clip: clip.id,
+        sound: Sound {
+            duck_db: LOWERED_DB,
+            ..clip.sound.clone()
+        },
+    }));
+    Ok(commands)
 }

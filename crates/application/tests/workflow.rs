@@ -74,10 +74,12 @@ impl MediaAnalyzer for FakeMedia {
         if asset.path.ends_with("unheard.wav") {
             return Err(MediaError::NoSpeechModel);
         }
-        if asset.path.ends_with("hum.wav") {
-            return Ok(Analysis::default());
-        }
         let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(5000)).unwrap();
+        let word = if asset.path.ends_with("hum.wav") {
+            "."
+        } else {
+            "Hola"
+        };
         Ok(Analysis {
             transcript: Transcript {
                 language: "es".into(),
@@ -85,7 +87,7 @@ impl MediaAnalyzer for FakeMedia {
                     text: "Hola a todos".into(),
                     range,
                     words: vec![TranscriptWord {
-                        text: "Hola".into(),
+                        text: word.into(),
                         range,
                     }],
                 }],

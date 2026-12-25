@@ -82,11 +82,15 @@ impl Shared {
             .add_asset(id, &asset)
             .map_err(mapping::storage("project"))?;
         let unheard = self.listen_to(&asset, job)?;
-        let transcripts = self.transcripts(std::slice::from_ref(&asset))?;
+        let assets = self.assets(id)?;
+        let transcripts = self.transcripts(&assets)?;
         let (timeline, revision) = self.with_history(id, |history| {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
-        let attached = narration::attach(&timeline, (asset.id, duration), at, &transcripts);
+        let voice = (asset.id, duration);
+        let attached =
+            narration::attach(&timeline, voice, at, &transcripts, &super::catalog(&assets))
+                .map_err(|error| mapping::edit(&error))?;
         let edited = self.edit(id, revision, &attached.commands, Origin::User)?;
         let without_captions = (!attached.has_captions)
             .then(|| unheard.unwrap_or_else(|| invalid("nothing is said in the file")));
