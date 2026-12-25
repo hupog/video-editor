@@ -13,6 +13,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CARGO_TARGET_DIR: D:\t
   VULKAN_VERSION: 1.4.328.1
   VULKAN_SHA256: a8675df6d538079c2a719a9373994948091db785b48f142e024254e76348d16c
   FFMPEG_BUILD: ffmpeg-n9.1-latest-win64-lgpl-shared-9.1
@@ -35,6 +36,8 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> D:\t
       - name: Install the Vulkan SDK
         shell: pwsh
         run: |
@@ -94,7 +97,7 @@ jobs:
         run: |
           $name = "video-editor-$env:TAG-windows-x64"
           New-Item -ItemType Directory "$name\licenses" | Out-Null
-          Copy-Item target\release\video-editor-desktop.exe, target\release\video-editor.exe, "$env:FFMPEG_DIR\bin\*.dll" $name
+          Copy-Item "$env:CARGO_TARGET_DIR\release\video-editor-desktop.exe", "$env:CARGO_TARGET_DIR\release\video-editor.exe", "$env:FFMPEG_DIR\bin\*.dll" $name
           Copy-Item "$env:VC_RUNTIME\msvcp140*.dll", "$env:VC_RUNTIME\vcruntime140*.dll", "$env:SystemRoot\System32\vulkan-1.dll" $name
           Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" "$name\licenses\FFmpeg.txt"
           Copy-Item crates\render\fonts\OFL.txt "$name\licenses\Poppins.txt"
