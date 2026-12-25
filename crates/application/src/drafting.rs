@@ -1,4 +1,5 @@
 use crate::captions;
+use crate::manual::retimed;
 use domain::{
     Analysis, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Edge, EditCommand, FrameRate,
     LinkId, Placement, Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId,
@@ -93,6 +94,25 @@ struct SetCaptionStyle {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct NewCaption {
+    #[schemars(description = "The caption to change, such as s1.")]
+    r#ref: String,
+    #[schemars(description = "Its new text. Use an empty string to hide the caption.")]
+    text: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetCaptions {
+    captions: Vec<NewCaption>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ReadCaptions {}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct FinishDraft {
     #[schemars(description = "One or two sentences in the user's language about what was done.")]
     summary: String,
@@ -147,6 +167,14 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "set_caption_style",
             "Sets the caption style for the whole video.",
         ),
+        spec::<ReadCaptions>(
+            "read_captions",
+            "Lists the captions on screen with their refs and texts.",
+        ),
+        spec::<SetCaptions>(
+            "set_captions",
+            "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time on screen. Send as many as you can in one call.",
+        ),
         spec::<FinishDraft>(
             "finish_draft",
             "Validates and closes the edit. Call it last.",
@@ -166,6 +194,7 @@ pub(crate) struct Drafting {
     catalog: Arc<AssetCatalog>,
     sources: HashMap<String, (AssetId, Source)>,
     clips: HashMap<String, ClipId>,
+    caption_refs: Vec<ClipId>,
     commands: Vec<EditCommand>,
     main: TrackId,
     sound: TrackId,
@@ -195,6 +224,7 @@ impl Drafting {
             catalog,
             sources,
             clips: HashMap::new(),
+            caption_refs: Vec::new(),
             commands: Vec::new(),
             main: missing(),
             sound: missing(),
@@ -209,6 +239,7 @@ impl Drafting {
             draft.clear()?;
         }
         draft.prepare_tracks()?;
+        draft.name_captions();
         let main = draft.timeline.track(draft.main).ok_or("no main track")?;
         draft.clips = main
             .clips
@@ -342,6 +373,10 @@ impl Drafting {
                 }
             }
         }
+        let captions = self.describe_captions();
+        if !captions.is_empty() {
+            let _ = write!(text, "Captions on screen:\n{captions}");
+        }
         text
     }
 
@@ -398,6 +433,11 @@ impl Drafting {
                 }])?;
                 Ok("ok".into())
             }
+            "read_captions" => {
+                let ReadCaptions {} = parse(input)?;
+                Ok(self.describe_captions())
+            }
+            "set_captions" => self.set_captions(&parse(input)?),
             "finish_draft" => self.finish(parse(input)?),
             _ => Err(format!("unknown tool {name}")),
         }
@@ -407,7 +447,81 @@ impl Drafting {
         self.timeline =
             apply(&self.timeline, &commands, &self.catalog).map_err(|error| error.to_string())?;
         self.commands.extend(commands);
+        self.name_captions();
         Ok(())
+    }
+
+    fn captions_in_order(&self) -> Vec<&Clip> {
+        let mut captions: Vec<_> = self
+            .timeline
+            .clips()
+            .filter(|(track, _)| track.kind == TrackKind::Caption)
+            .map(|(_, clip)| clip)
+            .collect();
+        captions.sort_by_key(|clip| clip.start);
+        captions
+    }
+
+    fn name_captions(&mut self) {
+        let new: Vec<_> = self
+            .captions_in_order()
+            .into_iter()
+            .map(|clip| clip.id)
+            .filter(|id| !self.caption_refs.contains(id))
+            .collect();
+        self.caption_refs.extend(new);
+    }
+
+    fn describe_captions(&self) -> String {
+        let mut text = String::new();
+        for clip in self.captions_in_order() {
+            let position = self.caption_refs.iter().position(|id| *id == clip.id);
+            if let (Content::Caption { words, .. }, Some(index)) = (&clip.content, position) {
+                let words: Vec<_> = words.iter().map(|word| word.text.as_str()).collect();
+                let _ = writeln!(text, "s{}: {}", index + 1, words.join(" "));
+            }
+        }
+        text
+    }
+
+    fn set_captions(&mut self, request: &SetCaptions) -> Result<String, String> {
+        let mut commands = Vec::with_capacity(request.captions.len());
+        let mut hidden = Vec::new();
+        for caption in &request.captions {
+            let name = &caption.r#ref;
+            let (_, clip) = name
+                .strip_prefix('s')
+                .and_then(|number| number.parse::<usize>().ok())
+                .and_then(|number| self.caption_refs.get(number.checked_sub(1)?))
+                .and_then(|id| self.timeline.clip(*id))
+                .ok_or_else(|| format!("unknown caption ref {name}, use read_captions"))?;
+            let Content::Caption { words, .. } = &clip.content else {
+                return Err(format!("{name} is not a caption"));
+            };
+            if caption.text.trim().is_empty() {
+                hidden.push(clip.id);
+            } else {
+                commands.push(EditCommand::SetCaptionWords {
+                    clip: clip.id,
+                    words: retimed(words, &caption.text, clip.duration),
+                });
+            }
+        }
+        if !hidden.is_empty() {
+            commands.push(EditCommand::RemoveClips {
+                clips: hidden,
+                ripple: false,
+            });
+        }
+        if commands.is_empty() {
+            return Err("no captions were given".into());
+        }
+        self.edit(commands)?;
+        Ok(format!(
+            "ok, {} of {} captions changed",
+            request.captions.len(),
+            self.captions_in_order().len()
+        ))
     }
 
     fn main_end(&self) -> TimeCode {

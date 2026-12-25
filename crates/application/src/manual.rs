@@ -484,7 +484,7 @@ fn set_text(clip: &Clip, text: &str) -> Result<EditCommand> {
     }
 }
 
-fn retimed(current: &[Word], text: &str, duration: TimeCode) -> Vec<Word> {
+pub(crate) fn retimed(current: &[Word], text: &str, duration: TimeCode) -> Vec<Word> {
     let written: Vec<_> = text.split_whitespace().collect();
     if written.len() == current.len() {
         return written

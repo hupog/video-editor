@@ -342,3 +342,36 @@ fn a_change_can_see_and_remove_a_title() {
     assert!(!refined.describe_timeline().contains("Oferta"));
     assert!(refined.call("remove_title", &clip).is_err());
 }
+
+#[test]
+fn captions_can_be_translated_and_hidden_without_losing_their_time() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 2000, 12_000);
+    let times = |draft: &Drafting| -> Vec<_> {
+        let captions = draft.captions_in_order();
+        captions
+            .iter()
+            .map(|clip| (clip.id, clip.start, clip.duration))
+            .collect()
+    };
+    let before = times(&draft);
+    let listed = draft.call("read_captions", &json!({})).unwrap();
+    assert!(listed.starts_with("s1: w2 w3"), "{listed}");
+    assert!(before.len() >= 2);
+    let changed = json!({"captions": [
+        {"ref": "s1", "text": "one two three four five six seven"},
+    ]});
+    draft.call("set_captions", &changed).unwrap();
+    assert_eq!(times(&draft), before);
+    assert!(
+        draft
+            .describe_timeline()
+            .contains("s1: one two three four five six seven\ns2: w")
+    );
+
+    let hide = json!({"captions": [{"ref": "s1", "text": ""}]});
+    draft.call("set_captions", &hide).unwrap();
+    assert_eq!(times(&draft), before[1..]);
+    assert!(draft.describe_timeline().contains("s2: w"));
+    assert!(draft.call("set_captions", &hide).is_err());
+}
