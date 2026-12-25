@@ -247,3 +247,33 @@ async fn a_face_mask_inside_never_lands_on_the_copy_that_was_unnested() {
     assert_eq!(framed.tracks, both.tracks);
     assert_ne!(framed.nested, both.nested);
 }
+
+#[tokio::test]
+async fn cameras_are_synchronized_and_switched_inside_a_nested_clip() {
+    let setup = setup(Script::new(true, vec![])).await;
+    let created = multicam(&setup, &["cam-0.mp4", "other-0.mp4"]).await;
+    let nest = TimelineCommandDto::Nest {
+        clips: all(&created),
+    };
+    let outer = edited(&setup, vec![nest]).await;
+    let (holder, sequence) = nested(&outer);
+    let inside = outer.opened(sequence).unwrap();
+    let switch = angle(&inside, 2, 10 * SECOND);
+    let commands = TimelineCommandDto::inside(Some(sequence), vec![switch]);
+    let switched = edited(&setup, commands).await;
+    assert_eq!(all(&switched), all(&outer));
+    let inside = switched.opened(sequence).unwrap();
+    assert_eq!(seen(&inside), [(0, 1), (10, 2)]);
+
+    setup.core.open_nested(setup.project, sequence).unwrap();
+    let longer = multicam(&setup, &["new-0.mp4", "extra-0.mp4"]).await;
+    assert_eq!(all(&longer), all(&outer));
+    let longer = longer.opened(sequence).unwrap();
+    assert!(longer.duration_ticks > inside.duration_ticks);
+    let at = inside.duration_ticks + SECOND;
+    assert_eq!(longer.angles_at(at).len(), 2);
+
+    setup.core.undo(setup.project).await.unwrap();
+    let flat = edited(&setup, vec![TimelineCommandDto::Unnest { clip: holder }]).await;
+    assert_eq!(seen(&flat), [(0, 1), (10, 2)]);
+}

@@ -449,3 +449,26 @@ fn a_project_saved_before_nesting_still_loads() {
             .is_empty()
     );
 }
+
+#[test]
+fn an_edit_inside_cannot_pass_the_longest_edit() {
+    let placed = |hours: i64| {
+        let mut far = Clip::new(
+            id(60),
+            seconds(hours * 3600),
+            seconds(1),
+            Content::Adjustment,
+        );
+        far.link = None;
+        let inside = EditCommand::InNested {
+            sequence: INNER,
+            commands: vec![EditCommand::AddClips {
+                clips: vec![(UPPER, far)],
+                placement: Placement::Strict,
+            }],
+        };
+        edited(&middle(), inside)
+    };
+    assert!(placed(23).is_ok());
+    assert_eq!(placed(24), Err(Violation::TooLong(id(60)).into()));
+}
