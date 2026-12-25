@@ -10,6 +10,7 @@ arc-swap = "1"
 cpal = "0.18"
 domain.workspace = true
 ebur128 = "0.1"
+nnnoiseless = { version = "0.5", default-features = false }
 thiserror.workspace = true
 tracing.workspace = true
 

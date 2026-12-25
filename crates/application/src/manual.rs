@@ -2,14 +2,14 @@ use crate::captions;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, LookDto, LookProperty, PlaceMode, Result, ServiceError,
-    TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, LookDto, LookProperty, PlaceMode, Result,
+    ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
-    Easing, Edge, EditCommand, EditError, FaceFinder, Keyframe, LinkId, Marker, MarkerId,
-    Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId,
-    TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
+    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Marker,
+    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
+    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -754,6 +754,15 @@ fn adjust(color: ColorDto) -> ColorAdjust {
         contrast: color.contrast,
         saturation: color.saturation,
         temperature: color.temperature,
+        shadows: color.shadows,
+        highlights: color.highlights,
+        vignette: color.vignette,
+        key: match color.key {
+            KeyDto::None => KeyScreen::None,
+            KeyDto::Green => KeyScreen::Green,
+            KeyDto::Blue => KeyScreen::Blue,
+        },
+        key_strength: color.key_strength,
     }
 }
 
@@ -763,6 +772,7 @@ fn sound(volume: VolumeDto) -> Sound {
         fade_in: time(volume.fade_in_ticks),
         fade_out: time(volume.fade_out_ticks),
         duck_db: volume.duck_db,
+        clean_voice: volume.clean_voice,
     }
 }
 

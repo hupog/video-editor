@@ -1,8 +1,10 @@
+mod clean;
 mod duck;
 mod loudness;
 mod output;
 mod recorder;
 
+pub use clean::clean_voice;
 pub use duck::Ducking;
 pub use loudness::{loudness, normalize};
 pub use output::{AudioOutput, OutputError};

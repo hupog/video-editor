@@ -1,7 +1,7 @@
 use crate::gpu::RenderError;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
-use domain::{ClipId, ColorAdjust, Fit};
+use domain::{ClipId, ColorAdjust, Fit, KeyScreen};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -87,6 +87,8 @@ struct Uniforms {
     opacity: f32,
     wide_gamut: f32,
     padding: [f32; 2],
+    tone: [f32; 4],
+    key: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -610,6 +612,22 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
             drawing.color.temperature,
         ],
         opacity: drawing.opacity,
+        tone: [
+            drawing.color.shadows,
+            drawing.color.highlights,
+            drawing.color.vignette,
+            0.0,
+        ],
+        key: [
+            match drawing.color.key {
+                KeyScreen::None => 0.0,
+                KeyScreen::Green => 1.0,
+                KeyScreen::Blue => 2.0,
+            },
+            drawing.color.key_strength,
+            0.0,
+            0.0,
+        ],
         ..Uniforms::zeroed()
     };
     let (size, center) = match drawing.pixels {

@@ -1,4 +1,4 @@
-use domain::{ClipId, ColorAdjust, Fit};
+use domain::{ClipId, ColorAdjust, Fit, KeyScreen};
 use render::{
     Compositor, Drawing, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
     headless_gpu,
@@ -132,4 +132,45 @@ fn frames_keep_color_position_rotation_and_brightness() {
         last = shown;
     }
     assert!((200..=235).contains(&last), "HDR white gives {last}");
+}
+
+#[test]
+fn a_green_screen_shows_what_is_behind_and_keeps_the_person() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let behind = Source::eight(|_, _| 200, 128, 128);
+    let screen = Source::eight(|_, _| 133, 88, 70);
+    let skin = Source::eight(|_, _| 150, 110, 155);
+    let mut keyed = |source: &Source, key| {
+        let mut front = source.drawing(TransferCurve::Sdr, 0);
+        front.color.key = key;
+        let layers = [behind.drawing(TransferCurve::Sdr, 0), front];
+        luma(&compositor.render(&layers).unwrap(), 32, 64)
+    };
+    assert!(close(keyed(&screen, KeyScreen::None), 133));
+    assert!(close(keyed(&screen, KeyScreen::Green), 200));
+    assert!(close(keyed(&screen, KeyScreen::Blue), 133));
+    assert!(close(keyed(&skin, KeyScreen::Green), 150));
+}
+
+#[test]
+fn shadows_highlights_and_vignette_change_only_their_part() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let halves = Source::eight(|x, _| if x < 32 { 45 } else { 215 }, 128, 128);
+    let mut drawn = |change: fn(&mut ColorAdjust)| {
+        let mut drawing = halves.drawing(TransferCurve::Sdr, 0);
+        change(&mut drawing.color);
+        let frame = compositor.render(&[drawing]).unwrap();
+        (
+            luma(&frame, 28, 64),
+            luma(&frame, 36, 64),
+            luma(&frame, 62, 34),
+        )
+    };
+    let (dark, bright, _) = drawn(|_| {});
+    let lifted = drawn(|color| color.shadows = 1.0);
+    assert!(lifted.0 > dark + 8 && close(lifted.1, bright));
+    let lowered = drawn(|color| color.highlights = -1.0);
+    assert!(close(lowered.0, dark) && lowered.1 + 15 < bright);
+    let shaded = drawn(|color| color.vignette = 0.8);
+    assert!(close(shaded.1, bright) && shaded.2 + 60 < bright);
 }

@@ -101,12 +101,27 @@ impl Transform {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyScreen {
+    #[default]
+    None,
+    Green,
+    Blue,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
 pub struct ColorAdjust {
     pub exposure: f32,
     pub contrast: f32,
     pub saturation: f32,
     pub temperature: f32,
+    pub shadows: f32,
+    pub highlights: f32,
+    pub vignette: f32,
+    pub key: KeyScreen,
+    pub key_strength: f32,
 }
 
 impl Default for ColorAdjust {
@@ -116,6 +131,11 @@ impl Default for ColorAdjust {
             contrast: 1.0,
             saturation: 1.0,
             temperature: 0.0,
+            shadows: 0.0,
+            highlights: 0.0,
+            vignette: 0.0,
+            key: KeyScreen::None,
+            key_strength: 0.5,
         }
     }
 }
@@ -127,6 +147,8 @@ pub struct Sound {
     pub fade_out: TimeCode,
     #[serde(default)]
     pub duck_db: f32,
+    #[serde(default)]
+    pub clean_voice: bool,
 }
 
 impl Default for Sound {
@@ -136,6 +158,7 @@ impl Default for Sound {
             fade_in: TimeCode::ZERO,
             fade_out: TimeCode::ZERO,
             duck_db: 0.0,
+            clean_voice: false,
         }
     }
 }
@@ -293,6 +316,10 @@ impl Clip {
                 color.contrast,
                 color.saturation,
                 color.temperature,
+                color.shadows,
+                color.highlights,
+                color.vignette,
+                color.key_strength,
             ]
             .into_iter()
             .all(f32::is_finite)

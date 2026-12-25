@@ -1,14 +1,14 @@
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
-    ColorDto, Curve, EditorialProfileDto, HabitDto, KeyframeDto, LookDto, LookProperty, MarkerDto,
-    PreferenceDto, ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle,
-    VolumeDto,
+    ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
+    MarkerDto, PreferenceDto, ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto,
+    TransitionStyle, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
-    Easing, EditError, EditorialProfile, Habit, History, MediaError, MediaKind, ModelChoice,
-    Preference, ProjectId, StorageError, StyleId, TimeCode, TimeRange, Track, TrackKind, Transform,
-    TransitionKind,
+    Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MediaError, MediaKind,
+    ModelChoice, Preference, ProjectId, StorageError, StyleId, TimeCode, TimeRange, Track,
+    TrackKind, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -258,12 +258,22 @@ fn clip(clip: &Clip) -> ClipDto {
             contrast: clip.color.contrast,
             saturation: clip.color.saturation,
             temperature: clip.color.temperature,
+            shadows: clip.color.shadows,
+            highlights: clip.color.highlights,
+            vignette: clip.color.vignette,
+            key: match clip.color.key {
+                KeyScreen::None => KeyDto::None,
+                KeyScreen::Green => KeyDto::Green,
+                KeyScreen::Blue => KeyDto::Blue,
+            },
+            key_strength: clip.color.key_strength,
         },
         volume: VolumeDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
             fade_out_ticks: clip.sound.fade_out.ticks(),
             duck_db: clip.sound.duck_db,
+            clean_voice: clip.sound.clean_voice,
         },
         transition: clip.transition_in.map(|transition| TransitionDto {
             style: transition_style(transition.kind),

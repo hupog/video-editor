@@ -2,7 +2,7 @@ use crate::editor::Message;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyframeDto, LookDto, LookProperty,
+    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
     TICKS_PER_SECOND, TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
@@ -25,6 +25,10 @@ pub(crate) enum Property {
     Contrast,
     Saturation,
     Temperature,
+    Shadows,
+    Highlights,
+    Vignette,
+    KeyStrength,
 }
 
 #[derive(Clone, Debug)]
@@ -133,6 +137,10 @@ impl Inspected {
             Property::Contrast => self.color.contrast = value / 100.0,
             Property::Saturation => self.color.saturation = value / 100.0,
             Property::Temperature => self.color.temperature = value / 100.0,
+            Property::Shadows => self.color.shadows = value / 100.0,
+            Property::Highlights => self.color.highlights = value / 100.0,
+            Property::Vignette => self.color.vignette = value / 100.0,
+            Property::KeyStrength => self.color.key_strength = value / 100.0,
         }
     }
 
@@ -165,7 +173,11 @@ impl Inspected {
             Property::Exposure
             | Property::Contrast
             | Property::Saturation
-            | Property::Temperature => TimelineCommandDto::SetColor {
+            | Property::Temperature
+            | Property::Shadows
+            | Property::Highlights
+            | Property::Vignette
+            | Property::KeyStrength => TimelineCommandDto::SetColor {
                 clip,
                 color: self.color,
             },
@@ -415,6 +427,19 @@ impl Inspected {
                 volume.duck_db,
                 1.0
             ),
+            button(
+                text(language.pick("Limpiar ruido de la voz", "Remove noise from the voice"))
+                    .size(12)
+            )
+            .padding([4, 8])
+            .style(style::toggle(volume.clean_voice))
+            .on_press(Message::Edit(TimelineCommandDto::SetVolume {
+                clip: self.clip,
+                volume: VolumeDto {
+                    clean_voice: !volume.clean_voice,
+                    ..*volume
+                },
+            })),
             text(language.pick(
                 "Para música: baja sola mientras suena voz en otros clips.",
                 "For music: it gets quieter while other clips have speech.",
@@ -458,9 +483,66 @@ impl Inspected {
                 color.temperature * 100.0,
                 1.0
             ),
+            control(
+                language.pick("Sombras", "Shadows"),
+                Property::Shadows,
+                -200.0..=200.0,
+                color.shadows * 100.0,
+                5.0
+            ),
+            control(
+                language.pick("Luces", "Highlights"),
+                Property::Highlights,
+                -200.0..=200.0,
+                color.highlights * 100.0,
+                5.0
+            ),
+            control(
+                language.pick("Viñeta", "Vignette"),
+                Property::Vignette,
+                0.0..=100.0,
+                color.vignette * 100.0,
+                1.0
+            ),
+            self.key(language),
         ]
         .spacing(6)
         .into()
+    }
+
+    fn key(&self, language: Language) -> Element<'_, Message> {
+        let choices = [
+            (language.pick("No", "No"), KeyDto::None),
+            (language.pick("Verde", "Green"), KeyDto::Green),
+            (language.pick("Azul", "Blue"), KeyDto::Blue),
+        ];
+        let buttons = choices.into_iter().fold(row![], |row, (label, key)| {
+            let color = ColorDto { key, ..self.color };
+            row.push(
+                button(text(label).size(12))
+                    .padding([4, 8])
+                    .style(style::toggle(self.color.key == key))
+                    .on_press(Message::Edit(TimelineCommandDto::SetColor {
+                        clip: self.clip,
+                        color,
+                    })),
+            )
+        });
+        let mut content = column![
+            heading(language.pick("Quitar fondo de color", "Remove a colored background")),
+            buttons.spacing(6),
+        ]
+        .spacing(6);
+        if self.color.key != KeyDto::None {
+            content = content.push(control(
+                language.pick("Intensidad", "Strength"),
+                Property::KeyStrength,
+                0.0..=100.0,
+                self.color.key_strength * 100.0,
+                1.0,
+            ));
+        }
+        content.into()
     }
 
     fn transition(&self, language: Language) -> Element<'_, Message> {

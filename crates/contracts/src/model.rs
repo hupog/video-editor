@@ -293,12 +293,25 @@ impl Default for LookDto {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum KeyDto {
+    #[default]
+    None,
+    Green,
+    Blue,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ColorDto {
     pub exposure: f32,
     pub contrast: f32,
     pub saturation: f32,
     pub temperature: f32,
+    pub shadows: f32,
+    pub highlights: f32,
+    pub vignette: f32,
+    pub key: KeyDto,
+    pub key_strength: f32,
 }
 
 impl Default for ColorDto {
@@ -308,6 +321,11 @@ impl Default for ColorDto {
             contrast: 1.0,
             saturation: 1.0,
             temperature: 0.0,
+            shadows: 0.0,
+            highlights: 0.0,
+            vignette: 0.0,
+            key: KeyDto::None,
+            key_strength: 0.5,
         }
     }
 }
@@ -318,6 +336,7 @@ pub struct VolumeDto {
     pub fade_in_ticks: i64,
     pub fade_out_ticks: i64,
     pub duck_db: f32,
+    pub clean_voice: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -13,6 +13,8 @@ struct Layer {
     opacity: f32,
     wide_gamut: f32,
     padding: vec2<f32>,
+    tone: vec4<f32>,
+    key: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -84,8 +86,30 @@ fn graded(color: vec3<f32>) -> vec3<f32> {
     let exposed = color * exp2(layer.grade.x);
     let warmed = exposed * vec3<f32>(1.0 + layer.grade.w, 1.0, 1.0 - layer.grade.w);
     let contrasted = max((warmed - 0.18) * layer.grade.y + 0.18, vec3<f32>(0.0));
-    let gray = dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return max(mix(vec3<f32>(gray), contrasted, layer.grade.z), vec3<f32>(0.0));
+    let level = pow(clamp(dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0), 1.0 / 2.2);
+    let lift = layer.tone.x * (1.0 - smoothstep(0.0, 0.55, level)) + layer.tone.y * smoothstep(0.45, 1.0, level);
+    let toned = contrasted * exp2(lift);
+    let gray = dot(toned, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return max(mix(vec3<f32>(gray), toned, layer.grade.z), vec3<f32>(0.0));
+}
+
+fn screen_amount(signal: vec3<f32>) -> f32 {
+    let y = dot(signal, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let chroma = vec2<f32>((signal.b - y) / 1.8556, (signal.r - y) / 1.5748);
+    let green = vec2<f32>(-0.547, -0.837);
+    let blue = vec2<f32>(0.996, -0.092);
+    let screen = select(green, blue, layer.key.x > 1.5);
+    let along = dot(chroma, screen);
+    let across = abs(chroma.x * screen.y - chroma.y * screen.x);
+    let start = mix(0.2, 0.02, layer.key.y);
+    return smoothstep(start, start + 0.08, along - across * 0.9);
+}
+
+fn without_spill(signal: vec3<f32>) -> vec3<f32> {
+    if (layer.key.x > 1.5) {
+        return vec3<f32>(signal.rg, min(signal.b, max(signal.r, signal.g)));
+    }
+    return vec3<f32>(signal.r, min(signal.g, max(signal.r, signal.b)), signal.b);
 }
 
 @fragment
@@ -106,7 +130,12 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     let red = yuv.x + 2.0 * (1.0 - kr) * yuv.z;
     let blue = yuv.x + 2.0 * (1.0 - kb) * yuv.y;
     let green = (yuv.x - kr * red - kb * blue) / (1.0 - kr - kb);
-    let signal = clamp(vec3<f32>(red, green, blue), vec3<f32>(0.0), vec3<f32>(1.0));
+    var signal = clamp(vec3<f32>(red, green, blue), vec3<f32>(0.0), vec3<f32>(1.0));
+    var opacity = layer.opacity;
+    if (layer.key.x > 0.5) {
+        opacity = opacity * (1.0 - screen_amount(signal));
+        signal = without_spill(signal);
+    }
     var color: vec3<f32>;
     if (layer.transfer > 1.5) {
         color = pq_to_display(signal);
@@ -121,7 +150,9 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     if (layer.transfer > 0.5) {
         color = roll_off(color);
     }
-    return vec4<f32>(graded(color) * layer.opacity, layer.opacity);
+    let edge = smoothstep(0.4, 1.0, distance(in.uv, vec2<f32>(0.5)) * 1.4142);
+    let shaded = graded(color) * (1.0 - layer.tone.z * edge);
+    return vec4<f32>(shaded * opacity, opacity);
 }
 
 @fragment

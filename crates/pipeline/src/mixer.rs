@@ -1,4 +1,4 @@
-use audio::{Ducking, audible_clips, frames, limit, mix_clip};
+use audio::{Ducking, audible_clips, clean_voice, frames, limit, mix_clip};
 use domain::{
     Asset, AssetId, CancelFlag, Clip, Content, MediaError, TimeCode, TimeRange, Timeline,
 };
@@ -20,13 +20,15 @@ pub(crate) enum Unreadable {
 #[derive(Clone)]
 struct Piece {
     asset: AssetId,
+    clean: bool,
     range: TimeRange,
     samples: Arc<Vec<f32>>,
 }
 
 impl Piece {
-    fn covers(&self, asset: AssetId, range: TimeRange) -> bool {
+    fn covers(&self, asset: AssetId, clean: bool, range: TimeRange) -> bool {
         self.asset == asset
+            && self.clean == clean
             && self.range.start() <= range.start()
             && range.end() <= self.range.end()
     }
@@ -88,17 +90,22 @@ impl Mixer {
         let Some(asset) = assets.get(asset_id) else {
             return Ok(None);
         };
+        let clean = clip.sound.clean_voice;
         let known = used
             .iter()
             .chain(&self.decoded)
-            .find(|piece| piece.covers(*asset_id, range));
+            .find(|piece| piece.covers(*asset_id, clean, range));
         if let Some(piece) = known {
             return Ok(Some((piece.clone(), range.start())));
         }
         match read_audio(&asset.path, Some(range), FORMAT, cancel) {
-            Ok(samples) => {
+            Ok(mut samples) => {
+                if clean {
+                    clean_voice(&mut samples, FORMAT.channels);
+                }
                 let piece = Piece {
                     asset: *asset_id,
+                    clean,
                     range,
                     samples: Arc::new(samples),
                 };
