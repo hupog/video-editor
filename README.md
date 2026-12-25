@@ -133,7 +133,7 @@ Varios clips se pueden convertir en uno solo para moverlos, recortarlos, acelera
 Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus clips sueltos. Ten en cuenta:
 
 - **Copias:** al dividirlo, copiarlo o duplicarlo, todas las partes comparten lo de dentro: un cambio dentro se ve en todas. Solo se pega en el mismo proyecto.
-- **Niveles:** un anidado puede contener otros, hasta cuatro niveles, y nunca a sí mismo. En total, 100.000 clips.
+- **Niveles:** un anidado puede contener otros, hasta cuatro niveles, y nunca a sí mismo. En total, 10.000 clips dentro de anidados, y se dibujan a la vez como mucho 32 anidados con cambios propios.
 - **Duración:** no se puede estirar más allá de lo que contiene. Si dentro quitas material, ese trozo queda en negro y en silencio; si lo añades al final, alarga el clip de fuera para verlo.
 - **Sonido añadido después:** si al anidar no había sonido, el que añadas dentro no se oye fuera. Desanida y vuelve a anidar.
 - **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y la posición sí se respetan.
