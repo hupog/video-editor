@@ -333,6 +333,23 @@ pub(crate) const ACTIONS: [Action; 51] = [
     ),
 ];
 
+impl Shortcut {
+    const fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Back
+                | Self::Frames(_)
+                | Self::PreviousEdit
+                | Self::NextEdit
+                | Self::Undo
+                | Self::Redo
+                | Self::ZoomIn
+                | Self::ZoomOut
+                | Self::Clip(_)
+        )
+    }
+}
+
 impl Action {
     pub(crate) const fn name(&self, language: Language) -> &'static str {
         language.pick(self.spanish, self.english)
@@ -447,10 +464,12 @@ impl Keys {
         if name == ESCAPE {
             return Some(Shortcut::Dismiss);
         }
-        self.find(&combination(modifiers, &name)).or_else(|| {
+        let found = self.find(&combination(modifiers, &name)).or_else(|| {
             let without_shift = modifiers - Modifiers::SHIFT;
             self.find(&combination(without_shift, &name))
-        })
+        });
+        let is_held = matches!(event, Event::KeyPressed { repeat: true, .. });
+        found.filter(|shortcut| !is_held || shortcut.repeats())
     }
 
     pub(crate) fn assign(&mut self, id: &str, event: &Event) -> bool {
@@ -530,6 +549,32 @@ mod tests {
         ] {
             assert_eq!(keys.shortcut(&event), expected, "{event:?}");
         }
+    }
+
+    #[test]
+    fn a_held_key_repeats_moves_but_never_an_edit() {
+        let keys = Keys::default();
+        let held = |mut event: Event| {
+            if let Event::KeyPressed { repeat, .. } = &mut event {
+                *repeat = true;
+            }
+            keys.shortcut(&event)
+        };
+        for (name, modifiers) in [
+            ("q", Modifiers::empty()),
+            ("w", Modifiers::empty()),
+            ("m", Modifiers::empty()),
+            ("k", Modifiers::COMMAND),
+            ("v", Modifiers::COMMAND),
+            ("d", Modifiers::COMMAND),
+            (",", Modifiers::empty()),
+        ] {
+            assert_eq!(held(letter(name, modifiers)), None, "{name}");
+        }
+        let arrow = press(Key::Named(Named::ArrowLeft), Modifiers::empty());
+        assert_eq!(held(arrow), Some(Shortcut::Frames(-1)));
+        let undo = letter("z", Modifiers::COMMAND);
+        assert_eq!(held(undo), Some(Shortcut::Undo));
     }
 
     #[test]
