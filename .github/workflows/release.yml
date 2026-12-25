@@ -69,14 +69,23 @@ jobs:
           set CC=cl
           set CXX=cl
           echo VC_RUNTIME=%VCToolsRedistDir%x64\Microsoft.VC143.CRT>> "%GITHUB_ENV%"
-          cargo build --locked --release -p app-desktop -p app-cli
+          cargo build --locked --release -p app-desktop -p app-cli > "%RUNNER_TEMP%\build.log" 2>&1
+          set CODE=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\build.log"
+          exit /b %CODE%
       - name: Test
         shell: cmd
         run: |
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           set CC=cl
           set CXX=cl
-          cargo test --locked --release -p bootstrap
+          cargo test --locked --release -p bootstrap > "%RUNNER_TEMP%\build.log" 2>&1
+          set CODE=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\build.log"
+          exit /b %CODE%
+      - name: Explain the failure
+        if: failure()
+        run: tools/explain.sh "$RUNNER_TEMP/build.log"
       - name: Package
         id: package
         env:
@@ -104,21 +113,3 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
           NAME: ${{ steps.package.outputs.name }}
         run: gh release create "$TAG" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
-
-  report:
-    needs: windows
-    if: failure()
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      issues: write
-    steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          job="$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -n 1)"
-          gh api "repos/$GH_REPO/actions/jobs/$job/logs" > log.txt
-          { printf 'Run %s, commit %s\n\n```\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"; grep -n -i -E 'error|failed|cannot|not found' log.txt | cut -c1-300 | tail -n 40; printf '\n-----\n'; tail -n 60 log.txt | cut -c1-300; printf '```\n'; } > body.md
-          gh issue create --title "The Windows build failed" --body-file body.md
