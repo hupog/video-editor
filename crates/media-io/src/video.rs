@@ -244,7 +244,8 @@ impl VideoReader {
             Pixel::YUV420P | Pixel::YUVJ420P | Pixel::YUV420P10LE
         );
         let fits = frame.width().max(frame.height()) <= MAX_SIDE;
-        let frame = if native && fits {
+        let top_down = (0..frame.planes()).all(|index| i32::try_from(frame.stride(index)).is_ok());
+        let frame = if native && fits && top_down {
             frame
         } else {
             convert(&frame, depth, transparent)?
