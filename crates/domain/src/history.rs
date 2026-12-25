@@ -1,7 +1,8 @@
 use crate::edit::{EditCommand, EditError, apply};
 use crate::ids::{ClipId, SequenceId, TrackId};
+use crate::nesting::check_nesting;
 use crate::timeline::{
-    AssetCatalog, Canvas, Clip, Marker, TextStyle, Timeline, Track, TrackKind, TrackState,
+    AssetCatalog, Canvas, Clip, Marker, Sequence, TextStyle, Timeline, Track, TrackKind, TrackState,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -64,6 +65,10 @@ pub struct Delta {
     header: Option<Header>,
     upserts: Vec<(TrackId, Clip)>,
     removals: Vec<ClipId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    nested: Vec<(SequenceId, Delta)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dropped: Vec<SequenceId>,
 }
 
 impl Delta {
@@ -86,11 +91,28 @@ impl Delta {
                 .map(|(_, clip)| clip.id)
                 .filter(|id| !kept.contains(id))
                 .collect(),
+            nested: to
+                .nested
+                .iter()
+                .filter(|sequence| from.sequence(sequence.id) != Some(sequence))
+                .map(|sequence| sequence.id)
+                .map(|id| (id, Self::between(&from.only(id), &to.only(id))))
+                .collect(),
+            dropped: from
+                .nested
+                .iter()
+                .map(|sequence| sequence.id)
+                .filter(|id| to.sequence(*id).is_none())
+                .collect(),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.header.is_none() && self.upserts.is_empty() && self.removals.is_empty()
+        self.header.is_none()
+            && self.upserts.is_empty()
+            && self.removals.is_empty()
+            && self.nested.is_empty()
+            && self.dropped.is_empty()
     }
 
     #[must_use]
@@ -110,6 +132,20 @@ impl Delta {
         for (track, clip) in &self.upserts {
             clips.entry(*track).or_default().push(clip.clone());
         }
+        let is_kept = |sequence: &&Sequence| {
+            let changed = self.nested.iter().any(|(id, _)| *id == sequence.id);
+            !changed && !self.dropped.contains(&sequence.id)
+        };
+        let changed = self.nested.iter().map(|(id, delta)| {
+            let sequence = delta.apply_to(&timeline.only(*id));
+            Sequence {
+                id: *id,
+                tracks: sequence.tracks,
+                markers: sequence.markers,
+            }
+        });
+        let kept = timeline.nested.iter().filter(is_kept).cloned();
+        let nested = kept.chain(changed).collect();
         let header = self.header.clone().unwrap_or_else(|| Header::of(timeline));
         let mut result = Timeline {
             id: header.id,
@@ -127,6 +163,7 @@ impl Delta {
                     state: track.state,
                 })
                 .collect(),
+            nested,
         };
         result.normalize();
         result
@@ -218,20 +255,31 @@ impl History {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(step) = self.done.pop() else {
-            return false;
-        };
-        self.advance(step.backward.apply_to(&self.timeline));
-        self.undone.push(step);
-        true
+        self.step(
+            |own| (&mut own.done, &mut own.undone),
+            |step| &step.backward,
+        )
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(step) = self.undone.pop() else {
+        self.step(|own| (&mut own.undone, &mut own.done), |step| &step.forward)
+    }
+
+    fn step(
+        &mut self,
+        stacks: fn(&mut Self) -> (&mut Vec<Step>, &mut Vec<Step>),
+        delta: fn(&Step) -> &Delta,
+    ) -> bool {
+        let Some(step) = stacks(self).0.pop() else {
             return false;
         };
-        self.advance(step.forward.apply_to(&self.timeline));
-        self.done.push(step);
+        let next = delta(&step).apply_to(&self.timeline);
+        if check_nesting(&next).is_err() {
+            stacks(self).0.push(step);
+            return false;
+        }
+        stacks(self).1.push(step);
+        self.advance(next);
         true
     }
 

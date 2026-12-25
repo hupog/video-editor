@@ -2,7 +2,7 @@ use domain::{Asset, AssetId, ClipId, Cube, MediaError, MediaKind, TimeCode, Time
 use media_io::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
 use render::{
     Compositor, Drawing, Grading, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes,
-    RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, layers_at,
+    RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, clips_near, layers_at,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,6 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use video_surface::{GpuHandle, SurfaceFrame};
 
 const TIMING_MARGIN: TimeCode = TimeCode::from_millis(1);
+const KEPT_OPEN: TimeCode = TimeCode::from_millis(2000);
 
 type Prepared = (ClipId, Opened);
 type Assets = HashMap<AssetId, Asset>;
@@ -94,8 +95,9 @@ impl Painter {
     }
 
     pub(crate) fn prepare(&mut self, timeline: &Timeline, assets: &Assets, ahead: TimeCode) {
-        for layer in layers_at(timeline, ahead) {
-            let LayerSource::Media { asset, time } = layer.source else {
+        let layers = layers_at(timeline, ahead);
+        for layer in layers.iter().flat_map(Layer::with_nested) {
+            let LayerSource::Media { asset, from, .. } = layer.source else {
                 continue;
             };
             let known = self.readers.contains_key(&layer.clip);
@@ -105,14 +107,10 @@ impl Painter {
             if known || !self.warming.insert(layer.clip) {
                 continue;
             }
-            let start = timeline
-                .clip(layer.clip)
-                .and_then(|(_, clip)| clip.source_range())
-                .map_or(time, |range| range.start());
             let (id, path, still) = (asset.id, asset.path.clone(), is_still(asset));
             let (clip, sender) = (layer.clip, self.ready.clone());
             std::thread::spawn(move || {
-                if let Some(reader) = opened(&path, still, start)
+                if let Some(reader) = opened(&path, still, from)
                     && let prepared = (
                         clip,
                         Opened {
@@ -141,31 +139,30 @@ impl Painter {
             self.warming.remove(&clip);
             self.readers.entry(clip).or_insert(opened);
         }
-        let near = |clip: &ClipId| {
-            timeline.clip(*clip).is_some_and(|(_, clip)| {
-                clip.start <= time + TimeCode::from_millis(2000)
-                    && time <= clip.end() + TimeCode::from_millis(2000)
-            })
-        };
-        self.readers.retain(|clip, _| near(clip));
-        for layer in &layers {
-            if let LayerSource::Media { asset, time } = layer.source
+        let near = clips_near(timeline, time, KEPT_OPEN);
+        self.readers.retain(|clip, _| near.contains(clip));
+        let every: Vec<_> = layers.iter().flat_map(Layer::with_nested).collect();
+        for layer in &every {
+            if let LayerSource::Media { asset, time, .. } = layer.source
                 && let Some(asset) = assets.get(&asset)
             {
                 self.advance(layer.clip, asset, time)?;
             }
         }
-        for path in layers.iter().filter_map(|layer| Some(&layer.lut?.path)) {
+        for path in every.iter().filter_map(|layer| Some(&layer.lut?.path)) {
             if !self.cubes.contains_key(path) {
                 self.cubes.insert(path.clone(), cube(path));
             }
         }
-        let texts: Vec<Option<Arc<TextImage>>> = layers
+        let texts: HashMap<ClipId, Arc<TextImage>> = every
             .iter()
-            .map(|layer| match layer.source {
-                LayerSource::Media { .. } | LayerSource::Adjustment => None,
+            .filter_map(|layer| match layer.source {
+                LayerSource::Media { .. } | LayerSource::Adjustment | LayerSource::Nested(_) => {
+                    None
+                }
                 LayerSource::Title(title) => {
-                    Some(self.text.title(title, timeline.text_style(), self.size))
+                    let image = self.text.title(title, timeline.text_style(), self.size);
+                    Some((layer.clip, image))
                 }
                 LayerSource::Caption {
                     words,
@@ -173,35 +170,17 @@ impl Painter {
                     elapsed,
                 } => {
                     let design = (style, timeline.text_style());
-                    Some(self.text.caption(words, design, elapsed, self.size))
+                    let image = self.text.caption(words, design, elapsed, self.size);
+                    Some((layer.clip, image))
                 }
             })
             .collect();
-        let drawings: Vec<_> = layers
-            .iter()
-            .zip(&texts)
-            .filter_map(|(layer, text)| {
-                let pixels = if let Some(image) = text {
-                    Pixels::Text(image)
-                } else if layer.source == LayerSource::Adjustment {
-                    Pixels::Below
-                } else {
-                    let reader = &self.readers.get(&layer.clip)?.reader;
-                    Pixels::Video(planes(reader.current()?, reader.rotation()))
-                };
-                let grading = layer.lut.and_then(|lut| {
-                    Some(Grading {
-                        name: &lut.path,
-                        cube: self.cubes.get(&lut.path)?.as_ref()?,
-                        strength: lut.strength,
-                    })
-                });
-                Some(Drawing {
-                    grading,
-                    ..drawing(layer, pixels)
-                })
-            })
-            .collect();
+        let ready = Ready {
+            readers: &self.readers,
+            cubes: &self.cubes,
+            texts: &texts,
+        };
+        let drawings = ready.drawings(&mut self.compositor, &layers);
         finish(&mut self.compositor, &drawings)
     }
 
@@ -223,6 +202,52 @@ impl Painter {
         };
         opened.reader.picture_at(moment(is_still(asset), time))?;
         Ok(())
+    }
+}
+
+struct Ready<'a> {
+    readers: &'a HashMap<ClipId, Opened>,
+    cubes: &'a HashMap<String, Option<Cube>>,
+    texts: &'a HashMap<ClipId, Arc<TextImage>>,
+}
+
+impl<'a> Ready<'a> {
+    fn drawings(&self, compositor: &mut Compositor, layers: &'a [Layer<'a>]) -> Vec<Drawing<'a>> {
+        layers
+            .iter()
+            .filter_map(|layer| {
+                let pixels = self.pixels(compositor, layer)?;
+                let grading = layer.lut.and_then(|lut| {
+                    Some(Grading {
+                        name: &lut.path,
+                        cube: self.cubes.get(&lut.path)?.as_ref()?,
+                        strength: lut.strength,
+                    })
+                });
+                Some(Drawing {
+                    grading,
+                    ..drawing(layer, pixels)
+                })
+            })
+            .collect()
+    }
+
+    fn pixels(&self, compositor: &mut Compositor, layer: &'a Layer<'a>) -> Option<Pixels<'a>> {
+        Some(match &layer.source {
+            LayerSource::Media { .. } => {
+                let reader = &self.readers.get(&layer.clip)?.reader;
+                Pixels::Video(planes(reader.current()?, reader.rotation()))
+            }
+            LayerSource::Title(_) | LayerSource::Caption { .. } => {
+                Pixels::Text(self.texts.get(&layer.clip)?)
+            }
+            LayerSource::Adjustment => Pixels::Below,
+            LayerSource::Nested(inner) => {
+                let drawings = self.drawings(compositor, inner);
+                compositor.compose_nested(layer.clip, &drawings);
+                Pixels::Nested
+            }
+        })
     }
 }
 

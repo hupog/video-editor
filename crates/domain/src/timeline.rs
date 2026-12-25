@@ -1,5 +1,6 @@
 use crate::animated::Animated;
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,7 @@ use thiserror::Error;
 
 const MAX_DUCK_DB: f32 = 60.0;
 const LONGEST_EDIT: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
-const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
+pub(crate) const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Canvas {
@@ -275,12 +276,51 @@ pub enum Content {
         words: Vec<Word>,
         style: StyleId,
     },
+    Nested {
+        sequence: SequenceId,
+        source_start: TimeCode,
+        speed: Speed,
+    },
 }
 
 impl Content {
+    const fn source(&self) -> Option<(TimeCode, Speed)> {
+        match self {
+            Self::Asset {
+                source_start,
+                speed,
+                ..
+            }
+            | Self::Nested {
+                source_start,
+                speed,
+                ..
+            } => Some((*source_start, *speed)),
+            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } => None,
+        }
+    }
+
+    const fn source_mut(&mut self) -> Option<(&mut TimeCode, &mut Speed)> {
+        match self {
+            Self::Asset {
+                source_start,
+                speed,
+                ..
+            }
+            | Self::Nested {
+                source_start,
+                speed,
+                ..
+            } => Some((source_start, speed)),
+            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } => None,
+        }
+    }
+
     fn fits(&self, kind: TrackKind) -> bool {
         match self {
-            Self::Asset { .. } => matches!(kind, TrackKind::Video | TrackKind::Audio),
+            Self::Asset { .. } | Self::Nested { .. } => {
+                matches!(kind, TrackKind::Video | TrackKind::Audio)
+            }
             Self::Title { .. } | Self::Adjustment => kind == TrackKind::Video,
             Self::Caption { .. } => kind == TrackKind::Caption,
         }
@@ -334,16 +374,9 @@ impl Clip {
     }
 
     pub fn source_range(&self) -> Option<TimeRange> {
-        let Content::Asset {
-            source_start,
-            speed,
-            ..
-        } = &self.content
-        else {
-            return None;
-        };
+        let (start, speed) = self.content.source()?;
         let length = speed.timeline_to_source(self.duration);
-        TimeRange::new(*source_start, *source_start + length).ok()
+        TimeRange::new(start, start + length).ok()
     }
 
     pub(crate) fn trim_start(&mut self, delta: TimeCode) {
@@ -351,6 +384,11 @@ impl Clip {
         self.duration = self.duration - delta;
         match &mut self.content {
             Content::Asset {
+                source_start,
+                speed,
+                ..
+            }
+            | Content::Nested {
                 source_start,
                 speed,
                 ..
@@ -376,7 +414,7 @@ impl Clip {
     }
 
     pub(crate) fn change_speed(&mut self, to: Speed) -> bool {
-        let Content::Asset { speed, .. } = &mut self.content else {
+        let Some((_, speed)) = self.content.source_mut() else {
             return false;
         };
         let before = self.duration;
@@ -390,12 +428,7 @@ impl Clip {
     }
 
     pub(crate) fn slip(&mut self, delta: TimeCode) -> bool {
-        let Content::Asset {
-            source_start,
-            speed,
-            ..
-        } = &mut self.content
-        else {
+        let Some((source_start, speed)) = self.content.source_mut() else {
             return false;
         };
         *source_start += delta;
@@ -496,6 +529,32 @@ pub struct Marker {
     pub label: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Sequence {
+    pub(crate) id: SequenceId,
+    pub(crate) tracks: Vec<Track>,
+    #[serde(default)]
+    pub(crate) markers: Vec<Marker>,
+}
+
+impl Sequence {
+    pub const fn id(&self) -> SequenceId {
+        self.id
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    pub fn markers(&self) -> &[Marker] {
+        &self.markers
+    }
+
+    pub fn duration(&self) -> TimeCode {
+        length(&self.tracks)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssetFacts {
     pub duration: Option<TimeCode>,
@@ -535,6 +594,12 @@ pub enum Violation {
     InvalidCanvas,
     #[error("the text style has an invalid value")]
     InvalidTextStyle,
+    #[error("clip {0} opens a nested sequence that does not exist")]
+    UnknownSequence(ClipId),
+    #[error("a nested sequence contains itself or is more than {MAX_DEPTH} levels deep")]
+    NestedTooDeep,
+    #[error("the nested sequences have too many clips")]
+    NestedTooLarge,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -571,6 +636,8 @@ pub struct Timeline {
     pub(crate) tracks: Vec<Track>,
     pub(crate) markers: Vec<Marker>,
     pub(crate) text_style: TextStyle,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) nested: Vec<Sequence>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -582,6 +649,8 @@ struct RawTimeline {
     markers: Vec<Marker>,
     #[serde(default)]
     text_style: TextStyle,
+    #[serde(default)]
+    nested: Vec<Sequence>,
 }
 
 impl TryFrom<RawTimeline> for Timeline {
@@ -594,6 +663,7 @@ impl TryFrom<RawTimeline> for Timeline {
             tracks: raw.tracks,
             markers: raw.markers,
             text_style: raw.text_style,
+            nested: raw.nested,
         };
         timeline.normalize();
         timeline.validate_structure()?;
@@ -609,6 +679,7 @@ impl Timeline {
             tracks: Vec::new(),
             markers: Vec::new(),
             text_style: TextStyle::default(),
+            nested: Vec::new(),
         };
         timeline.validate_structure()?;
         Ok(timeline)
@@ -648,9 +719,7 @@ impl Timeline {
     }
 
     pub fn clips(&self) -> impl Iterator<Item = (&Track, &Clip)> {
-        self.tracks
-            .iter()
-            .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+        clips_of(&self.tracks)
     }
 
     pub fn clip(&self, id: ClipId) -> Option<(&Track, &Clip)> {
@@ -658,23 +727,27 @@ impl Timeline {
     }
 
     pub fn duration(&self) -> TimeCode {
-        self.tracks
-            .iter()
-            .map(Track::end)
-            .max()
-            .unwrap_or(TimeCode::ZERO)
+        length(&self.tracks)
     }
 
     pub(crate) fn normalize(&mut self) {
-        for track in &mut self.tracks {
-            track.sort();
+        let nested = self.nested.iter_mut();
+        let scopes = nested.map(|sequence| (&mut sequence.tracks, &mut sequence.markers));
+        for (tracks, markers) in scopes.chain([(&mut self.tracks, &mut self.markers)]) {
+            tracks.iter_mut().for_each(Track::sort);
+            markers.sort_by_key(|marker| (marker.at, marker.id));
         }
-        self.markers.sort_by_key(|marker| (marker.at, marker.id));
+        self.nested.sort_by_key(|sequence| sequence.id);
+    }
+
+    pub(crate) fn scopes(&self) -> impl Iterator<Item = &[Track]> {
+        let nested = self.nested.iter().map(|sequence| &sequence.tracks[..]);
+        std::iter::once(&self.tracks[..]).chain(nested)
     }
 
     pub fn validate(&self, assets: &AssetCatalog) -> Result<(), Violation> {
         self.validate_structure()?;
-        for (track, clip) in self.clips() {
+        for (track, clip) in self.scopes().flat_map(clips_of) {
             if clip.end() > LONGEST_EDIT {
                 return Err(Violation::TooLong(clip.id));
             }
@@ -712,32 +785,47 @@ impl Timeline {
         if !self.text_style.is_valid() {
             return Err(Violation::InvalidTextStyle);
         }
-        let mut seen = HashSet::new();
-        for track in &self.tracks {
-            if !seen.insert(*track.id.as_uuid()) {
-                return Err(Violation::Duplicate(*track.id.as_uuid()));
+        self.scopes().try_for_each(validate_tracks)?;
+        check_nesting(self)
+    }
+}
+
+fn clips_of(tracks: &[Track]) -> impl Iterator<Item = (&Track, &Clip)> {
+    tracks
+        .iter()
+        .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+}
+
+fn length(tracks: &[Track]) -> TimeCode {
+    tracks.iter().map(Track::end).max().unwrap_or_default()
+}
+
+fn validate_tracks(tracks: &[Track]) -> Result<(), Violation> {
+    let mut seen = HashSet::new();
+    for track in tracks {
+        if !seen.insert(*track.id.as_uuid()) {
+            return Err(Violation::Duplicate(*track.id.as_uuid()));
+        }
+        if !track.state.gain_db.is_finite() {
+            return Err(Violation::InvalidTrackGain(track.id));
+        }
+        for clip in &track.clips {
+            if !seen.insert(*clip.id.as_uuid()) {
+                return Err(Violation::Duplicate(*clip.id.as_uuid()));
             }
-            if !track.state.gain_db.is_finite() {
-                return Err(Violation::InvalidTrackGain(track.id));
-            }
-            for clip in &track.clips {
-                if !seen.insert(*clip.id.as_uuid()) {
-                    return Err(Violation::Duplicate(*clip.id.as_uuid()));
-                }
-                validate_clip(track.kind, clip)?;
-            }
-            for pair in track.clips.windows(2) {
-                if pair[1].start < pair[0].end() {
-                    return Err(Violation::Overlap {
-                        track: track.id,
-                        first: pair[0].id,
-                        second: pair[1].id,
-                    });
-                }
+            validate_clip(track.kind, clip)?;
+        }
+        for pair in track.clips.windows(2) {
+            if pair[1].start < pair[0].end() {
+                return Err(Violation::Overlap {
+                    track: track.id,
+                    first: pair[0].id,
+                    second: pair[1].id,
+                });
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn validate_clip(kind: TrackKind, clip: &Clip) -> Result<(), Violation> {
@@ -746,6 +834,12 @@ fn validate_clip(kind: TrackKind, clip: &Clip) -> Result<(), Violation> {
     }
     if clip.duration <= TimeCode::ZERO {
         return Err(Violation::EmptyClip(clip.id));
+    }
+    let is_nested = matches!(clip.content, Content::Nested { .. });
+    let is_sensible =
+        |range: TimeRange| !range.start().is_negative() && range.end() <= LONGEST_EDIT;
+    if is_nested && !clip.source_range().is_some_and(is_sensible) {
+        return Err(Violation::OutsideSource(clip.id));
     }
     if !clip.content.fits(kind) {
         return Err(Violation::WrongTrackKind(clip.id));

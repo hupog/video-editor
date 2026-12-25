@@ -8,6 +8,7 @@ use crate::lanes::{self, Step};
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::multicam;
+use crate::nested::Nested;
 use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
@@ -114,6 +115,7 @@ pub(crate) enum Message {
     Chosen(Choice),
     Copied(Afterwards, Result<String>),
     TimelineScrolled(f32),
+    NestedClosed,
     Web(web::Event),
     Voice(voice::Message),
     MenuAsked(Rectangle),
@@ -210,6 +212,7 @@ pub(crate) struct Editor {
     surface: Arc<dyn VideoSurface>,
     project: ProjectSummary,
     timeline: Option<Arc<TimelineDto>>,
+    nested: Nested,
     assets: Vec<AssetDto>,
     names: HashMap<Uuid, String>,
     waveforms: HashMap<Uuid, Vec<u8>>,
@@ -339,6 +342,7 @@ impl Editor {
             surface,
             project,
             timeline: None,
+            nested: Nested::default(),
             assets: Vec::new(),
             names: HashMap::new(),
             waveforms: HashMap::new(),
@@ -440,6 +444,7 @@ impl Editor {
     }
 
     fn apply(&mut self, commands: Vec<TimelineCommandDto>) -> Task<Message> {
+        let commands = TimelineCommandDto::inside(self.nested.sequence(), commands);
         self.change(Change::Apply(commands))
     }
 
@@ -560,6 +565,7 @@ impl Editor {
             Choice::Paste { at, mode } => self.paste(at, mode),
             Choice::Title(at) => self.add_title(at, language),
             Choice::Toggle(track, switch) => self.toggle(track, switch),
+            Choice::Open(clip) => self.open_nested(clip),
             Choice::SelectFrom(at) => {
                 self.selection = self
                     .clips()
@@ -573,6 +579,48 @@ impl Editor {
                 Task::none()
             }
         }
+    }
+
+    fn open_nested(&mut self, clip: Uuid) -> Task<Message> {
+        let found = self.clips().find(|(_, found)| found.id == clip);
+        let Some(clip) = found.map(|(_, clip)| clip.clone()) else {
+            return Task::none();
+        };
+        let playhead = self.nested.enter(&clip, self.playhead);
+        playhead.map_or_else(Task::none, |playhead| self.change_level(playhead))
+    }
+
+    fn close_nested(&mut self) -> Task<Message> {
+        let playhead = self.nested.leave();
+        playhead.map_or_else(Task::none, |playhead| self.change_level(playhead))
+    }
+
+    fn change_level(&mut self, playhead: i64) -> Task<Message> {
+        self.selection.clear();
+        self.timeline = self.nested.shown();
+        self.look_at(playhead);
+        self.inspect();
+        self.load_pictures()
+    }
+
+    fn look_at(&mut self, playhead: i64) {
+        self.next_playhead = None;
+        self.scroll = 0.0;
+        self.cache.clear();
+        self.services.pause();
+        if let Err(error) = self.open_program() {
+            tracing::warn!(%error, "the nested clip could not be shown");
+        }
+        self.viewer = Viewer::Program;
+        self.seek_program(playhead);
+    }
+
+    fn open_program(&self) -> Result<()> {
+        let project = self.project.id;
+        self.nested.sequence().map_or_else(
+            || self.services.open(project),
+            |sequence| self.services.open_nested(project, sequence),
+        )
     }
 
     fn paste(&mut self, at_ticks: i64, mode: PlaceMode) -> Task<Message> {
@@ -653,8 +701,12 @@ impl Editor {
     }
 
     fn show(&mut self, timeline: Arc<TimelineDto>) -> Task<Message> {
+        let (timeline, returned) = self.nested.update(timeline);
         let end = timeline.duration_ticks;
         self.timeline = Some(timeline);
+        if let Some(playhead) = returned {
+            self.look_at(playhead);
+        }
         if self.next_playhead.is_none() && self.playhead > end {
             self.seek_program(end);
         }
@@ -839,6 +891,7 @@ impl Editor {
             Message::Copied(afterwards, Ok(content)) => return self.copied(afterwards, content),
             Message::MenuClosed => self.menu = None,
             Message::MenuAsked(area) => self.ask_menu(area),
+            Message::NestedClosed => return self.close_nested(),
             Message::Chosen(choice) => return self.chosen(choice, language),
             Message::TimelineScrolled(offset) => self.lanes_offset = offset,
             Message::AssetsLoaded(Ok(assets)) => {
@@ -1431,7 +1484,7 @@ impl Editor {
                 self.services.open_source(project, chosen.asset),
                 chosen.position,
             ),
-            _ => (self.services.open(project), self.playhead),
+            _ => (self.open_program(), self.playhead),
         };
         match opened {
             Ok(()) => {
@@ -1564,6 +1617,7 @@ impl Editor {
             }
             Gesture::Toggle(track, switch) => return self.toggle(track, switch),
             Gesture::Menu(spot, at) => self.open_menu(spot, at),
+            Gesture::Open(clip) => return self.open_nested(clip),
         }
         Task::none()
     }
@@ -2204,6 +2258,7 @@ impl Editor {
             Some(timeline) => responsive(move |room| {
                 let scene = Scene {
                     timeline,
+                    language,
                     names: &self.names,
                     waveforms: &self.waveforms,
                     thumbnails: &self.thumbnails,
@@ -2230,11 +2285,15 @@ impl Editor {
             .into(),
             None => Space::new().height(Fill).into(),
         };
-        container(column![tools, body].spacing(8).padding(8))
-            .width(Fill)
-            .height(Fill)
-            .style(style::panel)
-            .into()
+        container(
+            column![tools, self.nested.bar(language), body]
+                .spacing(8)
+                .padding(8),
+        )
+        .width(Fill)
+        .height(Fill)
+        .style(style::panel)
+        .into()
     }
 }
 

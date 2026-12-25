@@ -77,6 +77,7 @@ impl Default for FakeServices {
             frame_ticks: TICKS_PER_SECOND / 30,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            nested: Vec::new(),
         };
         Self {
             project,

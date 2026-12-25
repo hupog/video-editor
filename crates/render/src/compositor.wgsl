@@ -197,8 +197,22 @@ fn finished(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn adjusted(in: Varying) -> @location(0) vec4<f32> {
-    let color = taken(first, in.uv).rgb;
+    let below = taken(first, in.uv);
+    let color = below.rgb / max(below.a, 0.0001);
     let opacity = layer.opacity * mask_amount(in.uv);
+    return vec4<f32>(finished(color, in.uv) * below.a * opacity, opacity);
+}
+
+@fragment
+fn nested(in: Varying) -> @location(0) vec4<f32> {
+    let inner = taken(first, in.uv);
+    var color = inner.rgb / max(inner.a, 0.0001);
+    var opacity = layer.opacity * inner.a * mask_amount(in.uv);
+    if (layer.key.x > 0.5) {
+        let signal = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+        opacity = opacity * (1.0 - screen_amount(signal));
+        color = srgb_to_linear(without_spill(signal));
+    }
     return vec4<f32>(finished(color, in.uv) * opacity, opacity);
 }
 

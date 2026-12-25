@@ -40,6 +40,7 @@ impl Shared {
     fn used_credits(&self, id: ProjectId) -> Result<Vec<CreditDto>> {
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         let used: HashSet<AssetId> = timeline
+            .unnested()
             .clips()
             .filter_map(|(_, clip)| match clip.content {
                 Content::Asset { asset_id, .. } => Some(asset_id),

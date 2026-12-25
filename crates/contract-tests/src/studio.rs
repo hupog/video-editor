@@ -79,6 +79,10 @@ impl PlaybackService for FakeServices {
         Ok(())
     }
 
+    fn open_nested(&self, _: Uuid, _: Uuid) -> Result<()> {
+        Ok(())
+    }
+
     fn play(&self) {
         self.studio.playback.lock().unwrap().playing = true;
     }

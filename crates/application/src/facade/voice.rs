@@ -1,10 +1,10 @@
-use super::{AiTask, Core, Shared, blocking};
+use super::{AiTask, Core, Shared, blocking, view};
 use crate::jobs::{JobHandle, Lane};
 use crate::mapping::{self, invalid};
 use crate::{narration, script};
 use async_trait::async_trait;
 use contracts::{JobId, JobKind, JobOutcome, Result, ServiceError, VoiceScriptDto, VoiceService};
-use domain::{Asset, Brief, Content, Origin, ProjectId, TimeCode};
+use domain::{Asset, Brief, Content, EditCommand, Origin, ProjectId, TimeCode};
 use std::collections::HashSet;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -12,7 +12,7 @@ use uuid::Uuid;
 impl Shared {
     pub(super) fn script_message(&self, id: ProjectId, brief: &Brief) -> Result<String> {
         let assets = self.assets(id)?;
-        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let timeline = self.with_history(id, |history| Ok(history.timeline().unnested()))?;
         let voices: HashSet<_> = narration::voice_clips(&timeline)
             .filter_map(|clip| match &clip.content {
                 Content::Asset { asset_id, .. } => Some(*asset_id),
@@ -84,14 +84,15 @@ impl Shared {
         let unheard = self.listen_to(&asset, job)?;
         let assets = self.assets(id)?;
         let transcripts = self.transcripts(&assets)?;
-        let (timeline, revision) = self.with_history(id, |history| {
-            Ok((Arc::clone(history.timeline()), history.revision()))
-        })?;
+        let scope = self.scope(id);
+        let (timeline, revision) =
+            self.with_history(id, |history| Ok((view(history, scope), history.revision())))?;
         let voice = (asset.id, duration);
         let attached =
             narration::attach(&timeline, voice, at, &transcripts, &super::catalog(&assets))
                 .map_err(|error| mapping::edit(&error))?;
-        let edited = self.edit(id, revision, &attached.commands, Origin::User)?;
+        let commands = EditCommand::inside(scope, attached.commands);
+        let edited = self.edit(id, revision, &commands, Origin::User)?;
         let without_captions = (!attached.has_captions)
             .then(|| unheard.unwrap_or_else(|| invalid("nothing is said in the file")));
         Ok(JobOutcome::VoiceAttached {

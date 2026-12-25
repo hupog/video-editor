@@ -1,13 +1,15 @@
 use domain::{
-    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, StyleId, TimeCode,
-    Timeline, Title, Track, TrackKind, TransitionKind, Word,
+    Animated, AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, SequenceId,
+    StyleId, TimeCode, Timeline, Title, Track, TrackKind, Transform, TransitionKind, Word,
 };
+use std::collections::HashSet;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum LayerSource<'a> {
     Media {
         asset: AssetId,
         time: TimeCode,
+        from: TimeCode,
     },
     Title(&'a Title),
     Adjustment,
@@ -16,6 +18,7 @@ pub enum LayerSource<'a> {
         style: &'a StyleId,
         elapsed: TimeCode,
     },
+    Nested(Vec<Layer<'a>>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,7 +46,7 @@ impl MaskArea {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Layer<'a> {
     pub clip: ClipId,
     pub source: LayerSource<'a>,
@@ -58,92 +61,218 @@ pub struct Layer<'a> {
     pub mask: Option<MaskArea>,
 }
 
+impl Layer<'_> {
+    fn is_unchanged(&self) -> bool {
+        let plain = Transform::default();
+        let same = |value: f32, property: &Animated| {
+            (value - property.sample(TimeCode::ZERO)).abs() <= f32::EPSILON
+        };
+        same(self.x, &plain.x)
+            && same(self.y, &plain.y)
+            && same(self.scale, &plain.scale)
+            && same(self.rotation_degrees, &plain.rotation)
+            && same(self.opacity, &plain.opacity)
+            && self.color == ColorAdjust::default()
+            && self.lut.is_none()
+            && self.mask.is_none()
+    }
+
+    pub fn with_nested(&self) -> Vec<&Self> {
+        let mut found = vec![self];
+        if let LayerSource::Nested(inner) = &self.source {
+            found.extend(inner.iter().flat_map(Self::with_nested));
+        }
+        found
+    }
+}
+
 pub fn layers_at(timeline: &Timeline, time: TimeCode) -> Vec<Layer<'_>> {
-    let of_kind = |kind| {
-        timeline
-            .tracks()
+    let scope = Scope {
+        timeline,
+        tracks: timeline.tracks(),
+        holder: None,
+    };
+    scope.layers(time, time)
+}
+
+pub fn clips_near(timeline: &Timeline, time: TimeCode, margin: TimeCode) -> HashSet<ClipId> {
+    let scope = Scope {
+        timeline,
+        tracks: timeline.tracks(),
+        holder: None,
+    };
+    let mut found = HashSet::new();
+    scope.gather(time - margin, time + margin, &mut found);
+    found
+}
+
+#[derive(Clone, Copy)]
+struct Scope<'a> {
+    timeline: &'a Timeline,
+    tracks: &'a [Track],
+    holder: Option<ClipId>,
+}
+
+impl<'a> Scope<'a> {
+    fn key(&self, clip: &Clip) -> ClipId {
+        self.holder.map_or(clip.id, |holder| clip.id.within(holder))
+    }
+
+    fn inside(&self, clip: &Clip, sequence: SequenceId) -> Option<(Self, TimeCode)> {
+        let sequence = self.timeline.sequence(sequence)?;
+        let inner = Self {
+            tracks: sequence.tracks(),
+            holder: Some(self.key(clip)),
+            ..*self
+        };
+        Some((inner, sequence.duration()))
+    }
+
+    fn gather(&self, from: TimeCode, to: TimeCode, found: &mut HashSet<ClipId>) {
+        let clips = self.tracks.iter().flat_map(|track| &track.clips);
+        for clip in clips.filter(|clip| clip.start <= to && from <= clip.end()) {
+            found.insert(self.key(clip));
+            if let Content::Nested {
+                sequence,
+                source_start,
+                speed,
+            } = &clip.content
+                && let Some((inner, _)) = self.inside(clip, *sequence)
+            {
+                let within = |at| *source_start + speed.timeline_to_source(at - clip.start);
+                inner.gather(within(from), within(to), found);
+            }
+        }
+    }
+
+    fn layers(&self, time: TimeCode, shown: TimeCode) -> Vec<Layer<'a>> {
+        let of_kind = |kind| {
+            self.tracks
+                .iter()
+                .filter(move |track| track.kind == kind && !track.state.hidden)
+        };
+        let mut pictures = Vec::new();
+        let mut captions = Vec::new();
+        for track in of_kind(TrackKind::Video).chain(of_kind(TrackKind::Caption)) {
+            let mut found = Vec::new();
+            if let Some(clip) = track.clip_at(shown) {
+                self.add_clip(&mut found, track, clip, time);
+            }
+            for layer in found.into_iter().filter(|layer| layer.opacity > 0.0) {
+                let is_unchanged = layer.is_unchanged();
+                match layer.source {
+                    LayerSource::Nested(inner) if is_unchanged => {
+                        for layer in inner {
+                            if matches!(layer.source, LayerSource::Caption { .. }) {
+                                captions.push(layer);
+                            } else {
+                                pictures.push(layer);
+                            }
+                        }
+                    }
+                    LayerSource::Caption { .. } => captions.push(layer),
+                    _ => pictures.push(layer),
+                }
+            }
+        }
+        pictures.extend(captions);
+        pictures
+    }
+
+    fn add_clip(
+        &self,
+        layers: &mut Vec<Layer<'a>>,
+        track: &'a Track,
+        clip: &'a Clip,
+        time: TimeCode,
+    ) {
+        let incoming = (!clip.disabled).then(|| self.layer(clip, time));
+        let active = clip
+            .transition_in
+            .filter(|transition| time - clip.start < transition.duration);
+        let Some(transition) = active else {
+            layers.extend(incoming);
+            return;
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a transition needs no more than f32 precision"
+        )]
+        let progress = ((time - clip.start).as_seconds() / transition.duration.as_seconds())
+            .clamp(0.0, 1.0) as f32;
+        let outgoing = track
+            .clips
             .iter()
-            .filter(move |track| track.kind == kind && !track.state.hidden)
-    };
-    let mut layers = Vec::new();
-    for track in of_kind(TrackKind::Video).chain(of_kind(TrackKind::Caption)) {
-        if let Some(clip) = track.clip_at(time) {
-            add_clip(&mut layers, track, clip, time);
+            .find(|other| other.end() == clip.start && !other.disabled)
+            .map(|other| self.layer(other, time));
+        let (before, after) = match transition.kind {
+            TransitionKind::Dissolve => ((0.0, 1.0), (0.0, progress)),
+            TransitionKind::FadeThroughBlack => (
+                (0.0, (1.0 - progress * 2.0).max(0.0)),
+                (0.0, (progress * 2.0 - 1.0).max(0.0)),
+            ),
+            TransitionKind::SlideLeft => ((-progress, 1.0), (1.0 - progress, 1.0)),
+        };
+        for (candidate, (shift, opacity)) in [(outgoing, before), (incoming, after)] {
+            if let Some(mut layer) = candidate {
+                layer.x += shift;
+                layer.opacity *= opacity;
+                layers.push(layer);
+            }
         }
     }
-    layers.retain(|layer| layer.opacity > 0.0);
-    layers
-}
 
-fn add_clip<'a>(layers: &mut Vec<Layer<'a>>, track: &'a Track, clip: &'a Clip, time: TimeCode) {
-    let incoming = (!clip.disabled).then(|| layer(clip, time));
-    let active = clip
-        .transition_in
-        .filter(|transition| time - clip.start < transition.duration);
-    let Some(transition) = active else {
-        layers.extend(incoming);
-        return;
-    };
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a transition needs no more than f32 precision"
-    )]
-    let progress = ((time - clip.start).as_seconds() / transition.duration.as_seconds())
-        .clamp(0.0, 1.0) as f32;
-    let outgoing = track
-        .clips
-        .iter()
-        .find(|other| other.end() == clip.start && !other.disabled)
-        .map(|other| layer(other, time));
-    let (before, after) = match transition.kind {
-        TransitionKind::Dissolve => ((0.0, 1.0), (0.0, progress)),
-        TransitionKind::FadeThroughBlack => (
-            (0.0, (1.0 - progress * 2.0).max(0.0)),
-            (0.0, (progress * 2.0 - 1.0).max(0.0)),
-        ),
-        TransitionKind::SlideLeft => ((-progress, 1.0), (1.0 - progress, 1.0)),
-    };
-    for (candidate, (shift, opacity)) in [(outgoing, before), (incoming, after)] {
-        if let Some(mut layer) = candidate {
-            layer.x += shift;
-            layer.opacity *= opacity;
-            layers.push(layer);
+    fn layer(&self, clip: &'a Clip, time: TimeCode) -> Layer<'a> {
+        let elapsed = time - clip.start;
+        let source = match &clip.content {
+            Content::Asset {
+                asset_id,
+                source_start,
+                speed,
+            } => LayerSource::Media {
+                asset: *asset_id,
+                time: *source_start + speed.timeline_to_source(elapsed),
+                from: *source_start,
+            },
+            Content::Nested {
+                sequence,
+                source_start,
+                speed,
+            } => {
+                let inner = self.inside(clip, *sequence);
+                LayerSource::Nested(inner.map_or_else(Vec::new, |(inner, length)| {
+                    let time = *source_start + speed.timeline_to_source(elapsed);
+                    let last = length - TimeCode::from_ticks(1);
+                    let shown = if elapsed < clip.duration {
+                        time
+                    } else {
+                        time.min(last)
+                    };
+                    inner.layers(time, shown)
+                }))
+            }
+            Content::Title { title } => LayerSource::Title(title),
+            Content::Adjustment => LayerSource::Adjustment,
+            Content::Caption { words, style } => LayerSource::Caption {
+                words,
+                style,
+                elapsed,
+            },
+        };
+        let transform = &clip.transform;
+        Layer {
+            clip: self.key(clip),
+            source,
+            fit: transform.fit,
+            x: transform.x.sample(elapsed),
+            y: transform.y.sample(elapsed),
+            scale: transform.scale.sample(elapsed),
+            rotation_degrees: transform.rotation.sample(elapsed),
+            opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
+            color: clip.color,
+            lut: clip.lut.as_ref(),
+            mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
         }
-    }
-}
-
-fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
-    let elapsed = time - clip.start;
-    let source = match &clip.content {
-        Content::Asset {
-            asset_id,
-            source_start,
-            speed,
-        } => LayerSource::Media {
-            asset: *asset_id,
-            time: *source_start + speed.timeline_to_source(elapsed),
-        },
-        Content::Title { title } => LayerSource::Title(title),
-        Content::Adjustment => LayerSource::Adjustment,
-        Content::Caption { words, style } => LayerSource::Caption {
-            words,
-            style,
-            elapsed,
-        },
-    };
-    let transform = &clip.transform;
-    Layer {
-        clip: clip.id,
-        source,
-        fit: transform.fit,
-        x: transform.x.sample(elapsed),
-        y: transform.y.sample(elapsed),
-        scale: transform.scale.sample(elapsed),
-        rotation_degrees: transform.rotation.sample(elapsed),
-        opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
-        color: clip.color,
-        lut: clip.lut.as_ref(),
-        mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
     }
 }
 
@@ -151,8 +280,7 @@ fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
 mod tests {
     use super::*;
     use domain::{
-        AssetCatalog, AssetFacts, Canvas, EditCommand, Placement, SequenceId, Speed, TrackId,
-        Transition, apply,
+        AssetCatalog, AssetFacts, Canvas, EditCommand, Placement, Speed, TrackId, Transition, apply,
     };
 
     fn ms(value: i64) -> TimeCode {

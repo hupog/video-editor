@@ -3,6 +3,8 @@ mod dictation;
 mod exporter;
 mod faces;
 mod mixer;
+#[cfg(test)]
+mod nested;
 mod painter;
 mod player;
 mod preview;

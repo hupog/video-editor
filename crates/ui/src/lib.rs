@@ -10,6 +10,7 @@ mod lanes;
 mod menu;
 mod monitor;
 mod multicam;
+mod nested;
 mod profile;
 mod scopes;
 mod setup;

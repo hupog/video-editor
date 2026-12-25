@@ -28,6 +28,7 @@ pub(crate) enum Choice {
     Title(i64),
     SelectFrom(i64),
     Toggle(Uuid, Switch),
+    Open(Uuid),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -263,7 +264,9 @@ impl Context<'_> {
             Entry::Separator,
         ]);
         entries.extend(self.states(&ids));
-        if matches!(clip.kind, ClipKind::Asset { .. }) {
+        entries.push(Entry::Separator);
+        entries.extend(self.nesting(clip, ids));
+        if matches!(clip.kind, ClipKind::Asset { .. } | ClipKind::Nested { .. }) {
             entries.push(Entry::Separator);
             entries.extend(self.speeds(clip));
         }
@@ -313,6 +316,30 @@ impl Context<'_> {
                 "",
                 edit(TimelineCommandDto::Unlink { clips }),
             ));
+        }
+        entries
+    }
+
+    fn nesting(&self, clip: &ClipDto, clips: Vec<Uuid>) -> Vec<Entry> {
+        let pick = |spanish, english| self.language.pick(spanish, english);
+        let mut entries = vec![item(
+            pick("Anidar", "Nest"),
+            "",
+            edit(TimelineCommandDto::Nest { clips }),
+        )];
+        if matches!(clip.kind, ClipKind::Nested { .. }) {
+            entries.extend([
+                item(
+                    pick("Abrir lo anidado", "Open nested clip"),
+                    "",
+                    Choice::Open(clip.id),
+                ),
+                item(
+                    pick("Desanidar", "Unnest"),
+                    "",
+                    edit(TimelineCommandDto::Unnest { clip: clip.id }),
+                ),
+            ]);
         }
         entries
     }

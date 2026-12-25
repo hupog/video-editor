@@ -4,14 +4,14 @@ pub(crate) mod web;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, MarkerDto, MaskDto, MaskShapeDto, PreferenceDto, ServiceError, TextStyleDto,
+    LutDto, MarkerDto, MaskDto, MaskShapeDto, NestedDto, PreferenceDto, ServiceError, TextStyleDto,
     TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VoiceScriptDto, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
-    EXPORTS_TO_LEARN, Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape,
-    MediaError, MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle,
-    TimeCode, TimeRange, Track, TrackKind, TransitionKind, VoiceScript,
+    EXPORTS_TO_LEARN, Easing, EditError, EditorialProfile, Habit, History, KeyScreen, Marker,
+    MaskShape, MediaError, MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId,
+    TextStyle, TimeCode, TimeRange, Track, TrackKind, TransitionKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -154,7 +154,9 @@ fn start_value(property: &Animated) -> f32 {
 )]
 fn speed_percent(clip: &Clip) -> f32 {
     match &clip.content {
-        Content::Asset { speed, .. } => speed.num() as f32 * 100.0 / speed.den() as f32,
+        Content::Asset { speed, .. } | Content::Nested { speed, .. } => {
+            speed.num() as f32 * 100.0 / speed.den() as f32
+        }
         _ => 100.0,
     }
 }
@@ -266,6 +268,14 @@ fn clip(clip: &Clip) -> ClipDto {
                 .collect::<Vec<_>>()
                 .join(" "),
         },
+        Content::Nested {
+            sequence,
+            source_start,
+            ..
+        } => ClipKind::Nested {
+            sequence: *sequence.as_uuid(),
+            source_start_ticks: source_start.ticks(),
+        },
     };
     ClipDto {
         id: *clip.id.as_uuid(),
@@ -369,6 +379,14 @@ pub(crate) const fn text_style_from(style: TextStyleDto) -> TextStyle {
     }
 }
 
+fn marker(marker: &Marker) -> MarkerDto {
+    MarkerDto {
+        id: *marker.id.as_uuid(),
+        at_ticks: marker.at.ticks(),
+        label: marker.label.clone(),
+    }
+}
+
 pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
     let timeline = history.timeline();
     TimelineDto {
@@ -382,13 +400,15 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
         can_redo: history.can_redo(),
         text_style: text_style(timeline.text_style()),
         frame_ticks: timeline.canvas().frame_rate.frame_duration().ticks(),
-        markers: timeline
-            .markers()
+        markers: timeline.markers().iter().map(marker).collect(),
+        nested: timeline
+            .sequences()
             .iter()
-            .map(|marker| MarkerDto {
-                id: *marker.id.as_uuid(),
-                at_ticks: marker.at.ticks(),
-                label: marker.label.clone(),
+            .map(|sequence| NestedDto {
+                id: *sequence.id().as_uuid(),
+                duration_ticks: sequence.duration().ticks(),
+                tracks: sequence.tracks().iter().map(track).collect(),
+                markers: sequence.markers().iter().map(marker).collect(),
             })
             .collect(),
     }

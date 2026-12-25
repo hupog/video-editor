@@ -22,11 +22,11 @@ use contracts::{
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    ClipId, Cube, Dictation, DraftRecord, EditCommand, Example, ExampleRepository, ExportRequest,
-    FaceFinder, Habit, History, HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview,
-    MediaProbe, Origin, PlaybackEngine, PlaybackState, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline,
-    Transform, VideoExporter, WebLibrary,
+    ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError, Example, ExampleRepository,
+    ExportRequest, FaceFinder, Habit, History, HistoryChange, LightCopies, MediaAnalyzer,
+    MediaKind, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Preference,
+    Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher,
+    TimeCode, Timeline, Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -104,9 +104,16 @@ struct Shared {
     ports: Ports,
     open: Mutex<HashMap<ProjectId, History>>,
     events: Arc<Events>,
-    shown: Mutex<Option<ProjectId>>,
+    shown: Mutex<Shown>,
     thumbnails: Semaphore,
     waveforms: Semaphore,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Shown {
+    project: Option<ProjectId>,
+    sequence: Option<SequenceId>,
+    is_source: bool,
 }
 
 #[derive(Clone)]
@@ -166,8 +173,18 @@ impl Shared {
         result
     }
 
-    fn shown(&self) -> MutexGuard<'_, Option<ProjectId>> {
+    fn shown(&self) -> MutexGuard<'_, Shown> {
         self.shown.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_shown(&self, id: ProjectId) -> bool {
+        let shown = *self.shown();
+        shown.project == Some(id) && !shown.is_source
+    }
+
+    fn scope(&self, id: ProjectId) -> Option<SequenceId> {
+        let shown = *self.shown();
+        shown.sequence.filter(|_| shown.project == Some(id))
     }
 
     fn show(&self, id: ProjectId, history: &History) -> Result<()> {
@@ -175,7 +192,7 @@ impl Shared {
             let assets = self.assets(id)?;
             let light = self.light_copies(&assets);
             player.show(
-                Arc::clone(history.timeline()),
+                view(history, self.scope(id)),
                 assets.into_iter().map(|asset| (asset.id, asset)).collect(),
                 light,
             );
@@ -211,12 +228,6 @@ impl Shared {
         let assets = self.assets(id)?;
         let catalog = catalog(&assets);
         let base = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        let speaks = |request: &TimelineCommandDto| {
-            matches!(
-                request,
-                TimelineCommandDto::PlaceAsset { .. } | TimelineCommandDto::CreateCaptions
-            )
-        };
         let transcripts = if requests.iter().any(speaks) {
             self.transcripts(&assets)?
         } else {
@@ -234,8 +245,8 @@ impl Shared {
     }
 
     fn follow_face(&self, id: ProjectId, clip: Uuid) -> Result<Arc<TimelineDto>> {
-        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         let clip = ClipId::from_uuid(clip);
+        let (scope, timeline) = self.around(id, clip)?;
         let framed = manual::framed_on_face(
             &timeline,
             clip,
@@ -245,9 +256,8 @@ impl Shared {
         )?
         .ok_or_else(|| invalid("no face was found"))?;
         let (revision, transform) = self.with_history(id, |history| {
-            let current = &manual::find(history.timeline(), *clip.as_uuid())?
-                .1
-                .transform;
+            let timeline = view(history, scope);
+            let current = &manual::find(&timeline, *clip.as_uuid())?.1.transform;
             let transform = Transform {
                 x: framed.x.clone(),
                 y: framed.y.clone(),
@@ -256,7 +266,15 @@ impl Shared {
             Ok((history.revision(), transform))
         })?;
         let command = EditCommand::SetTransform { clip, transform };
-        self.edit(id, revision, &[command], Origin::User)
+        let commands = EditCommand::inside(scope, vec![command]);
+        self.edit(id, revision, &commands, Origin::User)
+    }
+
+    fn around(&self, id: ProjectId, clip: ClipId) -> Result<(Option<SequenceId>, Arc<Timeline>)> {
+        self.with_history(id, |history| {
+            let scope = history.timeline().sequence_with(clip);
+            Ok((scope, view(history, scope)))
+        })
     }
 
     fn create_multicam(
@@ -270,9 +288,10 @@ impl Shared {
             .sounds
             .offsets(recordings, &job.cancel, &|value| job.progress(value))
             .map_err(mapping::media)?;
+        let scope = self.scope(id);
         let (revision, commands) = self.with_history(id, |history| {
-            let commands = multicam::create(history.timeline(), recordings, &offsets)?;
-            Ok((history.revision(), commands))
+            let commands = multicam::create(&view(history, scope), recordings, &offsets)?;
+            Ok((history.revision(), EditCommand::inside(scope, commands)))
         })?;
         self.edit(id, revision, &commands, Origin::User)?;
         Ok(JobOutcome::MulticamCreated {
@@ -281,14 +300,16 @@ impl Shared {
     }
 
     fn mask_face(&self, id: ProjectId, clip: Uuid) -> Result<Arc<TimelineDto>> {
-        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let (scope, timeline) = self.around(id, ClipId::from_uuid(clip))?;
         let assets = self.assets(id)?;
         let found = masking::on_face(&timeline, clip, &assets, self.ports.faces.as_ref())?;
         let (revision, command) = self.with_history(id, |history| {
-            let current = manual::find(history.timeline(), clip)?.1;
+            let timeline = view(history, scope);
+            let current = manual::find(&timeline, clip)?.1;
             Ok((history.revision(), masking::placed(current, found)))
         })?;
-        self.edit(id, revision, &[command], Origin::User)
+        let commands = EditCommand::inside(scope, vec![command]);
+        self.edit(id, revision, &commands, Origin::User)
     }
 
     fn save(
@@ -302,7 +323,11 @@ impl Shared {
             .projects
             .commit(id, expected, history.timeline(), history.cursor(), change)
             .map_err(mapping::storage("project"))?;
-        if *self.shown() == Some(id) {
+        let is_gone = |own| history.timeline().sequence(own).is_none();
+        if self.scope(id).is_some_and(is_gone) {
+            self.shown().sequence = None;
+        }
+        if self.is_shown(id) {
             self.show(id, history)?;
         }
         self.events.publish(IntegrationEvent::TimelineChanged {
@@ -396,6 +421,7 @@ impl Shared {
     }
 
     fn drafting(&self, id: ProjectId, brief: Option<&Brief>) -> Result<(Drafting, Revision)> {
+        let scope = self.scope(id).filter(|_| brief.is_none());
         let assets = self.assets(id)?;
         let mut sources = Vec::with_capacity(assets.len());
         for asset in &assets {
@@ -429,7 +455,7 @@ impl Shared {
         let (base, revision) = self.with_history(id, |history| {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
-        let drafting = Drafting::new(&base, Arc::new(catalog(&assets)), sources, brief)
+        let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
             .map_err(mapping::invalid)?;
         Ok((drafting, revision))
     }
@@ -530,6 +556,7 @@ impl Shared {
     async fn refine(&self, id: ProjectId, request: &str, job: &JobHandle) -> Result<JobOutcome> {
         let provider = self.assistant(AiTask::Change)?;
         let (mut drafting, base) = self.drafting(id, None)?;
+        let scope = drafting.scope();
         let message = self.refine_message(&drafting, request)?;
         assistant::run(
             provider.as_ref(),
@@ -540,6 +567,7 @@ impl Shared {
         )
         .await?;
         let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
+        let framing = EditCommand::inside(scope, framing);
         let (revision, summary) = self.accept(id, base, drafting, framing)?;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
@@ -577,7 +605,7 @@ impl Shared {
         let Some(draft) = draft else {
             return Ok(());
         };
-        let habits = domain::corrections(&draft, exported);
+        let habits = domain::corrections(&draft.unnested(), &exported.unnested());
         if habits.is_empty() {
             return Ok(());
         }
@@ -590,7 +618,8 @@ impl Shared {
         drafting: &Drafting,
         cancel: &CancelFlag,
     ) -> Result<Vec<EditCommand>> {
-        let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let scope = drafting.scope();
+        let before = self.with_history(id, |history| Ok(view(history, scope)))?;
         let after = drafting.timeline().clone();
         let (assets, finder) = (self.assets(id)?, Arc::clone(&self.ports.faces));
         let cancel = cancel.clone();
@@ -693,7 +722,7 @@ impl Shared {
             .exporter
             .export(&request, &job.cancel, &|value| job.progress(value))
             .map_err(mapping::media)?;
-        if *self.shown() == Some(id) {
+        if self.is_shown(id) {
             self.with_history(id, |history| self.show(id, history))?;
         }
         Ok(JobOutcome::PreviewPrepared {
@@ -760,6 +789,19 @@ impl Shared {
             return Err(invalid("the output would replace a source file"));
         }
         Ok(requests)
+    }
+}
+
+fn view(history: &History, scope: Option<SequenceId>) -> Arc<Timeline> {
+    let opened = scope.and_then(|sequence| history.timeline().opened(sequence));
+    opened.map_or_else(|| Arc::clone(history.timeline()), Arc::new)
+}
+
+fn speaks(request: &TimelineCommandDto) -> bool {
+    match request {
+        TimelineCommandDto::PlaceAsset { .. } | TimelineCommandDto::CreateCaptions => true,
+        TimelineCommandDto::InNested { commands, .. } => commands.iter().any(speaks),
+        _ => false,
     }
 }
 
@@ -944,7 +986,26 @@ impl PlaybackService for Core {
     fn open(&self, project: Uuid) -> Result<()> {
         let id = ProjectId::from_uuid(project);
         self.shared.with_history(id, |history| {
-            *self.shared.shown() = Some(id);
+            *self.shared.shown() = Shown {
+                project: Some(id),
+                ..Shown::default()
+            };
+            self.shared.show(id, history)
+        })
+    }
+
+    fn open_nested(&self, project: Uuid, sequence: Uuid) -> Result<()> {
+        let id = ProjectId::from_uuid(project);
+        let sequence = SequenceId::from_uuid(sequence);
+        self.shared.with_history(id, |history| {
+            if history.timeline().sequence(sequence).is_none() {
+                return Err(mapping::edit(&EditError::UnknownSequence(sequence)));
+            }
+            *self.shared.shown() = Shown {
+                project: Some(id),
+                sequence: Some(sequence),
+                is_source: false,
+            };
             self.shared.show(id, history)
         })
     }
@@ -952,7 +1013,7 @@ impl PlaybackService for Core {
     fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()> {
         let asset = self.shared.asset(project, asset)?;
         let timeline = manual::source_timeline(&asset, manual::FULL_VIEW)?;
-        *self.shared.shown() = None;
+        self.shared.shown().is_source = true;
         if let Some(player) = &self.shared.ports.player {
             let light = self.shared.light_copies(std::slice::from_ref(&asset));
             player.show(
@@ -1152,8 +1213,11 @@ impl TimelineService for Core {
 
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {
         let id = ProjectId::from_uuid(project);
-        self.shared
-            .with_history(id, |history| manual::copy(history.timeline(), &clips))
+        self.shared.with_history(id, |history| {
+            let first = clips.first().copied().map(ClipId::from_uuid);
+            let scope = first.and_then(|clip| history.timeline().sequence_with(clip));
+            manual::copy(&view(history, scope), &clips)
+        })
     }
 
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
@@ -1169,6 +1233,9 @@ impl TimelineService for Core {
 
 fn check_luts(commands: &[TimelineCommandDto]) -> Result<()> {
     for command in commands {
+        if let TimelineCommandDto::InNested { commands, .. } = command {
+            check_luts(commands)?;
+        }
         let TimelineCommandDto::SetLut { lut: Some(lut), .. } = command else {
             continue;
         };

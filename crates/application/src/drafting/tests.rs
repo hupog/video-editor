@@ -43,7 +43,7 @@ fn drafting_on(timeline: &Timeline, asset: AssetId, brief: Option<&Brief>) -> Dr
         analysis: Some(analysis()),
     };
     let catalog = Arc::new(AssetCatalog::from([(asset, facts)]));
-    Drafting::new(timeline, catalog, vec![(asset, source)], brief).unwrap()
+    Drafting::new(timeline, None, catalog, vec![(asset, source)], brief).unwrap()
 }
 
 fn brief() -> Brief {
@@ -434,4 +434,59 @@ fn texts_transitions_zoom_and_sound_follow_the_request() {
     ] {
         assert!(draft.call(name, &input).is_err(), "{name} {input}");
     }
+}
+
+#[test]
+fn clips_are_nested_opened_and_put_back_by_the_assistant() {
+    let asset = AssetId::generate();
+    let mut draft = drafting_on(&base(), asset, Some(&brief()));
+    add(&mut draft, "c1", 0, 2000);
+    add(&mut draft, "c2", 10_000, 12_000);
+    add(&mut draft, "c3", 20_000, 22_000);
+    let before = draft.timeline.clone();
+    let apart = json!({"refs": ["c1", "c3"], "ref": "n1"});
+    assert!(draft.call("nest_clips", &apart).is_err());
+    assert_eq!(draft.timeline, before);
+    let together = json!({"refs": ["c2", "c3"], "ref": "n1"});
+    let status = draft.call("nest_clips", &together).unwrap();
+    assert_eq!(status, "ok, order: c1 n1, total duration 6.0s");
+    let shown = draft.describe_timeline();
+    assert!(shown.contains("n1: nested clip with 2 clips"), "{shown}");
+    assert!(shown.contains("says: w10 w11 w20 w21"), "{shown}");
+
+    let inside = draft.call("open_nested", &json!({"ref": "n1"})).unwrap();
+    assert!(
+        inside.contains("c1: asset a1 source 10000-12000"),
+        "{inside}"
+    );
+    draft.call("remove_clip", &json!({"ref": "c2"})).unwrap();
+    let outside = draft.call("close_nested", &json!({})).unwrap();
+    assert!(
+        outside.contains("c2: nested clip with 1 clips"),
+        "{outside}"
+    );
+    assert!(draft.call("close_nested", &json!({})).is_err());
+
+    draft.call("unnest_clip", &json!({"ref": "c2"})).unwrap();
+    assert_eq!(order(&draft), [(0, 0), (2000, 10_000)]);
+    let replayed = apply(&base(), &draft.commands, &draft.catalog).unwrap();
+    assert_eq!(replayed.tracks(), draft.timeline.tracks());
+}
+
+#[test]
+fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 10_000, 13_000);
+    draft
+        .call("nest_clips", &json!({"refs": ["c2"], "ref": "n1"}))
+        .unwrap();
+    draft.call("open_nested", &json!({"ref": "n1"})).unwrap();
+    let done = json!({"summary": "Listo"});
+    let read = draft.call("finish_draft", &done).unwrap();
+    assert!(
+        read.contains("c1: w0 w1 w2") && read.contains("c2: w10"),
+        "{read}"
+    );
+    assert_eq!(draft.scope(), None);
 }

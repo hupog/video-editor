@@ -122,7 +122,7 @@ fn share(done: i64, total: i64) -> f32 {
 
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
 #[cfg(test)]
 mod tests {

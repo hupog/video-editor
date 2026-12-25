@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 42] = [
+const REASONS: [(&str, &str, &str); 45] = [
     (
         "example must be a video",
         "El ejemplo tiene que ser un vídeo.",
@@ -58,6 +58,21 @@ const REASONS: [(&str, &str, &str); 42] = [
         "does not apply to this kind",
         "Ese cambio no sirve para este tipo de clip.",
         "That change does not work on this kind of clip.",
+    ),
+    (
+        "contains itself or is more than",
+        "Un clip anidado no puede contenerse a sí mismo ni tener más de cuatro niveles.",
+        "A nested clip cannot contain itself or have more than four levels.",
+    ),
+    (
+        "nested sequences have too many clips",
+        "Hay demasiados clips anidados unos dentro de otros.",
+        "There are too many clips nested inside others.",
+    ),
+    (
+        "nested sequence",
+        "Ese clip anidado ya no existe en este proyecto.",
+        "That nested clip no longer exists in this project.",
     ),
     (
         "overlapping clips",
