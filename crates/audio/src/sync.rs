@@ -44,6 +44,14 @@ fn band_edges() -> [usize; BANDS + 1] {
     })
 }
 
+const fn usable(value: f32) -> f32 {
+    if value.is_finite() {
+        value.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 fn spectrum(fft: &dyn Fft<f32>, samples: impl Iterator<Item = f32>) -> Vec<Complex<f32>> {
     let mut buffer: Vec<_> = samples.map(|value| Complex::new(value, 0.0)).collect();
     buffer.resize(fft.len(), Complex::default());
@@ -91,7 +99,10 @@ impl SoundPrint {
         let mut energy = vec![Vec::new(); BANDS];
         for start in (0..samples.len().saturating_sub(WINDOW)).step_by(usize::from(HOP)) {
             let window = samples[start..start + WINDOW].iter().zip(&taper);
-            let bins = spectrum(fft.as_ref(), window.map(|(value, taper)| value * taper));
+            let bins = spectrum(
+                fft.as_ref(),
+                window.map(|(value, taper)| usable(*value) * taper),
+            );
             for (band, edge) in energy.iter_mut().zip(edges.windows(2)) {
                 band.push(bins[edge[0]..edge[1]].iter().map(Complex::norm_sqr).sum());
             }
@@ -347,5 +358,22 @@ mod tests {
             voice.iter().enumerate().map(sample).collect::<Vec<_>>()
         };
         assert!(offsets(&prints(&[beat(21), beat(22)])).is_err());
+    }
+
+    #[test]
+    fn a_broken_sample_neither_makes_a_match_nor_spoils_one() {
+        let known = scene(7, 40);
+        for broken in [f32::NAN, f32::INFINITY, f32::MAX] {
+            let mut other = scene(8, 40);
+            other[20 * SECOND] = broken;
+            assert!(
+                offsets(&prints(&[known.clone(), other])).is_err(),
+                "{broken}"
+            );
+            let mut same = heard(&known, 5 * SECOND, 40 * SECOND, 0.5, 0.01, 1);
+            same[20 * SECOND] = broken;
+            let found = offsets(&prints(&[known.clone(), same])).unwrap();
+            assert_near(found[1], 5 * 16_000);
+        }
     }
 }
