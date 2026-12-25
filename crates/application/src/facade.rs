@@ -1,8 +1,9 @@
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
+use crate::framing::{Shown, follow};
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
-use crate::mapping;
+use crate::mapping::{self, invalid};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -14,9 +15,10 @@ use contracts::{
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    Dictation, DraftRecord, EditCommand, ExportRequest, History, HistoryChange, MediaAnalyzer,
-    MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Project, ProjectId,
-    ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode, Timeline, VideoExporter,
+    Content, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, History,
+    HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
+    Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode,
+    Timeline, TrackKind, Transform, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -40,6 +42,7 @@ pub struct Ports {
     pub exporter: Arc<dyn VideoExporter>,
     pub ai: Arc<dyn AiConnections>,
     pub preview: Arc<dyn MediaPreview>,
+    pub faces: Arc<dyn FaceFinder>,
     pub player: Option<Arc<dyn PlaybackEngine>>,
     pub dictation: Arc<dyn Dictation>,
 }
@@ -81,6 +84,9 @@ enum AiTask {
     Draft,
     Change,
 }
+
+const FACE_STEP: TimeCode = TimeCode::from_millis(125);
+const FACE_LIMIT: i64 = 600;
 
 struct Shared {
     ports: Ports,
@@ -211,6 +217,60 @@ impl Shared {
             commands.extend(next);
         }
         Ok(commands)
+    }
+
+    fn follow_face(&self, id: ProjectId, clip: Uuid) -> Result<Arc<TimelineDto>> {
+        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let (track, found) = manual::find(&timeline, clip)?;
+        let Content::Asset {
+            asset_id,
+            source_start,
+            speed,
+        } = &found.content
+        else {
+            return Err(invalid("only video clips can follow a face"));
+        };
+        let asset = self.asset(*id.as_uuid(), *asset_id.as_uuid())?;
+        if track.kind != TrackKind::Video || !asset.facts().has_video {
+            return Err(invalid("only video clips can follow a face"));
+        }
+        let step = TimeCode::from_ticks(found.duration.ticks() / FACE_LIMIT).max(FACE_STEP);
+        let times: Vec<_> = (0..FACE_LIMIT)
+            .map(|index| TimeCode::from_ticks(step.ticks() * index))
+            .take_while(|at| *at < found.duration)
+            .collect();
+        let sources: Vec<_> = times
+            .iter()
+            .map(|at| *source_start + speed.timeline_to_source(*at))
+            .collect();
+        let faces = self
+            .ports
+            .faces
+            .faces(&asset, &sources, &CancelFlag::default())
+            .map_err(mapping::media)?;
+        let picture = if asset.info.rotation_degrees.rem_euclid(180) == 0 {
+            (asset.info.width, asset.info.height)
+        } else {
+            (asset.info.height, asset.info.width)
+        };
+        let canvas = (timeline.canvas().width, timeline.canvas().height);
+        let scale = found.transform.scale.sample(TimeCode::ZERO);
+        let shown = Shown::covering(picture, canvas, scale);
+        let (x, y) = follow(&times, &faces, shown).ok_or_else(|| invalid("no face was found"))?;
+        let (revision, transform) = self.with_history(id, |history| {
+            let current = &manual::find(history.timeline(), clip)?.1.transform;
+            let transform = Transform {
+                x: x.clone(),
+                y: y.clone(),
+                ..current.clone()
+            };
+            Ok((history.revision(), transform))
+        })?;
+        let command = EditCommand::SetTransform {
+            clip: found.id,
+            transform,
+        };
+        self.edit(id, revision, &[command], Origin::User)
     }
 
     fn save(
@@ -805,6 +865,11 @@ impl TimelineService for Core {
         }
         let commands = self.shared.plan(id, commands)?;
         self.shared.edit(id, current, &commands, Origin::User)
+    }
+
+    async fn follow_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>> {
+        let shared = Arc::clone(&self.shared);
+        blocking(move || shared.follow_face(ProjectId::from_uuid(project), clip)).await
     }
 
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {

@@ -236,6 +236,10 @@ impl TimelineService for FakeServices {
         Ok(self.changed(&mut state))
     }
 
+    async fn follow_face(&self, project: Uuid, _: Uuid) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {
         let state = self.known(project)?;
         let known = |id: &Uuid| {

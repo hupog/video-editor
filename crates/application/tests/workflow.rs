@@ -12,10 +12,10 @@ use contracts::{
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
-    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, MediaAnalyzer, MediaError,
-    MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice, PlaybackEngine, PlaybackState,
-    Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript, TranscriptSegment,
-    TranscriptWord, Usage, VideoExporter,
+    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder,
+    MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice,
+    PlaybackEngine, PlaybackState, Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript,
+    TranscriptSegment, TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -95,6 +95,22 @@ impl Dictation for FakeMedia {
     }
 
     fn cancel(&self) {}
+}
+
+impl FaceFinder for FakeMedia {
+    fn faces(
+        &self,
+        _: &Asset,
+        times: &[TimeCode],
+        _: &CancelFlag,
+    ) -> Result<Vec<Vec<Face>>, MediaError> {
+        let face = Face {
+            x: 0.3,
+            y: 0.4,
+            width: 0.1,
+        };
+        Ok(vec![vec![face]; times.len()])
+    }
 }
 
 impl MediaPreview for FakeMedia {
@@ -231,6 +247,7 @@ fn core_with(
         exporter: Arc::new(FakeMedia),
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
+        faces: Arc::new(FakeMedia),
         player,
         dictation: Arc::new(FakeMedia),
     })
@@ -972,4 +989,27 @@ async fn the_format_and_the_music_level_can_be_changed_and_undone() {
     assert!(core.apply(project, 2, vec![lowered(-5.0)]).await.is_err());
     let undone = core.undo(project).await.unwrap();
     assert_eq!((undone.width, undone.height), FormatDto::Vertical.size());
+}
+
+#[tokio::test]
+async fn following_a_face_moves_the_picture_and_is_one_undo_step() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 2 * contracts::TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let clip = clips(&placed, TrackType::Video)[0].id;
+    let followed = core.follow_face(project, clip).await.unwrap();
+    let look = clips(&followed, TrackType::Video)[0].look;
+    assert!((look.x - 0.632).abs() < 0.01, "{look:?}");
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, placed.tracks);
+    let sound = clips(&placed, TrackType::Audio)[0].id;
+    assert!(core.follow_face(project, sound).await.is_err());
 }

@@ -10,7 +10,8 @@ const ADAPTERS: [&str; 6] = [
     "web-media",
 ];
 
-const CONFINED: [(&str, &[&str]); 9] = [
+const CONFINED: [(&str, &[&str]); 10] = [
+    ("tract-onnx", &["media-analysis"]),
     ("wgpu", &["render", "video-surface", "ui"]),
     ("iced", &["ui", "ui-kit", "app-desktop"]),
     ("ffmpeg-next", &["media-io"]),

@@ -17,9 +17,9 @@ pub use media::{
 };
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    Dictation, ExportRequest, MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine,
-    PlaybackState, ProjectRepository, SettingsRepository, StorageError, Thumbnail, ToolCall,
-    ToolResult, ToolSpec, Usage, VideoExporter,
+    Dictation, ExportRequest, Face, FaceFinder, MediaAnalyzer, MediaError, MediaPreview,
+    MediaProbe, PlaybackEngine, PlaybackState, ProjectRepository, SettingsRepository, StorageError,
+    Thumbnail, ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,

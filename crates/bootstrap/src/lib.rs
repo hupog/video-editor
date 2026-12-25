@@ -7,7 +7,7 @@ use ai_providers::Connections;
 use application::Ports;
 use domain::{PlaybackEngine, StorageError};
 use media_io::Probe;
-use pipeline::{GpuExporter, LocalAnalyzer, LocalDictation, Player, Preview};
+use pipeline::{GpuExporter, LocalAnalyzer, LocalDictation, LocalFaces, Player, Preview};
 use std::sync::Arc;
 use storage::SqliteRepository;
 use thiserror::Error;
@@ -44,6 +44,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         exporter: Arc::new(GpuExporter),
         ai: Arc::new(Connections::new(config.ollama_url.clone())),
         preview: Arc::new(Preview),
+        faces: Arc::new(LocalFaces::default()),
         player,
     }))
 }

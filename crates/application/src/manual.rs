@@ -34,7 +34,7 @@ const fn placement(mode: PlaceMode) -> Placement {
     }
 }
 
-fn find(timeline: &Timeline, id: Uuid) -> Result<(&Track, &Clip)> {
+pub(crate) fn find(timeline: &Timeline, id: Uuid) -> Result<(&Track, &Clip)> {
     let id = ClipId::from_uuid(id);
     timeline
         .clip(id)

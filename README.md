@@ -6,7 +6,7 @@ Editor de escritorio en Rust para vídeos verticales cortos. La IA prepara un bo
 `tools/package.sh` crea la carpeta con `video-editor-desktop.exe`. La primera vez, la aplicación pregunta la carpeta de los proyectos, el modelo de voz y la dirección de Ollama; después se cambian en la pestaña **Ajustes**. La IA de cada tarea se elige en **Ajustes de IA**.
 
 ## Desarrollo
-El código vive en WSL y se compila en Windows. Las carpetas de cada equipo se detectan solas; hace falta el SDK de Vulkan 1.4.328.1, porque Whisper no enlaza con versiones más nuevas. Lo que no se encuentre se indica en `tools/local.env` (plantilla: `tools/local.env.example`), que no se guarda en git. No se admiten rutas de un equipo concreto en el repositorio: `cargo xtask arch` falla si encuentra alguna.
+La aplicación es nativa de Windows y no necesita WSL. WSL solo es el entorno de desarrollo actual: el código se edita ahí y se compila en Windows. Las carpetas de cada equipo se detectan solas; hace falta el SDK de Vulkan 1.4.328.1, porque Whisper no enlaza con versiones más nuevas. Lo que no se encuentre se indica en `tools/local.env` (plantilla: `tools/local.env.example`), que no se guarda en git. No se admiten rutas de un equipo concreto en el repositorio: `cargo xtask arch` falla si encuentra alguna.
 
 | Tarea | Orden |
 |---|---|

@@ -122,6 +122,22 @@ pub struct Thumbnail {
     pub rgba: Vec<u8>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Face {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+}
+
+pub trait FaceFinder: Send + Sync {
+    fn faces(
+        &self,
+        asset: &Asset,
+        times: &[TimeCode],
+        cancel: &CancelFlag,
+    ) -> Result<Vec<Vec<Face>>, MediaError>;
+}
+
 pub trait MediaPreview: Send + Sync {
     fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError>;
     fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError>;

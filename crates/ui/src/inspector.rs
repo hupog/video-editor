@@ -246,6 +246,24 @@ impl Inspected {
                 .align_y(Center),
             );
         }
+        if self.is_media {
+            content = content.push(
+                row![
+                    button(text(language.pick("Seguir la cara", "Follow the face")).size(12))
+                        .style(style::quiet)
+                        .on_press(Message::FollowFace(self.clip)),
+                    text(language.pick(
+                        "Encuadra a la persona. Sustituye X e Y.",
+                        "Frames the person. Replaces X and Y.",
+                    ))
+                    .size(11)
+                    .color(style::MUTED)
+                    .width(Fill),
+                ]
+                .spacing(8)
+                .align_y(Center),
+            );
+        }
         if !self.source.keyframes.is_empty() {
             content = content.push(self.keyframes(language, playhead, current));
         }

@@ -6,7 +6,17 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 28] = [
+const REASONS: [(&str, &str, &str); 30] = [
+    (
+        "no face was found",
+        "No he encontrado ninguna cara en este clip.",
+        "No face was found in this clip.",
+    ),
+    (
+        "can follow a face",
+        "Solo los clips de vídeo pueden seguir una cara.",
+        "Only video clips can follow a face.",
+    ),
     (
         "keyframe is outside",
         "Lleva el cursor dentro del clip para animarlo.",

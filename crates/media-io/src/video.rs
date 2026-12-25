@@ -120,6 +120,20 @@ impl VideoReader {
         self.current.as_ref()
     }
 
+    pub fn upright_within(&self, side: u16) -> Result<Option<Thumbnail>, MediaError> {
+        let Some(picture) = self.current() else {
+            return Ok(None);
+        };
+        let side = u32::from(side);
+        let (width, height) = if self.rotation() % 180 == 0 {
+            (picture.width(), picture.height())
+        } else {
+            (picture.height(), picture.width())
+        };
+        let height = (height * side / width.max(height).max(1)).max(2) / 2 * 2;
+        upright(picture, self.rotation(), height).map(Some)
+    }
+
     pub fn picture_at(&mut self, time: TimeCode) -> Result<Option<&Picture>, MediaError> {
         let position = self
             .next
@@ -278,6 +292,10 @@ pub fn thumbnail(path: &Path, at: TimeCode, height: u32) -> Result<Thumbnail, Me
     let picture = reader
         .current()
         .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
+    upright(picture, rotation, height)
+}
+
+fn upright(picture: &Picture, rotation: i32, height: u32) -> Result<Thumbnail, MediaError> {
     let sideways = rotation % 180 != 0;
     let (width, full) = (picture.width(), picture.height());
     let shown = if sideways {

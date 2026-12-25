@@ -46,6 +46,7 @@ pub(crate) enum Message {
     Adjusting(Property, f32),
     Adjusted(Property),
     CurveChosen(Curve),
+    FollowFace(Uuid),
     JumpedTo(i64),
     TextTyped(String),
     TextAccepted,
@@ -111,6 +112,7 @@ pub(crate) enum Afterwards {
 #[derive(Clone, Debug)]
 enum Change {
     Apply(Vec<TimelineCommandDto>),
+    FollowFace(Uuid),
     Undo,
     Redo,
 }
@@ -362,6 +364,7 @@ impl Editor {
             async move {
                 match change {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
+                    Change::FollowFace(clip) => services.follow_face(id, clip).await,
                     Change::Undo => services.undo(id).await,
                     Change::Redo => services.redo(id).await,
                 }
@@ -380,6 +383,7 @@ impl Editor {
         self.applying = false;
         match result {
             Ok(timeline) => {
+                self.notice = None;
                 let shown = self.show(timeline);
                 if let Some(at) = self.next_playhead.take() {
                     self.seek_program(at);
@@ -640,6 +644,11 @@ impl Editor {
                     .as_ref()
                     .map(|inspected| inspected.curves(curve, self.playhead));
                 return commands.map_or_else(Task::none, |commands| self.apply(commands));
+            }
+            Message::FollowFace(clip) => {
+                let searching = language.pick("Buscando la cara…", "Looking for the face…");
+                self.notice = Some(searching.into());
+                return self.change(Change::FollowFace(clip));
             }
             Message::JumpedTo(at) => self.seek_program(at),
             Message::TextTyped(value) => {
