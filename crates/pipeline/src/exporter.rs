@@ -98,3 +98,53 @@ impl VideoExporter for GpuExporter {
 fn share(done: i64, total: i64) -> f32 {
     done as f32 / total as f32
 }
+
+#[cfg(test)]
+#[path = "../tests/common/mod.rs"]
+mod common;
+
+#[cfg(test)]
+mod tests {
+    use super::common::{flashing_source, ms, request};
+    use super::*;
+    use media_io::VideoReader;
+
+    const STEP: usize = 24;
+
+    fn sampled(luma: &[u8], stride: usize, size: (u32, u32)) -> Vec<i32> {
+        (0..size.1 as usize)
+            .step_by(STEP)
+            .flat_map(|row| (0..size.0 as usize).step_by(STEP).map(move |x| (row, x)))
+            .map(|(row, x)| i32::from(luma[row * stride + x]))
+            .collect()
+    }
+
+    #[test]
+    fn the_exported_frames_match_the_preview() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let source = flashing_source(folder.path(), 4);
+        let request = request(
+            &source,
+            folder.path().join("out.mp4"),
+            &[(2000, 3500), (0, 1200)],
+        );
+        GpuExporter
+            .export(&request, &CancelFlag::default(), &|_| {})
+            .unwrap();
+        let canvas = *request.timeline.canvas();
+        let size = (canvas.width, canvas.height);
+        let mut painter = Painter::new(headless_gpu().unwrap(), size);
+        let mut exported = VideoReader::open(&request.output).unwrap();
+        for index in 0..canvas.frame_rate.nearest_frame(ms(2700)) {
+            let time = canvas.frame_rate.time_of_frame(index);
+            let shown = painter
+                .render(&request.timeline, &request.assets, time)
+                .unwrap();
+            let shown = sampled(&shown.luma, shown.stride, size);
+            let picture = exported.next_picture().unwrap().unwrap();
+            let written = sampled(picture.plane(0), picture.stride(0), size);
+            let worst = shown.iter().zip(&written).map(|(a, b)| (a - b).abs()).max();
+            assert!(worst <= Some(12), "frame {index} differs by {worst:?}");
+        }
+    }
+}

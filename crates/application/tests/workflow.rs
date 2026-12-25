@@ -789,3 +789,54 @@ async fn captions_are_created_by_hand_and_follow_what_is_placed() {
     let silent = edit(place(30, 0)).await.unwrap();
     assert_eq!(captions(&silent), [(5 * second, "Hola".into())]);
 }
+
+#[tokio::test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+async fn editing_five_hundred_clips_stays_fast() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let frame = contracts::TICKS_PER_SECOND / 30;
+    let place = |index: i64| TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 30 * frame,
+        track: None,
+        at_ticks: index * 30 * frame,
+        mode: PlaceMode::Overwrite,
+    };
+    let mut current = setup.core.snapshot(setup.project).await.unwrap();
+    current = setup
+        .core
+        .apply(
+            setup.project,
+            current.revision,
+            (0..250).map(place).collect(),
+        )
+        .await
+        .unwrap();
+    let mut taken = Vec::new();
+    for round in 0..40 {
+        let clips: Vec<_> = current
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .collect();
+        assert_eq!(clips.len(), 500);
+        let trim = TimelineCommandDto::Trim {
+            clip: clips[round].id,
+            edge: ClipEdge::End,
+            delta_ticks: -frame,
+            style: TrimStyle::Ripple,
+        };
+        let started = std::time::Instant::now();
+        current = setup
+            .core
+            .apply(setup.project, current.revision, vec![trim])
+            .await
+            .unwrap();
+        taken.push(started.elapsed());
+    }
+    taken.sort();
+    println!("median {:?}, p95 {:?}", taken[20], taken[37]);
+    assert!(taken[37] < Duration::from_millis(100));
+}
