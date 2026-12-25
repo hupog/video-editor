@@ -2,13 +2,14 @@ name: Release
 
 on:
   push:
-    branches: [master]
+    branches: [master, development]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -18,6 +19,7 @@ env:
 
 jobs:
   windows:
+    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -58,9 +60,13 @@ jobs:
           "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
           'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
       - name: Build
-        run: cargo build --locked --release -p app-desktop -p app-cli
-      - name: Test the settings
-        run: cargo test --locked --release -p bootstrap
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set CC=cl
+          set CXX=cl
+          cargo build --locked --release -p app-desktop -p app-cli || exit /b 1
+          cargo test --locked --release -p bootstrap || exit /b 1
       - name: Package
         id: package
         env:
@@ -80,8 +86,27 @@ jobs:
           (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "$name.zip.sha256"
           "name=$name" >> $env:GITHUB_OUTPUT
       - name: Create the tag and the release
+        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           NAME: ${{ steps.package.outputs.name }}
         run: gh release create "$TAG" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+
+  report:
+    needs: windows
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          job="$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.conclusion == "failure") | .id' | head -n 1)"
+          gh api "repos/$GH_REPO/actions/jobs/$job/logs" > log.txt
+          { printf 'Run %s, commit %s\n\n```\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"; grep -n -i -E 'error|failed|cannot|not found' log.txt | cut -c1-300 | tail -n 40; printf '\n-----\n'; tail -n 60 log.txt | cut -c1-300; printf '```\n'; } > body.md
+          gh issue create --title "The Windows build failed" --body-file body.md
