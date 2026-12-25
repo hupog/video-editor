@@ -33,7 +33,9 @@ jobs:
           fetch-depth: 0
       - name: Read the version
         id: version
-        run: echo "tag=v$(tools/version.sh --require-new)" >> "$GITHUB_OUTPUT"
+        run: |
+          version="$(tools/version.sh --require-new)"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
       - name: Build in a short path
         run: echo "CARGO_TARGET_DIR=${GITHUB_WORKSPACE:0:2}\\t" >> "$GITHUB_ENV"
       - name: Install Rust
