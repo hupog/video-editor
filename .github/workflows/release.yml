@@ -83,7 +83,7 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           set CC=cl
           set CXX=cl
-          cargo test --locked --release -p bootstrap > "%RUNNER_TEMP%\build.log" 2>&1
+          cargo test --locked --release -p bootstrap -p app-desktop -p app-cli > "%RUNNER_TEMP%\build.log" 2>&1
           set CODE=%ERRORLEVEL%
           type "%RUNNER_TEMP%\build.log"
           exit /b %CODE%
