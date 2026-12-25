@@ -1,6 +1,7 @@
 use crate::captions;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
+use crate::narration::{captions_over, voice_clips};
 use contracts::{
     ClipEdge, ColorDto, Curve, FormatDto, KeyDto, LookDto, LookProperty, MaskShapeDto, PlaceMode,
     Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
@@ -300,7 +301,7 @@ fn property(request: TimelineCommandDto) -> EditCommand {
     }
 }
 
-fn add_track(id: TrackId, kind: TrackKind, name: &str) -> EditCommand {
+pub(crate) fn add_track(id: TrackId, kind: TrackKind, name: &str) -> EditCommand {
     EditCommand::AddTrack {
         id,
         kind,
@@ -403,14 +404,14 @@ fn place_asset(
     commands
 }
 
-fn caption_track(timeline: &Timeline) -> Option<&Track> {
+pub(crate) fn caption_track(timeline: &Timeline) -> Option<&Track> {
     timeline
         .tracks()
         .iter()
         .find(|track| track.kind == TrackKind::Caption && !track.state.locked)
 }
 
-fn caption_style(track: Option<&Track>) -> StyleId {
+pub(crate) fn caption_style(track: Option<&Track>) -> StyleId {
     track
         .and_then(|track| track.clips.first())
         .and_then(|clip| match &clip.content {
@@ -427,7 +428,11 @@ fn main_track(timeline: &Timeline) -> Option<&Track> {
         .find(|track| track.kind == TrackKind::Video)
 }
 
-fn spoken_captions(transcripts: &Transcripts, clip: &Clip, style: &StyleId) -> Vec<Clip> {
+pub(crate) fn spoken_captions(
+    transcripts: &Transcripts,
+    clip: &Clip,
+    style: &StyleId,
+) -> Vec<Clip> {
     let Content::Asset { asset_id, .. } = &clip.content else {
         return Vec::new();
     };
@@ -466,21 +471,8 @@ fn placed_captions(
     vec![clear, add]
 }
 
-fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec<EditCommand>> {
-    let track = caption_track(timeline);
-    let style = caption_style(track);
-    let main = main_track(timeline).ok_or_else(|| invalid("the timeline is empty"))?;
-    let created: Vec<_> = main
-        .clips
-        .iter()
-        .filter(|clip| !clip.disabled)
-        .flat_map(|clip| spoken_captions(transcripts, clip, &style))
-        .collect();
-    if created.is_empty() {
-        return Err(invalid("no speech was found in the main track"));
-    }
-    let mut commands = Vec::new();
-    let id = track.map_or_else(
+pub(crate) fn caption_destination(timeline: &Timeline, commands: &mut Vec<EditCommand>) -> TrackId {
+    caption_track(timeline).map_or_else(
         || {
             let id = TrackId::generate();
             commands.push(add_track(
@@ -491,7 +483,30 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
             id
         },
         |track| track.id,
-    );
+    )
+}
+
+fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec<EditCommand>> {
+    if timeline.clips().next().is_none() {
+        return Err(invalid("the timeline is empty"));
+    }
+    let style = caption_style(caption_track(timeline));
+    let main = main_track(timeline).map_or(&[][..], |track| &track.clips);
+    let created: Vec<_> = main
+        .iter()
+        .filter(|clip| !clip.disabled)
+        .flat_map(|clip| spoken_captions(transcripts, clip, &style))
+        .collect();
+    let voices: Vec<_> = voice_clips(timeline)
+        .filter(|clip| !clip.disabled)
+        .map(|clip| (clip, spoken_captions(transcripts, clip, &style)))
+        .filter(|(_, spoken)| !spoken.is_empty())
+        .collect();
+    if created.is_empty() && voices.is_empty() {
+        return Err(invalid("no speech was found in the main track"));
+    }
+    let mut commands = Vec::new();
+    let id = caption_destination(timeline, &mut commands);
     commands.push(EditCommand::ClearCaptions {
         start: TimeCode::ZERO,
         end: timeline.duration(),
@@ -500,6 +515,9 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
         clips: created.into_iter().map(|clip| (id, clip)).collect(),
         placement: Placement::Overwrite,
     });
+    for (voice, spoken) in voices {
+        commands.extend(captions_over(id, voice, spoken));
+    }
     Ok(commands)
 }
 

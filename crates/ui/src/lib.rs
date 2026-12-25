@@ -14,11 +14,12 @@ mod source;
 mod style;
 mod texts;
 mod timeline;
+mod voice;
 
 use contracts::{
     AiEditService, AnalysisService, DictationService, EventStream, ExportService, JobService,
     MediaLibraryService, PlaybackService, ProjectService, SettingsService, SetupService,
-    TimelineService,
+    TimelineService, VoiceService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -34,6 +35,7 @@ pub trait Services:
     + SettingsService
     + PlaybackService
     + DictationService
+    + VoiceService
     + EventStream
 {
 }
@@ -49,6 +51,7 @@ impl<T> Services for T where
         + SettingsService
         + PlaybackService
         + DictationService
+        + VoiceService
         + EventStream
 {
 }

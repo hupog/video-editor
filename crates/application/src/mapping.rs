@@ -2,13 +2,13 @@ use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
     LutDto, MarkerDto, MaskDto, MaskShapeDto, PreferenceDto, ServiceError, TextStyleDto,
-    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VoiceScriptDto, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
     Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape, MediaError,
     MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode,
-    TimeRange, Track, TrackKind, Transform, TransitionKind,
+    TimeRange, Track, TrackKind, Transform, TransitionKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -73,6 +73,20 @@ pub(crate) fn provider(error: &AiError) -> ServiceError {
             reason: error.to_string(),
         },
         AiError::Protocol(_) => internal(error),
+    }
+}
+
+pub(crate) fn voice_script(voice: VoiceScript) -> VoiceScriptDto {
+    VoiceScriptDto {
+        script: voice.script,
+        directions: voice.directions,
+    }
+}
+
+pub(crate) fn voice_script_from(voice: VoiceScriptDto) -> VoiceScript {
+    VoiceScript {
+        script: voice.script,
+        directions: voice.directions,
     }
 }
 

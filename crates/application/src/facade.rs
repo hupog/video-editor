@@ -1,3 +1,5 @@
+mod voice;
+
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
 use crate::jobs::{JobHandle, Jobs, Lane};
@@ -560,22 +562,26 @@ impl Shared {
         Ok((edited.revision, summary))
     }
 
+    fn read_asset(&self, path: &str) -> Result<Asset> {
+        let path = std::path::absolute(path).map_err(|error| mapping::internal(&error))?;
+        let content_hash = fingerprint(&path)
+            .map_err(|error| mapping::invalid(format!("{}: {error}", path.display())))?;
+        let info = self.ports.probe.probe(&path).map_err(mapping::media)?;
+        Ok(Asset {
+            id: AssetId::generate(),
+            path,
+            content_hash,
+            info,
+        })
+    }
+
     fn import(&self, id: ProjectId, paths: &[String], job: &JobHandle) -> Result<JobOutcome> {
         let mut found = Vec::with_capacity(paths.len());
         for (path, done) in paths.iter().zip(0_u16..) {
             if job.cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            let path = std::path::absolute(path).map_err(|error| mapping::internal(&error))?;
-            let content_hash = fingerprint(&path)
-                .map_err(|error| mapping::invalid(format!("{}: {error}", path.display())))?;
-            let info = self.ports.probe.probe(&path).map_err(mapping::media)?;
-            found.push(Asset {
-                id: AssetId::generate(),
-                path,
-                content_hash,
-                info,
-            });
+            found.push(self.read_asset(path)?);
             let total = f32::from(u16::try_from(paths.len()).unwrap_or(u16::MAX));
             job.progress(f32::from(done + 1) / total);
         }
@@ -984,6 +990,19 @@ impl AiEditService for Core {
             }))
     }
 
+    async fn write_script(&self, project: Uuid, brief: BriefDto) -> Result<JobId> {
+        let id = ProjectId::from_uuid(project);
+        let brief = mapping::brief(brief)?;
+        self.shared.assistant(AiTask::Draft)?;
+        self.shared.script_message(id, &brief)?;
+        let shared = Arc::clone(&self.shared);
+        Ok(self
+            .jobs
+            .spawn(JobKind::Script, Lane::Network, move |job| async move {
+                shared.write_script(id, &brief, &job).await
+            }))
+    }
+
     async fn preview_outbound(&self, project: Uuid, request: AiRequestDto) -> Result<String> {
         let id = ProjectId::from_uuid(project);
         match request {
@@ -995,6 +1014,9 @@ impl AiEditService for Core {
             AiRequestDto::Change { request } => {
                 let (drafting, _) = self.shared.drafting(id, None)?;
                 self.shared.refine_message(&drafting, &request)
+            }
+            AiRequestDto::Script { brief } => {
+                self.shared.script_message(id, &mapping::brief(brief)?)
             }
         }
     }

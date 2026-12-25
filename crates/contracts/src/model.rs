@@ -1,4 +1,5 @@
 use crate::error::ServiceError;
+use crate::voice::VoiceScriptDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -55,6 +56,7 @@ pub struct BriefDto {
 pub enum AiRequestDto {
     Draft { brief: BriefDto },
     Change { request: String },
+    Script { brief: BriefDto },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -676,16 +678,36 @@ pub enum JobKind {
     Refinement,
     Export,
     Preview,
+    Script,
+    Voice,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JobOutcome {
-    AssetsImported { assets: Vec<Uuid> },
-    AssetAnalyzed { asset: Uuid },
-    PreviewPrepared { asset: Uuid },
-    TimelineEdited { revision: u64, summary: String },
-    Exported { paths: Vec<String> },
+    AssetsImported {
+        assets: Vec<Uuid>,
+    },
+    AssetAnalyzed {
+        asset: Uuid,
+    },
+    PreviewPrepared {
+        asset: Uuid,
+    },
+    TimelineEdited {
+        revision: u64,
+        summary: String,
+    },
+    Exported {
+        paths: Vec<String>,
+    },
+    ScriptWritten {
+        voice: VoiceScriptDto,
+    },
+    VoiceAttached {
+        revision: u64,
+        without_captions: Option<ServiceError>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

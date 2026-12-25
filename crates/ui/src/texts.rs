@@ -6,7 +6,7 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 31] = [
+const REASONS: [(&str, &str, &str); 33] = [
     (
         "valid .cube",
         "Ese archivo no es una LUT 3D .cube válida.",
@@ -114,8 +114,18 @@ const REASONS: [(&str, &str, &str); 31] = [
     ),
     (
         "no speech was found",
-        "No hay voz analizada en la pista principal.",
-        "There is no analyzed speech in the main track.",
+        "No hay voz analizada en la pista principal ni en la voz en off.",
+        "There is no analyzed speech in the main track or in the voice-over.",
+    ),
+    (
+        "nothing is said in the file",
+        "No se ha reconocido voz en el archivo.",
+        "No speech was recognized in the file.",
+    ),
+    (
+        "file has no sound",
+        "Ese archivo no tiene sonido.",
+        "That file has no sound.",
     ),
     (
         "timeline is empty",
@@ -207,6 +217,8 @@ impl Language {
             JobKind::Preview => {
                 self.pick("Preparando vista previa ligera", "Preparing light preview")
             }
+            JobKind::Script => self.pick("Escribiendo el guion", "Writing the script"),
+            JobKind::Voice => self.pick("Añadiendo la voz", "Adding the voice"),
         }
     }
 
@@ -283,8 +295,8 @@ impl Language {
                 .into(),
             ServiceError::AssistantFailed { .. } => self
                 .pick(
-                    "La IA no ha logrado un montaje válido. Prueba con otra petición.",
-                    "The assistant could not make a valid edit. Try another request.",
+                    "La IA no ha logrado un resultado válido. Prueba con otra petición.",
+                    "The assistant could not make a valid result. Try another request.",
                 )
                 .into(),
             ServiceError::Internal { diagnostic_id } => format!(

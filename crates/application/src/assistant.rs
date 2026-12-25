@@ -66,7 +66,7 @@ pub(crate) fn refine_message(
     )
 }
 
-fn profile_text(profile: Option<&EditorialProfile>) -> String {
+pub(crate) fn profile_text(profile: Option<&EditorialProfile>) -> String {
     let Some(profile) = profile else {
         return String::new();
     };
@@ -95,6 +95,17 @@ pub(crate) async fn cancelled(cancel: &CancelFlag) {
     }
 }
 
+pub(crate) async fn limited<T>(
+    cancel: &CancelFlag,
+    work: impl Future<Output = Result<T, ServiceError>> + Send,
+) -> Result<T, ServiceError> {
+    tokio::select! {
+        biased;
+        () = cancelled(cancel) => Err(ServiceError::Cancelled),
+        result = tokio::time::timeout(TIME_LIMIT, work) => result.unwrap_or(Err(ServiceError::Timeout)),
+    }
+}
+
 pub(crate) async fn run(
     provider: &dyn AiProvider,
     drafting: &mut Drafting,
@@ -102,12 +113,7 @@ pub(crate) async fn run(
     cancel: &CancelFlag,
     progress: impl Fn(f32) + Send,
 ) -> Result<Usage, ServiceError> {
-    tokio::select! {
-        biased;
-        () = cancelled(cancel) => Err(ServiceError::Cancelled),
-        result = tokio::time::timeout(TIME_LIMIT, converse(provider, drafting, message, progress)) =>
-            result.unwrap_or(Err(ServiceError::Timeout)),
-    }
+    limited(cancel, converse(provider, drafting, message, progress)).await
 }
 
 pub(crate) async fn check(provider: &dyn AiProvider) -> Result<(), ServiceError> {
