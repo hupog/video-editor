@@ -5,9 +5,26 @@ use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use render::{Nv12Frame, headless_gpu};
 use std::sync::mpsc::sync_channel;
-use std::time::Instant;
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 const QUEUED_FRAMES: usize = 4;
+const TURN_CHECK: Duration = Duration::from_millis(20);
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+fn turn(cancel: &CancelFlag) -> Result<MutexGuard<'static, ()>, MediaError> {
+    loop {
+        match ONE_AT_A_TIME.try_lock() {
+            Ok(turn) => return Ok(turn),
+            Err(TryLockError::Poisoned(error)) => return Ok(error.into_inner()),
+            Err(TryLockError::WouldBlock) if cancel.is_cancelled() => {
+                return Err(MediaError::Cancelled);
+            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(TURN_CHECK),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GpuExporter;
@@ -19,6 +36,7 @@ impl VideoExporter for GpuExporter {
         cancel: &CancelFlag,
         progress: &dyn Fn(f32),
     ) -> Result<(), MediaError> {
+        let _turn = turn(cancel)?;
         let started = Instant::now();
         let canvas = *request.timeline.canvas();
         let rate = canvas.frame_rate;
