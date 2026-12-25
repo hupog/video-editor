@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  VULKAN_VERSION: 1.4.328.1
+  VULKAN_SHA256: a8675df6d538079c2a719a9373994948091db785b48f142e024254e76348d16c
+  FFMPEG_BUILD: ffmpeg-n9.1-latest-win64-lgpl-shared-9.1
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Read the version
+        id: version
+        run: echo "tag=v$(tools/version.sh --require-new)" >> "$GITHUB_OUTPUT"
+      - name: Install Rust
+        run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Install the Vulkan SDK
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\vulkan.exe"
+          curl.exe -fsSL --retry 3 -o $installer "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:VULKAN_SHA256) { throw 'The Vulkan SDK does not match its checksum' }
+          $sdk = "$env:RUNNER_TEMP\vulkan"
+          $process = Start-Process $installer -Wait -PassThru -ArgumentList '--root', $sdk, '--accept-licenses', '--default-answer', '--confirm-command', 'install'
+          if ($process.ExitCode -ne 0) { throw "The Vulkan SDK installer failed with code $($process.ExitCode)" }
+          "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
+          "$sdk\Bin" >> $env:GITHUB_PATH
+      - name: Get FFmpeg
+        shell: pwsh
+        run: |
+          $release = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+          $archive = "$env:RUNNER_TEMP\ffmpeg.zip"
+          curl.exe -fsSL --retry 3 -o $archive "$release/$env:FFMPEG_BUILD.zip"
+          $line = (curl.exe -fsSL --retry 3 "$release/checksums.sha256") | Where-Object { $_.EndsWith("$env:FFMPEG_BUILD.zip") }
+          if (-not $line -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $line.Split(' ')[0]) { throw 'FFmpeg does not match its checksum' }
+          Expand-Archive $archive $env:RUNNER_TEMP
+          "FFMPEG_DIR=$env:RUNNER_TEMP\$env:FFMPEG_BUILD" >> $env:GITHUB_ENV
+          "$env:RUNNER_TEMP\$env:FFMPEG_BUILD\bin" >> $env:GITHUB_PATH
+          "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
+          'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
+      - name: Build
+        run: cargo build --locked --release -p app-desktop -p app-cli
+      - name: Test the settings
+        run: cargo test --locked --release -p bootstrap
+      - name: Package
+        id: package
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        shell: pwsh
+        run: |
+          $name = "video-editor-$env:TAG-windows-x64"
+          New-Item -ItemType Directory "$name\licenses" | Out-Null
+          Copy-Item target\release\video-editor-desktop.exe, target\release\video-editor.exe, "$env:FFMPEG_DIR\bin\*.dll" $name
+          Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" "$name\licenses\FFmpeg.txt"
+          Copy-Item crates\render\fonts\OFL.txt "$name\licenses\Poppins.txt"
+          & "$name\video-editor.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The packaged program does not start' }
+          Compress-Archive $name "$name.zip"
+          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "$name.zip.sha256"
+          "name=$name" >> $env:GITHUB_OUTPUT
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          NAME: ${{ steps.package.outputs.name }}
+        run: gh release create "$TAG" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
