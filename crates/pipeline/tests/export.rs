@@ -3,10 +3,11 @@
 mod common;
 
 use common::{flashing_source, ms, request};
-use domain::{CancelFlag, MediaError, MediaProbe, VideoExporter};
+use domain::{AssetCatalog, CancelFlag, EditCommand, MediaError, MediaProbe, VideoExporter, apply};
 use media_io::{AudioFormat, Probe, VideoReader, read_audio};
 use pipeline::GpuExporter;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
@@ -80,6 +81,26 @@ fn picture_and_sound_stay_together_across_cuts() {
     let info = Probe.probe(&output).unwrap();
     assert_eq!((info.width, info.height), (1080, 1920));
     assert!((info.duration.unwrap() - ms(6000)).as_millis().abs() <= 40);
+}
+
+#[test]
+fn square_and_horizontal_videos_are_exported_in_their_size() {
+    let folder = TempDir::new().unwrap();
+    let source = flashing_source(folder.path(), 2);
+    for (width, height) in [(1080, 1080), (1920, 1080)] {
+        let output = folder.path().join(format!("{width}x{height}.mp4"));
+        let mut request = request(&source, output.clone(), &[(0, 1000)]);
+        let canvas = request.timeline.canvas().with_size(width, height);
+        let change = [EditCommand::SetCanvas { canvas }];
+        let assets = request.assets.values();
+        let catalog: AssetCatalog = assets.map(|asset| (asset.id, asset.facts())).collect();
+        request.timeline = Arc::new(apply(&request.timeline, &change, &catalog).unwrap());
+        GpuExporter
+            .export(&request, &CancelFlag::default(), &|_| {})
+            .unwrap();
+        let info = Probe.probe(&output).unwrap();
+        assert_eq!((info.width, info.height), (width, height));
+    }
 }
 
 #[test]

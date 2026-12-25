@@ -9,9 +9,10 @@ use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, JobId, JobOutcome,
-    JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND,
-    ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, FormatDto, JobId,
+    JobOutcome, JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError,
+    TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
+    TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -1465,10 +1466,20 @@ impl Editor {
                 source.is_none(),
                 Some(Message::ViewChosen(false))
             ),
-            text(name).size(12).color(style::MUTED),
+            text(name).size(12).color(style::MUTED).width(Fill),
         ]
         .spacing(6)
         .align_y(Center);
+        let shown = self.timeline.as_ref().filter(|_| source.is_none());
+        let views = FormatDto::ALL.into_iter().fold(views, |views, format| {
+            let chosen = shown.map(|timeline| (timeline.width, timeline.height) == format.size());
+            views.push(view(
+                format.name(),
+                chosen == Some(true),
+                (chosen == Some(false))
+                    .then_some(Message::Edit(TimelineCommandDto::SetFormat { format })),
+            ))
+        });
         let transport = row![
             text(clock(self.position())).size(13).width(80),
             Space::new().width(Fill),

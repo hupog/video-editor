@@ -97,6 +97,12 @@ pub(crate) fn commands(
                 transform: transform(&found.transform, &look),
             }
         }
+        TimelineCommandDto::SetFormat { format } => {
+            let (width, height) = format.size();
+            EditCommand::SetCanvas {
+                canvas: timeline.canvas().with_size(width, height),
+            }
+        }
         TimelineCommandDto::SetKeyframe { clip, keyframe } => {
             let (_, found) = find(timeline, clip)?;
             let at = time(keyframe.at_ticks);
@@ -635,6 +641,7 @@ fn sound(volume: VolumeDto) -> Sound {
         gain_db: Animated::Fixed(volume.gain_db),
         fade_in: time(volume.fade_in_ticks),
         fade_out: time(volume.fade_out_ticks),
+        duck_db: volume.duck_db,
     }
 }
 

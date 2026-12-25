@@ -210,6 +210,7 @@ fn clip(clip: &Clip) -> ClipDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
             fade_out_ticks: clip.sound.fade_out.ticks(),
+            duck_db: clip.sound.duck_db,
         },
         transition: clip.transition_in.map(|transition| TransitionDto {
             style: match transition.kind {

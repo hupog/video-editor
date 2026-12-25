@@ -1,6 +1,8 @@
+mod duck;
 mod output;
 mod recorder;
 
+pub use duck::Ducking;
 pub use output::{AudioOutput, OutputError};
 pub use recorder::{RecordError, Recorder, SPEECH_RATE};
 
@@ -48,7 +50,12 @@ fn gain(clip: &Clip, at: TimeCode) -> f32 {
     level * ramp(at, clip.sound.fade_in) * ramp(clip.duration - at, clip.sound.fade_out)
 }
 
-pub fn mix_clip(clip: &Clip, source: &[[f32; 2]], output: &mut [[f32; 2]]) {
+pub fn mix_clip(
+    clip: &Clip,
+    source: &[[f32; 2]],
+    ducking: Option<&Ducking>,
+    output: &mut [[f32; 2]],
+) {
     const BLOCK: usize = 64;
     let start = frames(clip.start);
     let length = frames(clip.duration);
@@ -61,7 +68,10 @@ pub fn mix_clip(clip: &Clip, source: &[[f32; 2]], output: &mut [[f32; 2]]) {
         .zip(source.chunks(BLOCK))
         .enumerate()
     {
-        let gain = gain(clip, time_of(block * BLOCK));
+        let ducked = ducking.map_or(1.0, |ducking| {
+            ducking.gain(start + block * BLOCK, clip.sound.duck_db)
+        });
+        let gain = gain(clip, time_of(block * BLOCK)) * ducked;
         for (to, from) in to.iter_mut().zip(from) {
             to[0] += from[0] * gain;
             to[1] += from[1] * gain;
@@ -125,7 +135,7 @@ mod tests {
         quiet.sound.gain_db = Animated::Fixed(-20.0);
         let source = vec![[1.0, 0.5]; 48_000];
         let mut output = vec![[0.25, 0.0]; 96_000];
-        mix_clip(&quiet, &source, &mut output);
+        mix_clip(&quiet, &source, None, &mut output);
         assert!((output[47_999][0] - 0.25).abs() < f32::EPSILON);
         assert!((output[48_000][0] - 0.35).abs() < 1e-4);
         assert!((output[95_999][1] - 0.05).abs() < 1e-4);
@@ -137,7 +147,7 @@ mod tests {
         faded.sound.fade_in = TimeCode::from_millis(500);
         faded.sound.fade_out = TimeCode::from_millis(500);
         let mut output = vec![[0.0; 2]; 48_000];
-        mix_clip(&faded, &vec![[1.0; 2]; 48_000], &mut output);
+        mix_clip(&faded, &vec![[1.0; 2]; 48_000], None, &mut output);
         assert!(output[0][0] < 0.01 && output[47_999][0] < 0.01);
         assert!((output[12_000][0] - 0.5).abs() < 0.01);
         assert!(output[24_000][0] > 0.99);
@@ -148,7 +158,7 @@ mod tests {
         let mut output = vec![[0.0; 2]; 24_000];
         let mut source = vec![[0.2; 2]; 48_000];
         source[47_990..].fill([0.9; 2]);
-        mix_clip(&clip(0, 500), &source, &mut output);
+        mix_clip(&clip(0, 500), &source, None, &mut output);
         assert!(output[23_999][0] > 0.8);
     }
 

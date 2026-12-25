@@ -5,9 +5,10 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
     BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportService,
-    IntegrationEvent, JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto, LookProperty,
-    MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService,
-    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto,
+    LookProperty, MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError,
+    SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    VolumeDto,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -935,4 +936,40 @@ async fn a_look_is_animated_with_keyframes_and_survives_other_changes() {
         .unwrap();
     let still = clips(&still, TrackType::Video)[0];
     assert!(still.keyframes.is_empty() && (still.look.scale - 2.0).abs() < 1e-4);
+}
+
+#[tokio::test]
+async fn the_format_and_the_music_level_can_be_changed_and_undone() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: contracts::TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let music = clips(&placed, TrackType::Audio)[0];
+    let lowered = |duck_db| TimelineCommandDto::SetVolume {
+        clip: music.id,
+        volume: VolumeDto {
+            duck_db,
+            ..music.volume
+        },
+    };
+    let square = TimelineCommandDto::SetFormat {
+        format: FormatDto::Square,
+    };
+    let edited = core
+        .apply(project, 1, vec![square, lowered(12.0)])
+        .await
+        .unwrap();
+    assert_eq!((edited.width, edited.height), FormatDto::Square.size());
+    let level = clips(&edited, TrackType::Audio)[0].volume.duck_db;
+    assert!((level - 12.0).abs() < 1e-6);
+    assert!(core.apply(project, 2, vec![lowered(-5.0)]).await.is_err());
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!((undone.width, undone.height), FormatDto::Vertical.size());
 }

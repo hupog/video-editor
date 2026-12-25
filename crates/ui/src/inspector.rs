@@ -20,6 +20,7 @@ pub(crate) enum Property {
     Gain,
     FadeIn,
     FadeOut,
+    Duck,
     Exposure,
     Contrast,
     Saturation,
@@ -127,6 +128,7 @@ impl Inspected {
             Property::Gain => self.volume.gain_db = value,
             Property::FadeIn => self.volume.fade_in_ticks = crate::timeline::ticks(value),
             Property::FadeOut => self.volume.fade_out_ticks = crate::timeline::ticks(value),
+            Property::Duck => self.volume.duck_db = value,
             Property::Exposure => self.color.exposure = value,
             Property::Contrast => self.color.contrast = value / 100.0,
             Property::Saturation => self.color.saturation = value / 100.0,
@@ -154,7 +156,7 @@ impl Inspected {
                 clip,
                 percent: self.speed,
             },
-            Property::Gain | Property::FadeIn | Property::FadeOut => {
+            Property::Gain | Property::FadeIn | Property::FadeOut | Property::Duck => {
                 TimelineCommandDto::SetVolume {
                     clip,
                     volume: self.volume,
@@ -357,6 +359,19 @@ impl Inspected {
                 seconds(volume.fade_out_ticks),
                 0.1
             ),
+            control(
+                language.pick("Al hablar −dB", "Speech −dB"),
+                Property::Duck,
+                0.0..=30.0,
+                volume.duck_db,
+                1.0
+            ),
+            text(language.pick(
+                "Para música: baja sola mientras suena voz en otros clips.",
+                "For music: it gets quieter while other clips have speech.",
+            ))
+            .size(11)
+            .color(style::MUTED),
         ]
         .spacing(6)
         .into()

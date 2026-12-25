@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
+const MAX_DUCK_DB: f32 = 60.0;
 const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -21,6 +22,15 @@ impl Canvas {
         height: 1920,
         frame_rate: FrameRate::FPS_30,
     };
+
+    #[must_use]
+    pub const fn with_size(self, width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            ..self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -115,6 +125,8 @@ pub struct Sound {
     pub gain_db: Animated,
     pub fade_in: TimeCode,
     pub fade_out: TimeCode,
+    #[serde(default)]
+    pub duck_db: f32,
 }
 
 impl Default for Sound {
@@ -123,6 +135,7 @@ impl Default for Sound {
             gain_db: Animated::Fixed(0.0),
             fade_in: TimeCode::ZERO,
             fade_out: TimeCode::ZERO,
+            duck_db: 0.0,
         }
     }
 }
@@ -283,6 +296,7 @@ impl Clip {
             ]
             .into_iter()
             .all(f32::is_finite)
+            && (0.0..=MAX_DUCK_DB).contains(&self.sound.duck_db)
             && !self.sound.fade_in.is_negative()
             && !self.sound.fade_out.is_negative()
             && self

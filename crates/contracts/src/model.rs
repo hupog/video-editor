@@ -181,6 +181,33 @@ impl ClipDto {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FormatDto {
+    Vertical,
+    Square,
+    Horizontal,
+}
+
+impl FormatDto {
+    pub const ALL: [Self; 3] = [Self::Vertical, Self::Square, Self::Horizontal];
+
+    pub const fn size(self) -> (u32, u32) {
+        match self {
+            Self::Vertical => (1080, 1920),
+            Self::Square => (1080, 1080),
+            Self::Horizontal => (1920, 1080),
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vertical => "9:16",
+            Self::Square => "1:1",
+            Self::Horizontal => "16:9",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LookProperty {
     X,
     Y,
@@ -249,6 +276,7 @@ pub struct VolumeDto {
     pub gain_db: f32,
     pub fade_in_ticks: i64,
     pub fade_out_ticks: i64,
+    pub duck_db: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +419,9 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         property: LookProperty,
         at_ticks: i64,
+    },
+    SetFormat {
+        format: FormatDto,
     },
     SetColor {
         clip: Uuid,
