@@ -1,4 +1,5 @@
 use crate::captions;
+use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
 use crate::masking;
@@ -57,6 +58,9 @@ pub(crate) fn commands(
     transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
     let single = match request {
+        TimelineCommandDto::InNested { sequence, commands } => {
+            return inside(sequence, commands, timeline, assets, transcripts);
+        }
         TimelineCommandDto::PlaceAsset {
             asset,
             source_start_ticks,
@@ -155,6 +159,35 @@ pub(crate) fn commands(
     Ok(vec![single])
 }
 
+fn inside(
+    sequence: Uuid,
+    requests: Vec<TimelineCommandDto>,
+    timeline: &Timeline,
+    assets: &[Asset],
+    transcripts: &Transcripts,
+) -> Result<Vec<EditCommand>> {
+    let sequence = SequenceId::from_uuid(sequence);
+    let known = catalog(assets);
+    let mut draft = timeline.clone();
+    let mut planned = Vec::new();
+    for request in requests {
+        let next = match request {
+            TimelineCommandDto::InNested { .. } => return Err(edit(&EditError::NotApplicable)),
+            TimelineCommandDto::SetFormat { format } => change_format(&draft, assets, format),
+            other => {
+                let shown = draft
+                    .opened(sequence)
+                    .ok_or_else(|| edit(&EditError::UnknownSequence(sequence)))?;
+                let next = commands(other, &shown, assets, transcripts)?;
+                EditCommand::inside(Some(sequence), next)
+            }
+        };
+        draft = domain::apply(&draft, &next, &known).map_err(|error| edit(&error))?;
+        planned.extend(next);
+    }
+    Ok(planned)
+}
+
 fn simple(request: TimelineCommandDto) -> EditCommand {
     match request {
         TimelineCommandDto::RemoveClips { clips, ripple } => EditCommand::RemoveClips {
@@ -218,6 +251,13 @@ fn simple(request: TimelineCommandDto) -> EditCommand {
         TimelineCommandDto::Unlink { clips } => EditCommand::SetLink {
             clips: ids(clips),
             link: None,
+        },
+        TimelineCommandDto::Nest { clips } => EditCommand::Nest {
+            clips: ids(clips),
+            sequence: SequenceId::generate(),
+        },
+        TimelineCommandDto::Unnest { clip } => EditCommand::Unnest {
+            clip: ClipId::from_uuid(clip),
         },
         other => property(other),
     }
@@ -669,6 +709,21 @@ pub(crate) fn change_format(
     assets: &[Asset],
     format: FormatDto,
 ) -> Vec<EditCommand> {
+    let canvas = timeline
+        .canvas()
+        .with_size(format.size().0, format.size().1);
+    let nested = timeline.sequences().iter().flat_map(|sequence| {
+        let shown = timeline.opened(sequence.id());
+        let changed = shown.map_or_else(Vec::new, |shown| reframed_clips(&shown, assets, format));
+        EditCommand::inside(Some(sequence.id()), changed)
+    });
+    std::iter::once(EditCommand::SetCanvas { canvas })
+        .chain(reframed_clips(timeline, assets, format))
+        .chain(nested)
+        .collect()
+}
+
+fn reframed_clips(timeline: &Timeline, assets: &[Asset], format: FormatDto) -> Vec<EditCommand> {
     let canvas = timeline.canvas();
     let (from, to) = ((canvas.width, canvas.height), format.size());
     let changed = timeline
@@ -686,12 +741,9 @@ pub(crate) fn change_format(
                 transform: reframed(&clip.transform, upright(asset), from, to)?,
             })
         });
-    std::iter::once(EditCommand::SetCanvas {
-        canvas: canvas.with_size(to.0, to.1),
-    })
-    .chain(changed)
-    .chain(masking::reframed(timeline, assets, to))
-    .collect()
+    changed
+        .chain(masking::reframed(timeline, assets, to))
+        .collect()
 }
 
 pub(crate) fn framed_on_face(
@@ -893,7 +945,9 @@ fn set_text(clip: &Clip, text: &str) -> Result<EditCommand> {
             clip: clip.id,
             words: retimed(words, text, clip.duration),
         }),
-        Content::Asset { .. } | Content::Adjustment => Err(edit(&EditError::NotApplicable)),
+        Content::Asset { .. } | Content::Adjustment | Content::Nested { .. } => {
+            Err(edit(&EditError::NotApplicable))
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::error::ServiceError;
+use crate::nesting::NestedDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
@@ -147,6 +148,10 @@ pub enum ClipKind {
     Caption {
         text: String,
         style: CaptionLook,
+    },
+    Nested {
+        sequence: Uuid,
+        source_start_ticks: i64,
     },
 }
 
@@ -481,6 +486,8 @@ pub struct TimelineDto {
     pub can_redo: bool,
     pub markers: Vec<MarkerDto>,
     pub text_style: TextStyleDto,
+    #[serde(default)]
+    pub nested: Vec<NestedDto>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -696,6 +703,16 @@ pub enum TimelineCommandDto {
     SwitchAngle {
         track: Uuid,
         at_ticks: i64,
+    },
+    Nest {
+        clips: Vec<Uuid>,
+    },
+    Unnest {
+        clip: Uuid,
+    },
+    InNested {
+        sequence: Uuid,
+        commands: Vec<TimelineCommandDto>,
     },
 }
 

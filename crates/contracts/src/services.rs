@@ -32,6 +32,7 @@ pub trait MediaLibraryService: Send + Sync {
 
 pub trait PlaybackService: Send + Sync {
     fn open(&self, project: Uuid) -> Result<()>;
+    fn open_nested(&self, project: Uuid, sequence: Uuid) -> Result<()>;
     fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()>;
     fn play(&self);
     fn pause(&self);

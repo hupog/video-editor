@@ -1,10 +1,12 @@
+mod nesting;
+
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
     Analysis, Animated, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
-    EditCommand, FrameRate, Keyframe, LinkId, Placement, Speed, StyleId, TimeCode, TimeRange,
-    Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition, TransitionKind, TrimMode,
-    apply,
+    EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId, TimeCode,
+    TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
+    TransitionKind, TrimMode, apply,
 };
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -175,6 +177,25 @@ struct FinishDraft {
     summary: String,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NestClips {
+    #[schemars(description = "Clips of the main track that follow each other.")]
+    refs: Vec<String>,
+    #[schemars(description = "New short unique name for the resulting clip, such as n1.")]
+    r#ref: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NestedClip {
+    r#ref: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CloseNested {}
+
 fn color(text: &str) -> Result<[u8; 3], String> {
     let digits = text.trim().trim_start_matches('#');
     let part = |index: usize| {
@@ -261,6 +282,22 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "set_captions",
             "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time on screen. Send as many as you can in one call.",
         ),
+        spec::<NestClips>(
+            "nest_clips",
+            "Turns several clips, with their sound, titles and captions, into one clip that moves, trims and changes as a whole.",
+        ),
+        spec::<NestedClip>(
+            "unnest_clip",
+            "Puts the clips of a nested clip back in the timeline.",
+        ),
+        spec::<NestedClip>(
+            "open_nested",
+            "Opens a nested clip to edit what is inside. The other tools then work inside, with the refs that this one returns.",
+        ),
+        spec::<CloseNested>(
+            "close_nested",
+            "Goes back from the open nested clip to the edit that contains it, with the refs that this one returns.",
+        ),
         spec::<FinishDraft>(
             "finish_draft",
             "Validates and closes the edit. Call it last.",
@@ -277,6 +314,9 @@ pub(crate) struct Source {
 
 pub(crate) struct Drafting {
     timeline: Timeline,
+    project: Timeline,
+    scope: Option<SequenceId>,
+    outer: Vec<Option<SequenceId>>,
     catalog: Arc<AssetCatalog>,
     sources: HashMap<String, (AssetId, Source)>,
     clips: HashMap<String, ClipId>,
@@ -295,6 +335,7 @@ pub(crate) struct Drafting {
 impl Drafting {
     pub(crate) fn new(
         base: &Timeline,
+        scope: Option<SequenceId>,
         catalog: Arc<AssetCatalog>,
         sources: Vec<(AssetId, Source)>,
         brief: Option<&Brief>,
@@ -307,6 +348,9 @@ impl Drafting {
         let missing = TrackId::generate;
         let mut draft = Self {
             timeline: base.clone(),
+            project: base.clone(),
+            scope,
+            outer: Vec::new(),
             catalog,
             sources,
             clips: HashMap::new(),
@@ -324,15 +368,7 @@ impl Drafting {
         if brief.is_some() {
             draft.clear()?;
         }
-        draft.prepare_tracks()?;
-        draft.name_captions();
-        let main = draft.timeline.track(draft.main).ok_or("no main track")?;
-        draft.clips = main
-            .clips
-            .iter()
-            .enumerate()
-            .map(|(index, clip)| (format!("c{}", index + 1), clip.id))
-            .collect();
+        draft.enter(scope)?;
         Ok(draft)
     }
 
@@ -391,6 +427,10 @@ impl Drafting {
         Ok(())
     }
 
+    pub(crate) const fn scope(&self) -> Option<SequenceId> {
+        self.scope
+    }
+
     pub(crate) const fn timeline(&self) -> &Timeline {
         &self.timeline
     }
@@ -439,6 +479,7 @@ impl Drafting {
             let (Content::Asset { asset_id, .. }, Some(range)) =
                 (&clip.content, clip.source_range())
             else {
+                text.push_str(&self.describe_nested(clip));
                 continue;
             };
             let asset = self
@@ -532,6 +573,19 @@ impl Drafting {
                 Ok(self.describe_captions())
             }
             "set_captions" => self.set_captions(&parse(input)?),
+            "nest_clips" => self.nest_clips(parse(input)?),
+            "unnest_clip" => {
+                let request: NestedClip = parse(input)?;
+                self.unnest_clip(&request.r#ref)
+            }
+            "open_nested" => {
+                let request: NestedClip = parse(input)?;
+                self.open_nested(&request.r#ref)
+            }
+            "close_nested" => {
+                let CloseNested {} = parse(input)?;
+                self.close_nested()
+            }
             "finish_draft" => self.finish(parse(input)?),
             _ => Err(format!("unknown tool {name}")),
         }
@@ -624,8 +678,10 @@ impl Drafting {
     }
 
     fn edit(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {
-        self.timeline =
-            apply(&self.timeline, &commands, &self.catalog).map_err(|error| error.to_string())?;
+        let commands = EditCommand::inside(self.scope, commands);
+        self.project =
+            apply(&self.project, &commands, &self.catalog).map_err(|error| error.to_string())?;
+        self.look();
         self.commands.extend(commands);
         self.name_captions();
         Ok(())
@@ -940,11 +996,12 @@ impl Drafting {
         &mut self,
         change: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<String, String> {
-        let (timeline, commands) = (self.timeline.clone(), self.commands.len());
+        let (project, commands) = (self.project.clone(), self.commands.len());
         match change(self) {
             Ok(()) => Ok(self.status()),
             Err(error) => {
-                self.timeline = timeline;
+                self.project = project;
+                self.look();
                 self.commands.truncate(commands);
                 Err(error)
             }
@@ -1159,6 +1216,10 @@ impl Drafting {
     }
 
     fn finish(&mut self, request: FinishDraft) -> Result<String, String> {
+        if let Some(first) = self.outer.first().copied() {
+            self.outer.clear();
+            self.enter(first)?;
+        }
         let duration = self.main_end();
         if duration == TimeCode::ZERO {
             return Err("the timeline is empty".into());
@@ -1200,7 +1261,7 @@ impl Drafting {
     fn spoken(&self, clip: &Clip) -> String {
         let (Content::Asset { asset_id, .. }, Some(range)) = (&clip.content, clip.source_range())
         else {
-            return String::new();
+            return self.spoken_inside(clip);
         };
         let words = self
             .sources

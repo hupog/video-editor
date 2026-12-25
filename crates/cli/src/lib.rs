@@ -6,7 +6,7 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService,
     JobState, LanguageDto, MediaLibraryService, ProjectService, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, VoiceService,
+    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, VoiceService,
     WebMediaService,
 };
 use futures_util::StreamExt;
@@ -192,7 +192,13 @@ pub enum Command {
     #[command(about = "Muestra el timeline")]
     Show { project: Uuid },
     #[command(about = "Corta un clip en un punto, en milisegundos del timeline")]
-    Split { project: Uuid, clip: Uuid, at: i64 },
+    Split {
+        project: Uuid,
+        clip: Uuid,
+        at: i64,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
+    },
     #[command(about = "Sincroniza por el sonido varias grabaciones de la misma escena")]
     Multicam {
         project: Uuid,
@@ -204,6 +210,23 @@ pub enum Command {
         project: Uuid,
         #[arg(required = true)]
         clips: Vec<Uuid>,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
+    },
+    #[command(about = "Anida varios clips en uno solo")]
+    Nest {
+        project: Uuid,
+        #[arg(required = true)]
+        clips: Vec<Uuid>,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
+    },
+    #[command(about = "Devuelve al timeline los clips de un clip anidado")]
+    Unnest {
+        project: Uuid,
+        clip: Uuid,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
     },
     #[command(about = "Deshace el último cambio")]
     Undo { project: Uuid },
@@ -305,20 +328,14 @@ pub async fn run<S: Services>(
         } => script(services, project, text, limits, out).await?,
         Command::Voice { project, file, at } => voice(services, project, file, at, out).await?,
         Command::Show { project } => show(&*services.snapshot(project).await?, out)?,
-        Command::Split { project, clip, at } => {
-            let at_ticks = ticks(at);
-            let command = TimelineCommandDto::Split { clip, at_ticks };
-            edit(services, project, command, out).await?;
-        }
+        change @ (Command::Split { .. }
+        | Command::Remove { .. }
+        | Command::Nest { .. }
+        | Command::Unnest { .. }) => change_clips(services, change, out).await?,
         Command::Multicam {
             project,
             recordings,
         } => multicam(services, project, recordings, out).await?,
-        Command::Remove { project, clips } => {
-            let ripple = true;
-            let command = TimelineCommandDto::RemoveClips { clips, ripple };
-            edit(services, project, command, out).await?;
-        }
         Command::Undo { project } => show(&*services.undo(project).await?, out)?,
         Command::Redo { project } => show(&*services.redo(project).await?, out)?,
         Command::Export {
@@ -359,6 +376,49 @@ pub async fn run<S: Services>(
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())
+}
+
+async fn change_clips<S: Services>(
+    services: &S,
+    command: Command,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let (project, inside, command) = match command {
+        Command::Split {
+            project,
+            clip,
+            at,
+            inside,
+        } => {
+            let at_ticks = ticks(at);
+            (
+                project,
+                inside,
+                TimelineCommandDto::Split { clip, at_ticks },
+            )
+        }
+        Command::Remove {
+            project,
+            clips,
+            inside,
+        } => {
+            let ripple = true;
+            let command = TimelineCommandDto::RemoveClips { clips, ripple };
+            (project, inside, command)
+        }
+        Command::Nest {
+            project,
+            clips,
+            inside,
+        } => (project, inside, TimelineCommandDto::Nest { clips }),
+        Command::Unnest {
+            project,
+            clip,
+            inside,
+        } => (project, inside, TimelineCommandDto::Unnest { clip }),
+        other => unreachable!("{other:?} does not change clips"),
+    };
+    edit(services, project, inside, command, out).await
 }
 
 fn export_options(output: String, formats: &[String], social_loudness: bool) -> ExportDto {
@@ -527,14 +587,13 @@ async fn multicam<S: Services>(
 async fn edit<S: Services>(
     services: &S,
     project: Uuid,
+    inside: Option<Uuid>,
     command: TimelineCommandDto,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
     let revision = services.snapshot(project).await?.revision;
-    show(
-        &*services.apply(project, revision, vec![command]).await?,
-        out,
-    )
+    let commands = TimelineCommandDto::inside(inside, vec![command]);
+    show(&*services.apply(project, revision, commands).await?, out)
 }
 
 async fn finish<S: Services>(
@@ -627,7 +686,30 @@ fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliE
         timeline.height,
         clock(timeline.duration_ticks)
     )?;
-    for track in &timeline.tracks {
+    show_tracks(timeline, &timeline.tracks, out)?;
+    for nested in timeline
+        .nested
+        .iter()
+        .filter(|nested| timeline.is_reachable(nested.id))
+    {
+        writeln!(
+            out,
+            "Anidado {} ({}), {}",
+            timeline.nested_number(nested.id),
+            nested.id,
+            clock(nested.duration_ticks)
+        )?;
+        show_tracks(timeline, &nested.tracks, out)?;
+    }
+    Ok(())
+}
+
+fn show_tracks(
+    timeline: &TimelineDto,
+    tracks: &[TrackDto],
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    for track in tracks {
         writeln!(out, "{}", track.name)?;
         for clip in &track.clips {
             let content = match &clip.kind {
@@ -636,6 +718,9 @@ fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliE
                 } => format!("origen {}", clock(*source_start_ticks)),
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
                 ClipKind::Adjustment => "capa de ajuste".into(),
+                ClipKind::Nested { sequence, .. } => {
+                    format!("anidado {}", timeline.nested_number(*sequence))
+                }
             };
             writeln!(
                 out,
