@@ -1,14 +1,15 @@
 use crate::captions;
-use crate::mapping::{edit, internal, invalid};
+use crate::framing::{Shown, follow, reframed};
+use crate::mapping::{edit, internal, invalid, media};
 use contracts::{
-    ClipEdge, ColorDto, Curve, LookDto, LookProperty, PlaceMode, Result, TimelineCommandDto,
-    TrackType, TransitionDto, TransitionStyle, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, FormatDto, LookDto, LookProperty, PlaceMode, Result, ServiceError,
+    TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, TrimStyle, VolumeDto,
 };
 use domain::{
-    Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Easing,
-    Edge, EditCommand, EditError, Keyframe, LinkId, Marker, MarkerId, Placement, SequenceId, Sound,
-    Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transcript,
-    Transform, Transition, TransitionKind, TrimMode, Word,
+    Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
+    Easing, Edge, EditCommand, EditError, FaceFinder, Keyframe, LinkId, Marker, MarkerId,
+    Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId,
+    TrackKind, TrackState, Transcript, Transform, Transition, TransitionKind, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -17,6 +18,9 @@ use uuid::Uuid;
 pub(crate) type Transcripts = HashMap<AssetId, Transcript>;
 
 const PERCENT: u32 = 100;
+const CROPPED: f32 = 1.3;
+const FACE_STEP: TimeCode = TimeCode::from_millis(125);
+const FACE_LIMIT: i64 = 600;
 const STILL: TimeCode = TimeCode::from_millis(5000);
 
 fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
@@ -98,10 +102,7 @@ pub(crate) fn commands(
             }
         }
         TimelineCommandDto::SetFormat { format } => {
-            let (width, height) = format.size();
-            EditCommand::SetCanvas {
-                canvas: timeline.canvas().with_size(width, height),
-            }
+            return Ok(change_format(timeline, assets, format));
         }
         TimelineCommandDto::SetKeyframe { clip, keyframe } => {
             let (_, found) = find(timeline, clip)?;
@@ -597,6 +598,122 @@ fn transform(current: &Transform, look: &LookDto) -> Transform {
         rotation: updated(&current.rotation, look.rotation_degrees),
         opacity: updated(&current.opacity, look.opacity),
     }
+}
+
+fn upright(asset: &Asset) -> (u32, u32) {
+    let (width, height) = (asset.info.width, asset.info.height);
+    if asset.info.rotation_degrees.rem_euclid(180) == 0 {
+        (width, height)
+    } else {
+        (height, width)
+    }
+}
+
+pub(crate) fn change_format(
+    timeline: &Timeline,
+    assets: &[Asset],
+    format: FormatDto,
+) -> Vec<EditCommand> {
+    let canvas = timeline.canvas();
+    let (from, to) = ((canvas.width, canvas.height), format.size());
+    let changed = timeline
+        .tracks()
+        .iter()
+        .filter(|track| track.kind == TrackKind::Video)
+        .flat_map(|track| &track.clips)
+        .filter_map(|clip| {
+            let Content::Asset { asset_id, .. } = &clip.content else {
+                return None;
+            };
+            let asset = assets.iter().find(|asset| asset.id == *asset_id)?;
+            Some(EditCommand::SetTransform {
+                clip: clip.id,
+                transform: reframed(&clip.transform, upright(asset), from, to)?,
+            })
+        });
+    std::iter::once(EditCommand::SetCanvas {
+        canvas: canvas.with_size(to.0, to.1),
+    })
+    .chain(changed)
+    .collect()
+}
+
+pub(crate) fn framed_on_face(
+    timeline: &Timeline,
+    clip: ClipId,
+    assets: &[Asset],
+    finder: &dyn FaceFinder,
+    cancel: &CancelFlag,
+) -> Result<Option<Transform>> {
+    let no_picture = || invalid("only video clips can follow a face");
+    let (track, found) = find(timeline, *clip.as_uuid())?;
+    let Content::Asset {
+        asset_id,
+        source_start,
+        speed,
+    } = &found.content
+    else {
+        return Err(no_picture());
+    };
+    let asset = assets
+        .iter()
+        .find(|asset| asset.id == *asset_id && asset.facts().has_video)
+        .filter(|_| track.kind == TrackKind::Video)
+        .ok_or_else(no_picture)?;
+    let step = TimeCode::from_ticks(found.duration.ticks() / FACE_LIMIT).max(FACE_STEP);
+    let times: Vec<_> = (0..FACE_LIMIT)
+        .map(|index| TimeCode::from_ticks(step.ticks() * index))
+        .take_while(|at| *at < found.duration)
+        .collect();
+    let sources: Vec<_> = times
+        .iter()
+        .map(|at| *source_start + speed.timeline_to_source(*at))
+        .collect();
+    let faces = finder.faces(asset, &sources, cancel).map_err(media)?;
+    let canvas = (timeline.canvas().width, timeline.canvas().height);
+    let scale = found.transform.scale.sample(TimeCode::ZERO);
+    let shown = Shown::covering(upright(asset), canvas, scale);
+    Ok(follow(&times, &faces, shown).map(|(x, y)| Transform {
+        x,
+        y,
+        ..found.transform.clone()
+    }))
+}
+
+pub(crate) fn frame_new_clips(
+    before: &Timeline,
+    after: &Timeline,
+    assets: &[Asset],
+    finder: &dyn FaceFinder,
+    cancel: &CancelFlag,
+) -> Result<Vec<EditCommand>> {
+    let canvas = (after.canvas().width, after.canvas().height);
+    let mut commands = Vec::new();
+    let pictures = after
+        .tracks()
+        .iter()
+        .filter(|track| track.kind == TrackKind::Video);
+    for clip in pictures.flat_map(|track| &track.clips) {
+        let Content::Asset { asset_id, .. } = &clip.content else {
+            continue;
+        };
+        let cropped = assets.iter().any(|asset| {
+            asset.id == *asset_id && Shown::covering(upright(asset), canvas, 1.0).width > CROPPED
+        });
+        if !cropped || before.clip(clip.id).is_some() || clip.transform != Transform::default() {
+            continue;
+        }
+        match framed_on_face(after, clip.id, assets, finder, cancel) {
+            Ok(Some(transform)) => commands.push(EditCommand::SetTransform {
+                clip: clip.id,
+                transform,
+            }),
+            Ok(None) => {}
+            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+            Err(error) => tracing::warn!(%error, "a clip keeps its centered picture"),
+        }
+    }
+    Ok(commands)
 }
 
 const fn easing(curve: Curve) -> Easing {

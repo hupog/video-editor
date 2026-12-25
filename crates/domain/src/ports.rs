@@ -104,6 +104,7 @@ pub struct ExportRequest {
     pub timeline: Arc<Timeline>,
     pub assets: HashMap<AssetId, Asset>,
     pub output: PathBuf,
+    pub loudness: Option<f64>,
 }
 
 pub trait VideoExporter: Send + Sync {

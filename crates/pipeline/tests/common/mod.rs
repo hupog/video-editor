@@ -98,5 +98,6 @@ pub(crate) fn request(source: &Path, output: PathBuf, cuts: &[(i64, i64)]) -> Ex
         timeline: Arc::new(apply(&base, &commands, &catalog).unwrap()),
         assets: HashMap::from([(asset.id, asset)]),
         output,
+        loudness: None,
     }
 }

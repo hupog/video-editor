@@ -2,8 +2,8 @@ use crate::error::{Result, SetupError};
 use crate::events::EventEnvelope;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
-    DownloadDto, EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary,
-    SetupDto, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    DownloadDto, EditorialProfileDto, ExportDto, JobId, JobStatusDto, PlaybackStateDto,
+    ProjectSummary, SetupDto, ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -66,7 +66,7 @@ pub trait TimelineService: Send + Sync {
 
 #[async_trait]
 pub trait ExportService: Send + Sync {
-    async fn export(&self, project: Uuid, output: String) -> Result<JobId>;
+    async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId>;
 }
 
 #[async_trait]

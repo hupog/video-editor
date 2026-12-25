@@ -9,8 +9,8 @@ use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, FormatDto, JobId,
-    JobOutcome, JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, ExportDto, FormatDto,
+    JobId, JobOutcome, JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError,
     TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
     TrimStyle,
 };
@@ -77,6 +77,9 @@ pub(crate) enum Message {
     DictationStarted(Result<()>),
     Dictated(Prompt, Result<String>),
     Refine,
+    ShowExport(bool),
+    FormatToggled(FormatDto),
+    LoudnessToggled,
     ChooseExport,
     ExportChosen(Option<PathBuf>),
     JobStarted(Result<JobId>),
@@ -107,6 +110,54 @@ pub(crate) enum Afterwards {
     Nothing,
     Remove,
     Duplicate { at: i64 },
+}
+
+struct Exporting {
+    formats: Vec<FormatDto>,
+    social_loudness: bool,
+}
+
+impl Exporting {
+    fn view(&self, language: Language) -> Element<'_, Message> {
+        let toggle = |label, active, message| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(style::toggle(active))
+                .on_press(message)
+        };
+        let formats = FormatDto::ALL.into_iter().fold(
+            row![
+                Space::new().width(Fill),
+                text(language.pick("Formatos", "Formats")).size(12)
+            ],
+            |row, format| {
+                let chosen = self.formats.contains(&format);
+                row.push(toggle(
+                    format.name(),
+                    chosen,
+                    Message::FormatToggled(format),
+                ))
+            },
+        );
+        formats
+            .push(toggle(
+                language.pick(
+                    "Volumen para redes (−14 LUFS)",
+                    "Social loudness (−14 LUFS)",
+                ),
+                self.social_loudness,
+                Message::LoudnessToggled,
+            ))
+            .push(
+                button(text(language.pick("Guardar como…", "Save as…")).size(12))
+                    .style(style::chosen)
+                    .on_press_maybe((!self.formats.is_empty()).then_some(Message::ChooseExport)),
+            )
+            .push(action("✕", Some(Message::ShowExport(false))))
+            .spacing(8)
+            .align_y(Center)
+            .into()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -164,6 +215,7 @@ pub(crate) struct Editor {
     asked: Option<AiRequestDto>,
     jobs: Vec<JobStatusDto>,
     notice: Option<String>,
+    exporting: Option<Exporting>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -285,6 +337,7 @@ impl Editor {
             asked: None,
             jobs: Vec::new(),
             notice,
+            exporting: None,
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -760,6 +813,62 @@ impl Editor {
         Task::none()
     }
 
+    fn export(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::ShowExport(shown) => {
+                let current = self.timeline.as_ref().and_then(|timeline| {
+                    let size = (timeline.width, timeline.height);
+                    FormatDto::ALL
+                        .into_iter()
+                        .find(|format| format.size() == size)
+                });
+                self.exporting = shown.then(|| Exporting {
+                    formats: current.into_iter().collect(),
+                    social_loudness: true,
+                });
+            }
+            Message::FormatToggled(format) => {
+                if let Some(exporting) = &mut self.exporting {
+                    match exporting
+                        .formats
+                        .iter()
+                        .position(|chosen| *chosen == format)
+                    {
+                        Some(index) => drop(exporting.formats.remove(index)),
+                        None => exporting.formats.push(format),
+                    }
+                }
+            }
+            Message::LoudnessToggled => {
+                if let Some(exporting) = &mut self.exporting {
+                    exporting.social_loudness = !exporting.social_loudness;
+                }
+            }
+            Message::ChooseExport => {
+                let name = format!("{}.mp4", self.project.name);
+                return Task::perform(choose_output(name), Message::ExportChosen);
+            }
+            Message::ExportChosen(Some(path)) => {
+                let services = Arc::clone(&self.services);
+                let id = self.project.id;
+                let Some(exporting) = self.exporting.take() else {
+                    return Task::none();
+                };
+                let options = ExportDto {
+                    output: path.to_string_lossy().into_owned(),
+                    formats: exporting.formats,
+                    social_loudness: exporting.social_loudness,
+                };
+                return Task::perform(
+                    async move { services.export(id, options).await },
+                    Message::JobStarted,
+                );
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
     fn work(&mut self, message: Message, language: Language) -> Task<Message> {
         match message {
             Message::ChooseFiles => {
@@ -818,19 +927,11 @@ impl Editor {
                 self.replies.push(format!("› {request}"));
                 return self.ask(AiRequestDto::Change { request });
             }
-            Message::ChooseExport => {
-                let name = format!("{}.mp4", self.project.name);
-                return Task::perform(choose_output(name), Message::ExportChosen);
-            }
-            Message::ExportChosen(Some(path)) => {
-                let services = Arc::clone(&self.services);
-                let id = self.project.id;
-                let path = path.to_string_lossy().into_owned();
-                return Task::perform(
-                    async move { services.export(id, path).await },
-                    Message::JobStarted,
-                );
-            }
+            Message::ShowExport(_)
+            | Message::FormatToggled(_)
+            | Message::LoudnessToggled
+            | Message::ChooseExport
+            | Message::ExportChosen(Some(_)) => return self.export(message),
             Message::JobStarted(Ok(job)) => return self.watch(job),
             Message::JobStarted(Err(ServiceError::ConsentRequired)) => {
                 let Some(asked) = self.asked.clone() else {
@@ -938,9 +1039,9 @@ impl Editor {
                 self.replies.push(summary);
                 self.reload()
             }
-            JobOutcome::Exported { path } => {
+            JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
-                self.replies.push(format!("{label} {path}"));
+                self.notice = Some(format!("{label} {}", paths.join(" · ")));
                 Task::none()
             }
         }
@@ -1351,12 +1452,15 @@ impl Editor {
                 .push(container(progress_bar(0.0..=1.0, progress).girth(8)).width(120))
                 .push(action("✕", Some(Message::CancelJob(job.id))));
         }
-        bar.push(
+        let bar = bar.push(
             button(text(language.pick("Exportar", "Export")).size(13))
                 .style(style::chosen)
-                .on_press_maybe(ready.then_some(Message::ChooseExport)),
-        )
-        .into()
+                .on_press_maybe(ready.then(|| Message::ShowExport(self.exporting.is_none()))),
+        );
+        match &self.exporting {
+            Some(exporting) => column![bar, exporting.view(language)].spacing(8).into(),
+            None => bar.into(),
+        }
     }
 
     fn media(&self, language: Language) -> Element<'_, Message> {

@@ -1,6 +1,6 @@
 use crate::mixer::{Mixer, Unreadable};
 use crate::painter::{Painter, graphics};
-use audio::frames;
+use audio::{frames, normalize};
 use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use render::{Nv12Frame, headless_gpu};
@@ -23,8 +23,11 @@ impl VideoExporter for GpuExporter {
         let canvas = *request.timeline.canvas();
         let rate = canvas.frame_rate;
         let total = rate.nearest_frame(request.timeline.duration()).max(1);
-        let sound =
+        let mut sound =
             Mixer::default().mix(&request.timeline, &request.assets, Unreadable::Fail, cancel)?;
+        if let Some(target) = request.loudness {
+            normalize(&mut sound, target);
+        }
         let mixed = started.elapsed();
         let mut writer = Mp4Writer::create(
             &request.output,

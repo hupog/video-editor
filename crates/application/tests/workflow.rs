@@ -4,11 +4,11 @@ use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
-    BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportService,
-    FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto,
-    LookProperty, MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError,
-    SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
-    VolumeDto,
+    BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportDto,
+    ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
+    KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode, PlaybackService,
+    ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
+    TimelineService, TrackType, TrimStyle, VolumeDto,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -253,6 +253,14 @@ fn core_with(
     })
 }
 
+fn options(output: String) -> ExportDto {
+    ExportDto {
+        output,
+        formats: Vec::new(),
+        social_loudness: true,
+    }
+}
+
 async fn setup(assistant: Arc<Script>) -> Setup {
     let folder = TempDir::new().unwrap();
     let source = folder.path().join("talk.mp4");
@@ -437,7 +445,7 @@ async fn cancelling_stops_a_draft_and_an_export_within_a_second() {
     finish(&core, job).await;
     let draft = core.generate_draft(project, brief()).await.unwrap();
     let output = folder.path().join("out.mp4").to_string_lossy().into_owned();
-    let export = core.export(project, output).await.unwrap();
+    let export = core.export(project, options(output)).await.unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     for job in [draft, export] {
         core.cancel(job).await.unwrap();
@@ -458,7 +466,7 @@ async fn an_export_never_replaces_a_source_file() {
     finish(&core, job).await;
     let source = folder.path().join("talk.mp4");
     let result = core
-        .export(project, source.to_string_lossy().into_owned())
+        .export(project, options(source.to_string_lossy().into_owned()))
         .await;
     assert!(matches!(result, Err(ServiceError::Invalid { .. })));
 }
@@ -674,8 +682,14 @@ async fn a_job_waiting_in_the_queue_can_be_cancelled() {
     let job = core.generate_draft(project, brief()).await.unwrap();
     finish(&core, job).await;
     let output = |name: &str| folder.path().join(name).to_string_lossy().into_owned();
-    let running = core.export(project, output("a.mp4")).await.unwrap();
-    let queued = core.export(project, output("b.mp4")).await.unwrap();
+    let running = core
+        .export(project, options(output("a.mp4")))
+        .await
+        .unwrap();
+    let queued = core
+        .export(project, options(output("b.mp4")))
+        .await
+        .unwrap();
     core.cancel(queued).await.unwrap();
     assert_eq!(finish(&core, queued).await, JobState::Cancelled);
     assert!(!core.status(running).await.unwrap().state.is_final());
@@ -1012,4 +1026,26 @@ async fn following_a_face_moves_the_picture_and_is_one_undo_step() {
     assert_eq!(undone.tracks, placed.tracks);
     let sound = clips(&placed, TrackType::Audio)[0].id;
     assert!(core.follow_face(project, sound).await.is_err());
+}
+
+#[tokio::test]
+async fn a_draft_from_horizontal_video_is_framed_on_the_face() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup { core, project, .. } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let draft = core.snapshot(project).await.unwrap();
+    let look = clips(&draft, TrackType::Video)[0].look;
+    assert!((look.x - 0.632).abs() < 0.01, "{look:?}");
+    let square = TimelineCommandDto::SetFormat {
+        format: FormatDto::Square,
+    };
+    let square = core
+        .apply(project, draft.revision, vec![square])
+        .await
+        .unwrap();
+    let look = clips(&square, TrackType::Video)[0].look;
+    assert!((look.x - 0.355).abs() < 0.01, "{look:?}");
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, draft.tracks);
 }

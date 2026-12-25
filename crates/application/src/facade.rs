@@ -1,6 +1,5 @@
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
-use crate::framing::{Shown, follow};
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
 use crate::mapping::{self, invalid};
@@ -8,17 +7,17 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
     AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, DictationService,
-    EditorialProfileDto, EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId,
-    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
+    EditorialProfileDto, EventEnvelope, EventStream, ExportDto, ExportService, IntegrationEvent,
+    JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
     PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
     SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    Content, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, History,
-    HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
-    Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode,
-    Timeline, TrackKind, Transform, VideoExporter,
+    ClipId, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, History, HistoryChange,
+    MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Project,
+    ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode, Timeline,
+    Transform, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -85,8 +84,7 @@ enum AiTask {
     Change,
 }
 
-const FACE_STEP: TimeCode = TimeCode::from_millis(125);
-const FACE_LIMIT: i64 = 600;
+const SOCIAL_LOUDNESS: f64 = -14.0;
 
 struct Shared {
     ports: Ports,
@@ -221,55 +219,27 @@ impl Shared {
 
     fn follow_face(&self, id: ProjectId, clip: Uuid) -> Result<Arc<TimelineDto>> {
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        let (track, found) = manual::find(&timeline, clip)?;
-        let Content::Asset {
-            asset_id,
-            source_start,
-            speed,
-        } = &found.content
-        else {
-            return Err(invalid("only video clips can follow a face"));
-        };
-        let asset = self.asset(*id.as_uuid(), *asset_id.as_uuid())?;
-        if track.kind != TrackKind::Video || !asset.facts().has_video {
-            return Err(invalid("only video clips can follow a face"));
-        }
-        let step = TimeCode::from_ticks(found.duration.ticks() / FACE_LIMIT).max(FACE_STEP);
-        let times: Vec<_> = (0..FACE_LIMIT)
-            .map(|index| TimeCode::from_ticks(step.ticks() * index))
-            .take_while(|at| *at < found.duration)
-            .collect();
-        let sources: Vec<_> = times
-            .iter()
-            .map(|at| *source_start + speed.timeline_to_source(*at))
-            .collect();
-        let faces = self
-            .ports
-            .faces
-            .faces(&asset, &sources, &CancelFlag::default())
-            .map_err(mapping::media)?;
-        let picture = if asset.info.rotation_degrees.rem_euclid(180) == 0 {
-            (asset.info.width, asset.info.height)
-        } else {
-            (asset.info.height, asset.info.width)
-        };
-        let canvas = (timeline.canvas().width, timeline.canvas().height);
-        let scale = found.transform.scale.sample(TimeCode::ZERO);
-        let shown = Shown::covering(picture, canvas, scale);
-        let (x, y) = follow(&times, &faces, shown).ok_or_else(|| invalid("no face was found"))?;
+        let clip = ClipId::from_uuid(clip);
+        let framed = manual::framed_on_face(
+            &timeline,
+            clip,
+            &self.assets(id)?,
+            self.ports.faces.as_ref(),
+            &CancelFlag::default(),
+        )?
+        .ok_or_else(|| invalid("no face was found"))?;
         let (revision, transform) = self.with_history(id, |history| {
-            let current = &manual::find(history.timeline(), clip)?.1.transform;
+            let current = &manual::find(history.timeline(), *clip.as_uuid())?
+                .1
+                .transform;
             let transform = Transform {
-                x: x.clone(),
-                y: y.clone(),
+                x: framed.x.clone(),
+                y: framed.y.clone(),
                 ..current.clone()
             };
             Ok((history.revision(), transform))
         })?;
-        let command = EditCommand::SetTransform {
-            clip: found.id,
-            transform,
-        };
+        let command = EditCommand::SetTransform { clip, transform };
         self.edit(id, revision, &[command], Origin::User)
     }
 
@@ -451,7 +421,8 @@ impl Shared {
             |value| job.progress(value),
         )
         .await?;
-        let (revision, summary) = self.accept(id, base, drafting)?;
+        let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
+        let (revision, summary) = self.accept(id, base, drafting, framing)?;
         self.ports
             .projects
             .record_draft(
@@ -481,13 +452,37 @@ impl Shared {
             |value| job.progress(value),
         )
         .await?;
-        let (revision, summary) = self.accept(id, base, drafting)?;
+        let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
+        let (revision, summary) = self.accept(id, base, drafting, framing)?;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
-    fn accept(&self, id: ProjectId, base: Revision, drafting: Drafting) -> Result<(u64, String)> {
+    async fn frame_faces(
+        &self,
+        id: ProjectId,
+        drafting: &Drafting,
+        cancel: &CancelFlag,
+    ) -> Result<Vec<EditCommand>> {
+        let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let after = drafting.timeline().clone();
+        let (assets, finder) = (self.assets(id)?, Arc::clone(&self.ports.faces));
+        let cancel = cancel.clone();
+        blocking(move || {
+            manual::frame_new_clips(&before, &after, &assets, finder.as_ref(), &cancel)
+        })
+        .await
+    }
+
+    fn accept(
+        &self,
+        id: ProjectId,
+        base: Revision,
+        drafting: Drafting,
+        framing: Vec<EditCommand>,
+    ) -> Result<(u64, String)> {
         let summary = drafting.summary().unwrap_or_default().to_owned();
-        let commands = drafting.into_commands();
+        let mut commands = drafting.into_commands();
+        commands.extend(framing);
         let edited = match self.edit(id, base, &commands, Origin::Assistant) {
             Err(ServiceError::Conflict { current_revision }) => {
                 let current = Revision(current_revision);
@@ -547,22 +542,55 @@ impl Shared {
         Ok(JobOutcome::AssetAnalyzed { asset })
     }
 
-    fn export_request(&self, id: ProjectId, output: &str) -> Result<ExportRequest> {
-        let output = std::path::absolute(output).map_err(|error| mapping::internal(&error))?;
+    fn export_requests(&self, id: ProjectId, options: &ExportDto) -> Result<Vec<ExportRequest>> {
+        let output =
+            std::path::absolute(&options.output).map_err(|error| mapping::internal(&error))?;
         let assets = self.assets(id)?;
-        if assets.iter().any(|asset| same_file(&asset.path, &output)) {
-            return Err(mapping::invalid("the output would replace a source file"));
-        }
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         if timeline.clips().next().is_none() {
-            return Err(mapping::invalid("the timeline is empty"));
+            return Err(invalid("the timeline is empty"));
         }
-        Ok(ExportRequest {
+        let loudness = options.social_loudness.then_some(SOCIAL_LOUDNESS);
+        let known = catalog(&assets);
+        let request = |timeline, output| ExportRequest {
             timeline,
-            assets: assets.into_iter().map(|asset| (asset.id, asset)).collect(),
+            assets: assets
+                .iter()
+                .map(|asset| (asset.id, asset.clone()))
+                .collect(),
             output,
-        })
+            loudness,
+        };
+        let mut requests = Vec::new();
+        for format in &options.formats {
+            let commands = manual::change_format(&timeline, &assets, *format);
+            let changed = domain::apply(&timeline, &commands, &known)
+                .map_err(|error| mapping::edit(&error))?;
+            let file = if options.formats.len() > 1 {
+                named(&output, format.file_suffix())
+            } else {
+                output.clone()
+            };
+            requests.push(request(Arc::new(changed), file));
+        }
+        if requests.is_empty() {
+            requests.push(request(timeline, output));
+        }
+        let replaces = |request: &ExportRequest| {
+            assets
+                .iter()
+                .any(|asset| same_file(&asset.path, &request.output))
+        };
+        if requests.iter().any(replaces) {
+            return Err(invalid("the output would replace a source file"));
+        }
+        Ok(requests)
     }
+}
+
+fn named(output: &Path, suffix: &str) -> PathBuf {
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    output.with_file_name(format!("{stem}-{suffix}.mp4"))
 }
 
 fn catalog(assets: &[Asset]) -> AssetCatalog {
@@ -891,20 +919,25 @@ impl TimelineService for Core {
 
 #[async_trait]
 impl ExportService for Core {
-    async fn export(&self, project: Uuid, output: String) -> Result<JobId> {
-        let request = self
+    async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId> {
+        let requests = self
             .shared
-            .export_request(ProjectId::from_uuid(project), &output)?;
+            .export_requests(ProjectId::from_uuid(project), &options)?;
         let shared = Arc::clone(&self.shared);
         Ok(self.jobs.spawn(JobKind::Export, Lane::Heavy, move |job| {
             blocking(move || {
-                shared
-                    .ports
-                    .exporter
-                    .export(&request, &job.cancel, &|value| job.progress(value))
-                    .map_err(mapping::media)?;
+                let total = f32::from(u8::try_from(requests.len()).unwrap_or(u8::MAX));
+                for (request, done) in requests.iter().zip(0_u8..) {
+                    let report = |value| job.progress((f32::from(done) + value) / total);
+                    shared
+                        .ports
+                        .exporter
+                        .export(request, &job.cancel, &report)
+                        .map_err(mapping::media)?;
+                }
+                let written = |request: &ExportRequest| request.output.display().to_string();
                 Ok(JobOutcome::Exported {
-                    path: request.output.to_string_lossy().into_owned(),
+                    paths: requests.iter().map(written).collect(),
                 })
             })
         }))

@@ -9,6 +9,7 @@ publish.workspace = true
 arc-swap = "1"
 cpal = "0.18"
 domain.workspace = true
+ebur128 = "0.1"
 thiserror.workspace = true
 tracing.workspace = true
 

@@ -1,8 +1,10 @@
 mod duck;
+mod loudness;
 mod output;
 mod recorder;
 
 pub use duck::Ducking;
+pub use loudness::{loudness, normalize};
 pub use output::{AudioOutput, OutputError};
 pub use recorder::{RecordError, Recorder, SPEECH_RATE};
 

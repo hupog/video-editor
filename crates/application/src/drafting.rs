@@ -305,6 +305,10 @@ impl Drafting {
         Ok(())
     }
 
+    pub(crate) const fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
     pub(crate) fn into_commands(self) -> Vec<EditCommand> {
         self.commands
     }

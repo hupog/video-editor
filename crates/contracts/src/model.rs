@@ -187,6 +187,13 @@ pub enum FormatDto {
     Horizontal,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportDto {
+    pub output: String,
+    pub formats: Vec<FormatDto>,
+    pub social_loudness: bool,
+}
+
 impl FormatDto {
     pub const ALL: [Self; 3] = [Self::Vertical, Self::Square, Self::Horizontal];
 
@@ -203,6 +210,14 @@ impl FormatDto {
             Self::Vertical => "9:16",
             Self::Square => "1:1",
             Self::Horizontal => "16:9",
+        }
+    }
+
+    pub const fn file_suffix(self) -> &'static str {
+        match self {
+            Self::Vertical => "9x16",
+            Self::Square => "1x1",
+            Self::Horizontal => "16x9",
         }
     }
 }
@@ -519,7 +534,7 @@ pub enum JobOutcome {
     AssetsImported { assets: Vec<Uuid> },
     AssetAnalyzed { asset: Uuid },
     TimelineEdited { revision: u64, summary: String },
-    Exported { path: String },
+    Exported { paths: Vec<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

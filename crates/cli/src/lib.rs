@@ -3,8 +3,8 @@ mod messages;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
-    EditorialProfileDto, ExportService, JobId, JobOutcome, JobService, JobState,
-    MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
+    EditorialProfileDto, ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService,
+    JobState, MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
     TimelineCommandDto, TimelineDto, TimelineService,
 };
 use futures_util::StreamExt;
@@ -177,7 +177,14 @@ pub enum Command {
     #[command(about = "Rehace el último cambio")]
     Redo { project: Uuid },
     #[command(about = "Exporta a MP4")]
-    Export { project: Uuid, output: String },
+    Export {
+        project: Uuid,
+        output: String,
+        #[arg(long = "format", value_parser = ["9x16", "1x1", "16x9"])]
+        formats: Vec<String>,
+        #[arg(long, help = "Deja el volumen como está en el montaje")]
+        keep_loudness: bool,
+    },
     #[command(about = "Guarda el perfil editorial")]
     Profile {
         #[arg(long)]
@@ -266,8 +273,21 @@ pub async fn run<S: Services>(
         }
         Command::Undo { project } => show(&*services.undo(project).await?, out)?,
         Command::Redo { project } => show(&*services.redo(project).await?, out)?,
-        Command::Export { project, output } => {
-            let job = services.export(project, output).await?;
+        Command::Export {
+            project,
+            output,
+            formats,
+            keep_loudness,
+        } => {
+            let chosen = FormatDto::ALL
+                .into_iter()
+                .filter(|format| formats.iter().any(|name| name == format.file_suffix()));
+            let options = ExportDto {
+                output,
+                formats: chosen.collect(),
+                social_loudness: !keep_loudness,
+            };
+            let job = services.export(project, options).await?;
             finish(services, job, "Exportación", out).await?;
         }
         Command::Profile {
@@ -360,7 +380,12 @@ async fn make<S: Services>(
     let job = services.generate_draft(project, brief).await?;
     finish(services, job, "Borrador", out).await?;
     show(&*services.snapshot(project).await?, out)?;
-    let job = services.export(project, output).await?;
+    let options = ExportDto {
+        output,
+        formats: Vec::new(),
+        social_loudness: true,
+    };
+    let job = services.export(project, options).await?;
     finish(services, job, "Exportación", out).await?;
     Ok(())
 }

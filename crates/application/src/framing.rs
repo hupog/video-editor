@@ -1,4 +1,4 @@
-use domain::{Animated, Easing, Face, Keyframe, TimeCode};
+use domain::{Animated, Easing, Face, Fit, Keyframe, TimeCode, Transform};
 
 const COMFORT: f32 = 0.12;
 const CUT: f32 = 0.35;
@@ -30,6 +30,43 @@ impl Shown {
             height: ratios.1 * factor,
         }
     }
+}
+
+fn rescaled(property: &Animated, from: f32, to: f32) -> Animated {
+    let room = ((to - 1.0) / 2.0).max(0.0);
+    let change = |value: f32| (value * to / from).clamp(-room, room);
+    match property {
+        Animated::Fixed(value) => Animated::Fixed(change(*value)),
+        Animated::Keyframes(frames) => Animated::Keyframes(
+            frames
+                .iter()
+                .map(|frame| Keyframe {
+                    value: change(frame.value),
+                    ..*frame
+                })
+                .collect(),
+        ),
+    }
+}
+
+pub(crate) fn reframed(
+    transform: &Transform,
+    picture: (u32, u32),
+    from: (u32, u32),
+    to: (u32, u32),
+) -> Option<Transform> {
+    let scale = transform.scale.sample(TimeCode::ZERO);
+    if transform.fit != Fit::Cover || scale < 1.0 {
+        return None;
+    }
+    let before = Shown::covering(picture, from, scale);
+    let after = Shown::covering(picture, to, scale);
+    let changed = Transform {
+        x: rescaled(&transform.x, before.width, after.width),
+        y: rescaled(&transform.y, before.height, after.height),
+        ..transform.clone()
+    };
+    (changed != *transform).then_some(changed)
 }
 
 fn followed(samples: &[Vec<Face>]) -> Vec<Option<Face>> {
@@ -219,6 +256,24 @@ mod tests {
             let center = center_of(place, x.sample(*at));
             assert!((center - 0.5).abs() < 0.05, "{center} at {index}");
         }
+    }
+
+    #[test]
+    fn changing_the_format_keeps_the_same_person_in_the_middle() {
+        let (picture, vertical) = WIDE_IN_VERTICAL;
+        let framed = Transform {
+            x: Animated::Fixed(0.632),
+            ..Transform::default()
+        };
+        let square = reframed(&framed, picture, vertical, (1080, 1080)).unwrap();
+        assert_eq!(square.x, Animated::Fixed(0.632 * 1.777_777_8 / 3.160_493_9));
+        let wide = reframed(&framed, picture, vertical, (1920, 1080)).unwrap();
+        assert_eq!(wide.x, Animated::Fixed(0.0));
+        let small = Transform {
+            scale: Animated::Fixed(0.4),
+            ..framed
+        };
+        assert!(reframed(&small, picture, vertical, (1080, 1080)).is_none());
     }
 
     #[test]
