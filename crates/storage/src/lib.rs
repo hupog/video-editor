@@ -94,7 +94,9 @@ impl SqliteRepository {
         connection.busy_timeout(BUSY_LIMIT).map_err(failed)?;
         use_write_ahead_log(&connection).map_err(failed)?;
         connection
-            .execute_batch("PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;")
+            .execute_batch(
+                "PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;",
+            )
             .map_err(failed)?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -493,9 +495,12 @@ impl ExampleRepository for SqliteRepository {
     }
 
     fn forget_example(&self, id: ExampleId) -> Result<()> {
-        let changed = self
-            .connection()
+        let connection = self.connection();
+        let changed = connection
             .execute("DELETE FROM example WHERE id = ?1", [id.to_string()])
+            .map_err(failed)?;
+        connection
+            .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
             .map_err(failed)?;
         require_row(changed)
     }

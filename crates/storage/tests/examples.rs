@@ -89,3 +89,20 @@ fn the_last_request_of_a_project_is_remembered() {
     let last = repository.last_brief(project.id).unwrap().unwrap();
     assert_eq!(last.text, "two");
 }
+
+#[test]
+fn nothing_of_a_forgotten_example_stays_in_the_files() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let path = folder.path().join("projects.sqlite");
+    let repository = SqliteRepository::open(&path).unwrap();
+    let mut gone = example("one");
+    gone.spoken = "palabras que nadie debe leer ".repeat(1000);
+    repository.save_example(&gone).unwrap();
+    repository.forget_example(gone.id).unwrap();
+    for file in std::fs::read_dir(folder.path()).unwrap() {
+        let file = file.unwrap().path();
+        let content = std::fs::read(&file).unwrap();
+        let text = String::from_utf8_lossy(&content);
+        assert!(!text.contains("nadie debe leer"), "{}", file.display());
+    }
+}
