@@ -96,3 +96,10 @@ pub trait SetupService: Send + Sync {
     fn save(&self, setup: SetupDto) -> std::result::Result<(), SetupError>;
     fn restart(&self) -> std::result::Result<(), SetupError>;
 }
+
+#[async_trait]
+pub trait DictationService: Send + Sync {
+    async fn start_dictation(&self) -> Result<()>;
+    async fn finish_dictation(&self) -> Result<String>;
+    async fn cancel_dictation(&self);
+}

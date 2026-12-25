@@ -6,17 +6,17 @@ use crate::mapping;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
-    AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, EditorialProfileDto,
-    EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId, JobKind, JobOutcome,
-    JobService, JobStatusDto, MediaLibraryService, PlaybackService, PlaybackStateDto,
-    ProjectService, ProjectSummary, Result, SegmentDto, ServiceError, SettingsService,
-    ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, DictationService,
+    EditorialProfileDto, EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId,
+    JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService, PlaybackService,
+    PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
+    SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    DraftRecord, EditCommand, ExportRequest, History, HistoryChange, MediaAnalyzer, MediaPreview,
-    MediaProbe, Origin, PlaybackEngine, PlaybackState, Project, ProjectId, ProjectRepository,
-    Revision, SequenceId, SettingsRepository, TimeCode, Timeline, VideoExporter,
+    Dictation, DraftRecord, EditCommand, ExportRequest, History, HistoryChange, MediaAnalyzer,
+    MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Project, ProjectId,
+    ProjectRepository, Revision, SequenceId, SettingsRepository, TimeCode, Timeline, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -41,6 +41,7 @@ pub struct Ports {
     pub ai: Arc<dyn AiConnections>,
     pub preview: Arc<dyn MediaPreview>,
     pub player: Option<Arc<dyn PlaybackEngine>>,
+    pub dictation: Arc<dyn Dictation>,
 }
 
 pub(crate) struct Events {
@@ -928,6 +929,30 @@ impl SettingsService for Core {
         let started = Instant::now();
         assistant::check(provider.as_ref()).await?;
         Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
+    }
+}
+
+#[async_trait]
+impl DictationService for Core {
+    async fn start_dictation(&self) -> Result<()> {
+        let dictation = Arc::clone(&self.shared.ports.dictation);
+        blocking(move || dictation.start().map_err(mapping::media)).await
+    }
+
+    async fn finish_dictation(&self) -> Result<String> {
+        let dictation = Arc::clone(&self.shared.ports.dictation);
+        blocking(move || dictation.finish().map_err(mapping::media)).await
+    }
+
+    async fn cancel_dictation(&self) {
+        let dictation = Arc::clone(&self.shared.ports.dictation);
+        let stopped = blocking(move || {
+            dictation.cancel();
+            Ok(())
+        });
+        if let Err(error) = stopped.await {
+            tracing::warn!(%error, "the dictation was not cancelled");
+        }
     }
 }
 

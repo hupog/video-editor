@@ -13,8 +13,9 @@ mod texts;
 mod timeline;
 
 use contracts::{
-    AiEditService, AnalysisService, EventStream, ExportService, JobService, MediaLibraryService,
-    PlaybackService, ProjectService, SettingsService, SetupService, TimelineService,
+    AiEditService, AnalysisService, DictationService, EventStream, ExportService, JobService,
+    MediaLibraryService, PlaybackService, ProjectService, SettingsService, SetupService,
+    TimelineService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -29,6 +30,7 @@ pub trait Services:
     + JobService
     + SettingsService
     + PlaybackService
+    + DictationService
     + EventStream
 {
 }
@@ -43,6 +45,7 @@ impl<T> Services for T where
         + JobService
         + SettingsService
         + PlaybackService
+        + DictationService
         + EventStream
 {
 }

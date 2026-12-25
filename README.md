@@ -22,7 +22,7 @@ El código vive en WSL y se compila en Windows. Las carpetas de cada equipo se d
 - `development` recibe todo el trabajo.
 - Las versiones siguen SemVer y se guardan en `version`, en `[workspace.package]` de `Cargo.toml`.
 
-Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un zip listo para usar.
+Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un zip listo para usar. Si falla, abre una incidencia con el registro. Para probar esa compilación desde `development` sin publicar, el mensaje del commit lleva `[build]`.
 
 ## Configuración
 Los valores elegidos en la aplicación se guardan en `settings.json`, en la carpeta de configuración del usuario. Las variables de entorno solo proponen valores antes de guardar los primeros ajustes.
@@ -67,5 +67,7 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | , . | insertar o sobrescribir en el cabezal el tramo del visor de origen |
 | M, D | marcador, activar o desactivar clip |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
+
+**Dictar:** el botón **Dictar** escribe lo que dices en la petición, para revisarlo antes de enviarlo. Se transcribe en tu equipo.
 
 **Con el ratón:** **Ver** abre un medio en el visor de origen. Las separaciones entre paneles se arrastran. El clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. Arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.

@@ -7,9 +7,9 @@ pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use model::*;
 pub use services::{
-    AiEditService, AnalysisService, BoxStream, EventStream, ExportService, JobService,
-    MediaLibraryService, PlaybackService, ProjectService, SettingsService, SetupService,
-    TimelineService,
+    AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
+    JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
+    SetupService, TimelineService,
 };
 
 pub const CONTRACT_VERSION: u32 = 1;

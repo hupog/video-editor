@@ -215,8 +215,14 @@ impl Language {
             ServiceError::Cancelled => self.pick("Cancelado.", "Cancelled.").into(),
             ServiceError::Unavailable { service, .. } if service == "speech" => self
                 .pick(
-                    "Falta el modelo de voz para analizar el vídeo. Elígelo en Ajustes, en la pantalla inicial.",
-                    "Analyzing the video needs a speech model. Choose it in Settings, on the start screen.",
+                    "Falta el modelo de voz. Elígelo en Ajustes, en la pantalla inicial.",
+                    "The speech model is missing. Choose it in Settings, on the start screen.",
+                )
+                .into(),
+            ServiceError::Unavailable { service, .. } if service == "microphone" => self
+                .pick(
+                    "No encuentro ningún micrófono. Conéctalo o revisa los permisos de Windows.",
+                    "No microphone was found. Connect one or check the Windows permissions.",
                 )
                 .into(),
             ServiceError::Unavailable { .. } => self

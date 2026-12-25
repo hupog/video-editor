@@ -196,8 +196,13 @@ impl App {
             Message::Editor(editor::Message::Leave) => {
                 self.services.pause();
                 self.remember_panels();
+                let quiet = self
+                    .editor
+                    .as_mut()
+                    .map_or_else(Task::none, Editor::stop_listening)
+                    .map(Message::Editor);
                 self.editor = None;
-                return Task::batch([self.load_projects(), self.load_assistants()]);
+                return Task::batch([quiet, self.load_projects(), self.load_assistants()]);
             }
             Message::Editor(editor::Message::ChooseAssistants) => {
                 self.choosing_ai = true;

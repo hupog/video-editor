@@ -69,6 +69,9 @@ pub(crate) enum Message {
     ConsentSaved(Result<()>),
     OutboundReady(Result<String>),
     RequestTyped(String),
+    Dictate(Prompt),
+    DictationStarted(Result<()>),
+    Dictated(Prompt, Result<String>),
     Refine,
     ChooseExport,
     ExportChosen(Option<PathBuf>),
@@ -81,6 +84,18 @@ pub(crate) enum Message {
     Chosen(Choice),
     Copied(Afterwards, Result<String>),
     TimelineScrolled(f32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Prompt {
+    Brief,
+    Request,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dictating {
+    Listening(Prompt),
+    Writing(Prompt),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +153,7 @@ pub(crate) struct Editor {
     brief: String,
     limits: (u32, u32),
     request: String,
+    dictating: Option<Dictating>,
     replies: Vec<String>,
     outbound: Option<String>,
     asked: Option<AiRequestDto>,
@@ -258,6 +274,7 @@ impl Editor {
             brief: String::new(),
             limits: (20, 40),
             request: String::new(),
+            dictating: None,
             replies: Vec::new(),
             outbound: None,
             asked: None,
@@ -634,6 +651,66 @@ impl Editor {
         Task::none()
     }
 
+    fn dictate(&mut self, target: Prompt) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        match self.dictating {
+            None => {
+                self.services.pause();
+                self.dictating = Some(Dictating::Listening(target));
+                Task::perform(
+                    async move { services.start_dictation().await },
+                    Message::DictationStarted,
+                )
+            }
+            Some(Dictating::Listening(current)) if current == target => {
+                self.dictating = Some(Dictating::Writing(target));
+                Task::perform(
+                    async move { services.finish_dictation().await },
+                    move |result| Message::Dictated(target, result),
+                )
+            }
+            Some(_) => Task::none(),
+        }
+    }
+
+    fn dictated(&mut self, target: Prompt, text: &str) {
+        let written = match target {
+            Prompt::Brief => &mut self.brief,
+            Prompt::Request => &mut self.request,
+        };
+        if !written.trim().is_empty() && !text.is_empty() {
+            written.push(' ');
+        }
+        written.push_str(text);
+    }
+
+    pub(crate) fn stop_listening(&mut self) -> Task<Message> {
+        if self.dictating.take().is_none() {
+            return Task::none();
+        }
+        let services = Arc::clone(&self.services);
+        Task::perform(async move { services.cancel_dictation().await }, |()| {
+            Message::Ignored
+        })
+    }
+
+    fn microphone(&self, target: Prompt, language: Language) -> Element<'_, Message> {
+        let (label, active, ready) = match self.dictating {
+            Some(Dictating::Listening(current)) if current == target => {
+                (language.pick("■ Parar", "■ Stop"), true, true)
+            }
+            Some(Dictating::Writing(current)) if current == target => {
+                (language.pick("Escribiendo…", "Writing…"), false, false)
+            }
+            other => (language.pick("Dictar", "Dictate"), false, other.is_none()),
+        };
+        button(text(label).size(11))
+            .padding([2, 8])
+            .style(style::toggle(active))
+            .on_press_maybe(ready.then_some(Message::Dictate(target)))
+            .into()
+    }
+
     fn source_changed(&mut self, message: &Message, language: Language) -> Task<Message> {
         match message {
             Message::SourceOpened(asset) => {
@@ -702,6 +779,16 @@ impl Editor {
                 }
             }
             Message::RequestTyped(value) => self.request = value,
+            Message::Dictate(target) => return self.dictate(target),
+            Message::DictationStarted(Ok(())) => {}
+            Message::Dictated(target, Ok(text)) => {
+                self.dictating = None;
+                self.dictated(target, &text);
+            }
+            Message::DictationStarted(Err(error)) | Message::Dictated(_, Err(error)) => {
+                self.dictating = None;
+                self.fail(&error, language);
+            }
             Message::Refine => {
                 let request = std::mem::take(&mut self.request);
                 self.replies.push(format!("› {request}"));
@@ -1436,6 +1523,7 @@ impl Editor {
             .on_input(Message::BriefTyped)
             .on_submit_maybe(ready.then_some(Message::Generate))
             .size(14),
+            self.microphone(Prompt::Brief, language),
             limit(
                 language.pick("Mínimo", "Minimum"),
                 self.limits.0,
@@ -1468,6 +1556,7 @@ impl Editor {
                     .on_submit_maybe(ready.then_some(Message::Refine))
                     .size(14),
                 )
+                .push(self.microphone(Prompt::Request, language))
                 .push(engine(assistants.summary(Job::Changes, language), language));
         }
         let replies = self

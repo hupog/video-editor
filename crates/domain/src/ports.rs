@@ -72,6 +72,8 @@ pub trait ProjectRepository: Send + Sync {
 pub enum MediaError {
     #[error("cancelled")]
     Cancelled,
+    #[error("there is no microphone")]
+    NoMicrophone,
     #[error("no speech model is configured")]
     NoSpeechModel,
     #[error("this file is not supported: {0}")]
@@ -129,6 +131,12 @@ pub trait MediaPreview: Send + Sync {
 pub struct PlaybackState {
     pub playing: bool,
     pub position: TimeCode,
+}
+
+pub trait Dictation: Send + Sync {
+    fn start(&self) -> Result<(), MediaError>;
+    fn finish(&self) -> Result<String, MediaError>;
+    fn cancel(&self);
 }
 
 pub trait PlaybackEngine: Send + Sync {

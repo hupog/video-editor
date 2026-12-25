@@ -1,6 +1,8 @@
 mod output;
+mod recorder;
 
 pub use output::{AudioOutput, OutputError};
+pub use recorder::{RecordError, Recorder, SPEECH_RATE};
 
 use domain::{Clip, TICKS_PER_SECOND, TimeCode, Timeline, Track, TrackKind};
 

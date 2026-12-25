@@ -4,17 +4,17 @@ use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
-    BriefDto, ClipDto, ClipEdge, ClipKind, EventStream, ExportService, IntegrationEvent, JobId,
-    JobOutcome, JobService, JobState, LookDto, MediaLibraryService, PlaceMode, PlaybackService,
-    ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackType, TrimStyle,
+    BriefDto, ClipDto, ClipEdge, ClipKind, DictationService, EventStream, ExportService,
+    IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto, MediaLibraryService,
+    PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService, TimelineCommandDto,
+    TimelineDto, TimelineService, TrackType, TrimStyle,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
-    ChatMessage, ChatRequest, Connection, ExportRequest, MediaAnalyzer, MediaError, MediaInfo,
-    MediaKind, MediaPreview, MediaProbe, ModelChoice, PlaybackEngine, PlaybackState, Thumbnail,
-    TimeCode, TimeRange, Timeline, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage,
-    VideoExporter,
+    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, MediaAnalyzer, MediaError,
+    MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice, PlaybackEngine, PlaybackState,
+    Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript, TranscriptSegment,
+    TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -82,6 +82,18 @@ impl VideoExporter for FakeMedia {
         }
         Err(MediaError::Cancelled)
     }
+}
+
+impl Dictation for FakeMedia {
+    fn start(&self) -> Result<(), MediaError> {
+        Err(MediaError::NoMicrophone)
+    }
+
+    fn finish(&self) -> Result<String, MediaError> {
+        Ok("un reel de Laura".into())
+    }
+
+    fn cancel(&self) {}
 }
 
 impl MediaPreview for FakeMedia {
@@ -219,6 +231,7 @@ fn core_with(
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
         player,
+        dictation: Arc::new(FakeMedia),
     })
 }
 
@@ -839,4 +852,15 @@ async fn editing_five_hundred_clips_stays_fast() {
     taken.sort();
     println!("median {:?}, p95 {:?}", taken[20], taken[37]);
     assert!(taken[37] < Duration::from_millis(100));
+}
+
+#[tokio::test]
+async fn dictation_returns_text_and_reports_a_missing_microphone() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    assert!(matches!(
+        setup.core.start_dictation().await,
+        Err(ServiceError::Unavailable { service, .. }) if service == "microphone"
+    ));
+    let text = setup.core.finish_dictation().await.unwrap();
+    assert_eq!(text, "un reel de Laura");
 }
