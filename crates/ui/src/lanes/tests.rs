@@ -55,6 +55,7 @@ fn timeline() -> TimelineDto {
         can_redo: false,
         markers: Vec::new(),
         text_style: TextStyleDto::default(),
+        nested: Vec::new(),
     }
 }
 

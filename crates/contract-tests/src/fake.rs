@@ -2,10 +2,11 @@ use crate::studio::Studio;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
-    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, HabitDto, IntegrationEvent, JobId,
-    JobKind, JobOutcome, JobService, JobState, JobStatusDto, LookDto, PreferenceDto,
-    ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
-    TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
+    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, ExampleDto, ExampleService,
+    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
+    LookDto, PreferenceDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
+    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto,
+    TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -291,6 +292,21 @@ impl TimelineService for FakeServices {
         let before = std::mem::replace(&mut state.timeline.tracks, after);
         state.done.push(before);
         Ok(self.changed(&mut state))
+    }
+}
+
+#[async_trait]
+impl ExampleService for FakeServices {
+    async fn examples(&self) -> Result<Vec<ExampleDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn add_example(&self, _: String) -> Result<JobId> {
+        Ok(self.job)
+    }
+
+    async fn forget_example(&self, _: Uuid) -> Result<()> {
+        Err(missing("example"))
     }
 }
 
