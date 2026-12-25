@@ -317,7 +317,7 @@ async fn an_origin_address_cannot_add_lines_or_other_schemes_to_the_credits() {
     };
     let results = [
         result("https://example.org/a\nhttps://evil.example \u{1b}[31m\u{202e}"),
-        result("file:///c:/secret"),
+        result("file:///secret"),
     ];
     let mut page = commons_page(1, "cc-by-4.0", "audio/ogg", 10);
     page["imageinfo"][0]["descriptionurl"] = json!("https://commons.wikimedia.org/a\n\u{1b}b");
