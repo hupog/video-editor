@@ -1779,3 +1779,47 @@ async fn a_mask_over_a_face_stays_on_it_when_the_format_changes() {
         }
     }
 }
+
+#[tokio::test]
+async fn exporting_several_formats_never_replaces_an_earlier_video() {
+    let setup = setup(Script::new(false, vec![vec![clip("c1", 0, 4000), done()]])).await;
+    let core = core_with(
+        &setup.folder,
+        Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]),
+        None,
+        Arc::new(Writer::default()),
+    );
+    let job = core.generate_draft(setup.project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let earlier = setup.folder.path().join("video-9x16.mp4");
+    std::fs::write(&earlier, b"earlier").unwrap();
+    let output = setup.folder.path().join("video.mp4");
+    let wanted = ExportDto {
+        formats: vec![FormatDto::Vertical, FormatDto::Square],
+        ..options(output.to_string_lossy().into_owned())
+    };
+    let job = core.export(setup.project, wanted).await.unwrap();
+    let state = finish(&core, job).await;
+    assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
+    assert_eq!(std::fs::read(&earlier).unwrap(), b"earlier");
+    for name in ["video-9x16 (2).mp4", "video-1x1.mp4"] {
+        assert!(setup.folder.path().join(name).is_file(), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_copy_replaces_the_place_of_a_file_only_when_the_first_one_is_gone() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let first = setup.folder.path().join("talk.mp4");
+    let copy = setup.folder.path().join("copy.mp4");
+    std::fs::copy(&first, &copy).unwrap();
+    for expected in [&first, &copy] {
+        let path = copy.to_string_lossy().into_owned();
+        let job = setup.core.import(setup.project, vec![path]).await.unwrap();
+        finish(&setup.core, job).await;
+        let assets = setup.core.assets(setup.project).await.unwrap();
+        assert_eq!(assets.len(), 1);
+        assert_eq!(std::path::Path::new(&assets[0].path), expected);
+        std::fs::write(&first, b"another video").unwrap();
+    }
+}

@@ -78,6 +78,7 @@ pub trait ProjectRepository: Send + Sync {
         change: &HistoryChange,
     ) -> Result<(), StorageError>;
     fn add_asset(&self, project: ProjectId, asset: &Asset) -> Result<AssetId, StorageError>;
+    fn asset_path(&self, content_hash: &str) -> Result<Option<PathBuf>, StorageError>;
     fn assets(&self, project: ProjectId) -> Result<Vec<Asset>, StorageError>;
     fn save_analysis(&self, asset: AssetId, analysis: &Analysis) -> Result<(), StorageError>;
     fn analysis(&self, asset: AssetId) -> Result<Option<Analysis>, StorageError>;

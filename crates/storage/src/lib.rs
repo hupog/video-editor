@@ -8,7 +8,7 @@ use rusqlite::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -373,6 +373,18 @@ impl ProjectRepository for SqliteRepository {
             .map_err(failed)?;
         transaction.commit().map_err(failed)?;
         Ok(AssetId::from_uuid(parse_id(&stored)?))
+    }
+
+    fn asset_path(&self, content_hash: &str) -> Result<Option<PathBuf>> {
+        self.connection()
+            .query_row(
+                "SELECT path FROM asset WHERE content_hash = ?1",
+                [content_hash],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map(|path| path.map(PathBuf::from))
+            .map_err(failed)
     }
 
     fn assets(&self, project: ProjectId) -> Result<Vec<Asset>> {

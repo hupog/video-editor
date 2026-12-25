@@ -78,7 +78,7 @@ Estos son los atajos habituales. Se cambian en la pestaña **Atajos** de la pant
 **Con el ratón:** **Ver** abre un medio en el visor de origen. Las separaciones entre paneles se arrastran. El clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. Arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo; con Alt+Mayús se desliza entre sus vecinos. Ctrl al soltar inserta en vez de sobrescribir.
 
 ## Exportar
-Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está.
+Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está. Si se piden varios y ya existe un archivo con ese nombre, el nuevo lleva un número detrás: no se borra nada.
 
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).

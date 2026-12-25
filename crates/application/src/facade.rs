@@ -606,6 +606,14 @@ impl Shared {
         let content_hash = fingerprint(&path)
             .map_err(|error| mapping::invalid(format!("{}: {error}", path.display())))?;
         let info = self.ports.probe.probe(&path).map_err(mapping::media)?;
+        let known = self
+            .ports
+            .projects
+            .asset_path(&content_hash)
+            .map_err(mapping::storage("asset"))?;
+        let path = known
+            .filter(|known| fingerprint(known).is_ok_and(|hash| hash == content_hash))
+            .unwrap_or(path);
         Ok(Asset {
             id: AssetId::generate(),
             path,
@@ -737,7 +745,13 @@ impl Shared {
 
 fn named(output: &Path, suffix: &str) -> PathBuf {
     let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    output.with_file_name(format!("{stem}-{suffix}.mp4"))
+    let mut free = output.with_file_name(format!("{stem}-{suffix}.mp4"));
+    let mut copy = 2;
+    while free.exists() {
+        free = output.with_file_name(format!("{stem}-{suffix} ({copy}).mp4"));
+        copy += 1;
+    }
+    free
 }
 
 pub(crate) fn catalog(assets: &[Asset]) -> AssetCatalog {
