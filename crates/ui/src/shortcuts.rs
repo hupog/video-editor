@@ -1,8 +1,9 @@
+use crate::focus::button;
 use crate::keys::{ACTIONS, Keys, is_dismissed};
 use crate::style;
 use crate::texts::Language;
 use iced::keyboard::Event;
-use iced::widget::{Column, button, column, row, scrollable, text};
+use iced::widget::{Column, column, row, scrollable, text};
 use iced::{Center, Element, Fill};
 
 #[derive(Clone, Debug)]
@@ -61,6 +62,7 @@ impl Shortcuts {
                 let change = button(text(keys).size(12))
                     .width(150)
                     .style(style::toggle(listening))
+                    .passes_keys(listening)
                     .on_press(Message::Listen(action.id));
                 list.push(row![name, change].align_y(Center))
             });

@@ -2,7 +2,7 @@
 
 Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
 
-Pendiente: huellas de estilo con `sqlite-vec`, secuencias anidadas y recorrer los botones con el teclado.
+Pendiente: huellas de estilo con `sqlite-vec` y secuencias anidadas.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -64,7 +64,7 @@ Huellas de estilo, `sqlite-vec`, preferencias aprendidas, otros proveedores, LLM
 Sistema de diseño, identidad visual, accesibilidad y temas.
 
 - [ ] Los cambios se limitan a `ui` y `ui-kit`.
-- [ ] Flujo principal completo con teclado y contraste AA. (Contraste AA comprobado en los temas claro y oscuro; los botones aún no se recorren con el teclado.)
+- [x] Flujo principal completo con teclado y contraste AA. (Comprobado en los temas claro y oscuro, y con una prueba que crea, edita y exporta un vídeo solo con teclas.)
 
 ## 4. Profesional
 Secuencias anidadas, máscaras con seguimiento, croma, capas de ajuste, multicámara, atajos personalizables, reducción de ruido, −14 LUFS, exportación múltiple, actualización automática, gestión del kit de marca y macOS.

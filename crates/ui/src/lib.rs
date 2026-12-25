@@ -1,9 +1,11 @@
 mod app;
 mod assistants;
 mod editor;
+mod focus;
 mod grading;
 mod inspector;
 mod keys;
+mod lanes;
 mod menu;
 mod monitor;
 mod multicam;

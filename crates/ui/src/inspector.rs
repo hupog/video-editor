@@ -1,4 +1,5 @@
 use crate::editor::Message;
+use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
 use crate::scopes::Scopes;
 use crate::style;
@@ -8,7 +9,7 @@ use contracts::{
     LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
     TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
-use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
+use iced::widget::{Column, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
 use std::path::Path;
 use uuid::Uuid;
@@ -300,20 +301,22 @@ impl Inspected {
         };
         let mut content = column![
             heading(language.pick("Máscara", "Mask")),
-            row![
-                choice(language.pick("No", "No"), shape.is_none(), None),
-                choice(
-                    language.pick("Rectángulo", "Rectangle"),
-                    shape == Some(MaskShapeDto::Rectangle),
-                    with(MaskShapeDto::Rectangle)
-                ),
-                choice(
-                    language.pick("Elipse", "Ellipse"),
-                    shape == Some(MaskShapeDto::Ellipse),
-                    with(MaskShapeDto::Ellipse)
-                ),
-            ]
-            .spacing(6),
+            choices(
+                row![
+                    choice(language.pick("No", "No"), shape.is_none(), None),
+                    choice(
+                        language.pick("Rectángulo", "Rectangle"),
+                        shape == Some(MaskShapeDto::Rectangle),
+                        with(MaskShapeDto::Rectangle)
+                    ),
+                    choice(
+                        language.pick("Elipse", "Ellipse"),
+                        shape == Some(MaskShapeDto::Ellipse),
+                        with(MaskShapeDto::Ellipse)
+                    ),
+                ]
+                .spacing(6)
+            ),
             self.face_mask(language, playhead),
         ]
         .spacing(6);
@@ -768,7 +771,7 @@ impl Inspected {
     }
 
     fn caption_look(&self, language: Language, current: CaptionLook) -> Element<'_, Message> {
-        let choices = [
+        let options = [
             (language.pick("Bloque", "Block"), CaptionLook::Block),
             (language.pick("Karaoke", "Karaoke"), CaptionLook::Karaoke),
             (
@@ -776,7 +779,7 @@ impl Inspected {
                 CaptionLook::Word,
             ),
         ];
-        let buttons = choices.into_iter().fold(row![], |row, (label, look)| {
+        let buttons = options.into_iter().fold(row![], |row, (label, look)| {
             row.push(
                 button(text(label).size(12))
                     .padding([4, 8])
@@ -789,7 +792,7 @@ impl Inspected {
         });
         column![
             heading(language.pick("Estilo de todos los subtítulos", "Style of every caption")),
-            buttons.spacing(6),
+            choices(buttons.spacing(6)),
         ]
         .spacing(6)
         .into()
@@ -912,12 +915,12 @@ impl Inspected {
     }
 
     fn key(&self, language: Language) -> Element<'_, Message> {
-        let choices = [
+        let options = [
             (language.pick("No", "No"), KeyDto::None),
             (language.pick("Verde", "Green"), KeyDto::Green),
             (language.pick("Azul", "Blue"), KeyDto::Blue),
         ];
-        let buttons = choices.into_iter().fold(row![], |row, (label, key)| {
+        let buttons = options.into_iter().fold(row![], |row, (label, key)| {
             let color = ColorDto { key, ..self.color };
             row.push(
                 button(text(label).size(12))
@@ -931,7 +934,7 @@ impl Inspected {
         });
         let mut content = column![
             heading(language.pick("Quitar fondo de color", "Remove a colored background")),
-            buttons.spacing(6),
+            choices(buttons.spacing(6)),
         ]
         .spacing(6);
         if self.color.key != KeyDto::None {
@@ -961,7 +964,7 @@ impl Inspected {
                     transition,
                 }))
         };
-        column![
+        let styles = column![
             heading(language.pick("Transición de entrada", "Transition in")),
             row![
                 choice(language.pick("Corte", "Cut"), None),
@@ -983,8 +986,8 @@ impl Inspected {
             ]
             .spacing(6),
         ]
-        .spacing(6)
-        .into()
+        .spacing(6);
+        choices(styles).into()
     }
 }
 

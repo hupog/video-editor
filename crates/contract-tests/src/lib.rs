@@ -4,8 +4,10 @@
 )]
 
 mod fake;
+mod studio;
 
 pub use fake::FakeServices;
+pub use studio::Studio;
 
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, CONTRACT_VERSION, EditorialProfileDto, EventStream,

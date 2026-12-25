@@ -1,3 +1,4 @@
+use crate::lanes::Step;
 use crate::source::Mark;
 use crate::texts::Language;
 use contracts::PlaceMode;
@@ -41,6 +42,7 @@ pub(crate) enum Shortcut {
     Mark(Mark),
     Place(PlaceMode),
     Camera(usize),
+    Clip(Step),
 }
 
 pub(crate) struct Action {
@@ -79,7 +81,7 @@ const fn camera(
 
 const ESCAPE: &str = "Escape";
 
-pub(crate) const ACTIONS: [Action; 46] = [
+pub(crate) const ACTIONS: [Action; 51] = [
     action(
         "play-pause",
         Shortcut::PlayPause,
@@ -294,6 +296,41 @@ pub(crate) const ACTIONS: [Action; 46] = [
     camera("camera-7", 7, "Cámara 7", "Camera 7", &["7"]),
     camera("camera-8", 8, "Cámara 8", "Camera 8", &["8"]),
     camera("camera-9", 9, "Cámara 9", "Camera 9", &["9"]),
+    action(
+        "clip-here",
+        Shortcut::Clip(Step::Here),
+        "Elegir el clip del cursor",
+        "Select the clip at the playhead",
+        &["Enter"],
+    ),
+    action(
+        "previous-clip",
+        Shortcut::Clip(Step::Previous),
+        "Elegir el clip anterior",
+        "Select the previous clip",
+        &["Alt+ArrowLeft"],
+    ),
+    action(
+        "next-clip",
+        Shortcut::Clip(Step::Next),
+        "Elegir el clip siguiente",
+        "Select the next clip",
+        &["Alt+ArrowRight"],
+    ),
+    action(
+        "clip-above",
+        Shortcut::Clip(Step::Above),
+        "Elegir el clip de la pista de arriba",
+        "Select the clip on the track above",
+        &["Alt+ArrowUp"],
+    ),
+    action(
+        "clip-below",
+        Shortcut::Clip(Step::Below),
+        "Elegir el clip de la pista de abajo",
+        "Select the clip on the track below",
+        &["Alt+ArrowDown"],
+    ),
 ];
 
 impl Action {
@@ -360,6 +397,7 @@ fn readable(combination: &str, language: Language) -> String {
         ("Backspace", language.pick("Retroceso", "Backspace")),
         ("Home", language.pick("Inicio", "Home")),
         ("End", language.pick("Fin", "End")),
+        ("Enter", language.pick("Intro", "Enter")),
     ]
     .into_iter()
     .fold(combination.to_owned(), |text, (from, to)| {

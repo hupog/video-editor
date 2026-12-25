@@ -1,3 +1,4 @@
+use crate::studio::Studio;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
@@ -12,12 +13,12 @@ use tokio::sync::broadcast;
 use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
-struct State {
+pub(crate) struct State {
     projects: Vec<ProjectSummary>,
-    timeline: TimelineDto,
+    pub(crate) timeline: TimelineDto,
     done: Vec<Vec<TrackDto>>,
     undone: Vec<Vec<TrackDto>>,
-    job: JobStatusDto,
+    pub(crate) job: JobStatusDto,
     profile: Option<EditorialProfileDto>,
     consent: bool,
     ai: AiSettingsDto,
@@ -27,6 +28,7 @@ struct State {
 pub struct FakeServices {
     pub project: Uuid,
     pub job: JobId,
+    pub studio: Studio,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
 }
@@ -79,6 +81,7 @@ impl Default for FakeServices {
         Self {
             project,
             job,
+            studio: Studio::default(),
             events: broadcast::channel(64).0,
             state: Mutex::new(State {
                 projects: vec![ProjectSummary {
@@ -107,7 +110,7 @@ impl Default for FakeServices {
     }
 }
 
-fn missing(entity: &str) -> ServiceError {
+pub(crate) fn missing(entity: &str) -> ServiceError {
     ServiceError::NotFound {
         entity: entity.into(),
     }
@@ -159,13 +162,14 @@ fn edit(tracks: &mut [TrackDto], command: TimelineCommandDto) -> Result<()> {
 }
 
 impl FakeServices {
-    fn state(&self) -> MutexGuard<'_, State> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
 
     fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
-        if project == self.project {
-            Ok(self.state())
+        let state = self.state();
+        if state.projects.iter().any(|known| known.id == project) {
+            Ok(state)
         } else {
             Err(missing("project"))
         }

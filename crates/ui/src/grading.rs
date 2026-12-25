@@ -1,8 +1,12 @@
 use crate::editor::Message;
+use crate::focus::control;
 use crate::style::{self, Colors};
 use contracts::ColorDto;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
-use iced::{Color, Element, Fill, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
+use iced::widget::{Row, space, stack};
+use iced::{
+    Color, Element, Fill, FillPortion, Point, Rectangle, Renderer, Size, Theme, Vector, mouse,
+};
 use std::f32::consts::TAU;
 
 const WHEEL: f32 = 84.0;
@@ -39,17 +43,41 @@ struct Curve {
 }
 
 pub(crate) fn wheel<'a>(tone: Tone, color: ColorDto) -> Element<'a, Message> {
-    canvas::Canvas::new(Wheel { tone, color })
+    let nudge = move |by: Vector| {
+        let mut color = color;
+        let part = tone.of(&mut color);
+        *part = tint(position(*part) + by * 0.02);
+        Message::ColorMoved(color)
+    };
+    let wheel = canvas::Canvas::new(Wheel { tone, color })
         .width(WHEEL)
-        .height(WHEEL)
+        .height(WHEEL);
+    control(wheel)
+        .adjust(nudge, Some(Message::ColorAccepted))
         .into()
 }
 
 pub(crate) fn curve<'a>(color: ColorDto) -> Element<'a, Message> {
-    canvas::Canvas::new(Curve { color })
+    let points = LEVELS
+        .iter()
+        .enumerate()
+        .fold(Row::new(), |row, (index, _)| {
+            let nudge = move |by: Vector| {
+                let mut color = color;
+                let lifted = color.curve[index] + (by.x + by.y) * 0.01;
+                color.curve[index] = lifted.clamp(-LIFT, LIFT);
+                Message::ColorMoved(color)
+            };
+            let is_edge = index == 0 || index + 1 == LEVELS.len();
+            let area = space()
+                .width(FillPortion(if is_edge { 1 } else { 2 }))
+                .height(CURVE_HEIGHT);
+            row.push(control(area).adjust(nudge, Some(Message::ColorAccepted)))
+        });
+    let curve = canvas::Canvas::new(Curve { color })
         .width(Fill)
-        .height(CURVE_HEIGHT)
-        .into()
+        .height(CURVE_HEIGHT);
+    stack![curve, points].into()
 }
 
 fn tint(at: Vector) -> [f32; 3] {

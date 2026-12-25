@@ -1,9 +1,10 @@
 use crate::editor::Message;
+use crate::focus::{button, slider};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::clock;
 use contracts::{AssetDto, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto};
-use iced::widget::{button, column, row, slider, text};
+use iced::widget::{column, row, text};
 use iced::{Center, Element, Fill};
 use uuid::Uuid;
 

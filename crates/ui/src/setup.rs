@@ -1,9 +1,10 @@
+use crate::focus::{self, button, control};
 use crate::style;
 use crate::texts::Language;
 use contracts::{DownloadDto, SetupDto, SetupError, SetupService};
 use iced::task::Handle;
 use iced::widget::{
-    Column, button, checkbox, column, container, progress_bar, row, scrollable, text, text_input,
+    Column, checkbox, column, container, progress_bar, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, Size, Task};
 use std::path::PathBuf;
@@ -226,13 +227,16 @@ impl Form {
                 language,
             ))
             .push(
-                checkbox(self.values.announce_versions)
-                    .label(pick(
-                        "Avisar cuando haya una versión nueva (consulta GitHub al abrir)",
-                        "Tell me about new versions (asks GitHub when opening)",
-                    ))
-                    .text_size(13)
-                    .on_toggle(Message::AnnounceChosen),
+                control(
+                    checkbox(self.values.announce_versions)
+                        .label(pick(
+                            "Avisar cuando haya una versión nueva (consulta GitHub al abrir)",
+                            "Tell me about new versions (asks GitHub when opening)",
+                        ))
+                        .text_size(13)
+                        .on_toggle(Message::AnnounceChosen),
+                )
+                .press(Some(Message::AnnounceChosen(!self.values.announce_versions))),
             );
         if let Some(error) = self.failure {
             content = content.push(text(explain(error, language)).size(13).style(text::danger));
@@ -331,11 +335,8 @@ fn field<'a>(
 }
 
 fn page(form: &Form) -> Element<'_, Message> {
-    container(form.view())
-        .padding(24)
-        .width(Fill)
-        .height(Fill)
-        .into()
+    let page = container(form.view()).padding(24).width(Fill).height(Fill);
+    focus::scope("setup", page)
 }
 
 pub(crate) fn run(services: SharedSetup) -> iced::Result {
