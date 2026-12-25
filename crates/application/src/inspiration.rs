@@ -5,9 +5,12 @@ use std::fmt::Write;
 
 const LONGEST_REQUEST: usize = 40;
 const LONGEST_LINE: usize = 16;
+const LONGEST_WORD: usize = 24;
 
 fn quoted<'a>(words: impl Iterator<Item = &'a str>) -> String {
-    let text: Vec<_> = words.collect();
+    let text: Vec<String> = words
+        .map(|word| word.chars().take(LONGEST_WORD).collect())
+        .collect();
     let text = text.join(" ").replace(['<', '>', '"'], " ");
     format!("\"{}\"", text.trim())
 }
@@ -86,6 +89,12 @@ mod tests {
         }
         assert!(!text.contains(" 20 ") && !text.contains("secreto"));
         assert_eq!(section(&[], true), "");
+    }
+
+    #[test]
+    fn a_language_without_spaces_does_not_send_everything_that_is_said() {
+        let text = section(&[finished_video(&"一二三四五".repeat(2000))], false);
+        assert!(text.chars().count() < 1500, "{}", text.chars().count());
     }
 
     #[test]
