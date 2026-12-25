@@ -1,11 +1,14 @@
 use crate::SharedServices;
+use crate::assistants::{self, Assistants};
 use crate::editor::{self, Editor};
 use crate::keys::{Shortcut, shortcut};
 use crate::profile::{self, Profile};
 use crate::style;
 use crate::texts::Language;
 use contracts::{EditorialProfileDto, ProjectSummary, Result};
-use iced::widget::{Column, button, column, container, row, scrollable, text, text_input};
+use iced::widget::{
+    Column, button, column, container, opaque, row, scrollable, stack, text, text_input,
+};
 use iced::{Center, Element, Event, Fill, Size, Subscription, Task, event, window};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,7 +26,9 @@ enum Message {
     Created(Result<ProjectSummary>),
     Open(Uuid),
     ProfileLoaded(Result<Option<EditorialProfileDto>>),
-    ConsentLoaded(Result<bool>),
+    Assistants(assistants::Message),
+    TabChosen(Tab),
+    AssistantsClosed,
     Profile(profile::Message),
     ProfileSaved(Result<()>),
     LanguageChanged,
@@ -31,6 +36,13 @@ enum Message {
     Resized(Size),
     Key(Shortcut),
     Dropped(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Tab {
+    #[default]
+    Profile,
+    Assistants,
 }
 
 struct App {
@@ -41,6 +53,9 @@ struct App {
     projects: Vec<ProjectSummary>,
     name: String,
     profile: Profile,
+    assistants: Assistants,
+    tab: Tab,
+    choosing_ai: bool,
     notice: Option<String>,
     editor: Option<Editor>,
 }
@@ -81,6 +96,9 @@ impl App {
             projects: Vec::new(),
             name: String::new(),
             profile: Profile::default(),
+            assistants: Assistants::default(),
+            tab: Tab::default(),
+            choosing_ai: false,
             notice: None,
             editor: None,
         };
@@ -89,12 +107,7 @@ impl App {
             async move { services.profile().await },
             Message::ProfileLoaded,
         );
-        let services = Arc::clone(&app.services);
-        let consent = Task::perform(
-            async move { services.cloud_consent().await },
-            Message::ConsentLoaded,
-        );
-        let task = Task::batch([app.load_projects(), profile, consent]);
+        let task = Task::batch([app.load_projects(), profile, app.load_assistants()]);
         (app, task)
     }
 
@@ -105,6 +118,10 @@ impl App {
     fn load_projects(&self) -> Task<Message> {
         let services = Arc::clone(&self.services);
         Task::perform(async move { services.list().await }, Message::Projects)
+    }
+
+    fn load_assistants(&self) -> Task<Message> {
+        Assistants::load(&self.services).map(Message::Assistants)
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -133,12 +150,21 @@ impl App {
             Message::Editor(editor::Message::Leave) => {
                 self.services.pause();
                 self.editor = None;
-                let services = Arc::clone(&self.services);
-                let consent = Task::perform(
-                    async move { services.cloud_consent().await },
-                    Message::ConsentLoaded,
-                );
-                return Task::batch([self.load_projects(), consent]);
+                return Task::batch([self.load_projects(), self.load_assistants()]);
+            }
+            Message::Editor(editor::Message::ChooseAssistants) => {
+                self.choosing_ai = true;
+                return self.load_assistants();
+            }
+            Message::Key(Shortcut::Dismiss) if self.choosing_ai => self.choosing_ai = false,
+            Message::Key(_) | Message::Dropped(_) if self.choosing_ai => {}
+            Message::AssistantsClosed => self.choosing_ai = false,
+            Message::TabChosen(tab) => self.tab = tab,
+            Message::Assistants(message) => {
+                return self
+                    .assistants
+                    .update(&self.services, message)
+                    .map(Message::Assistants);
             }
             Message::Editor(message) => return self.edit(message),
             Message::Key(shortcut) => {
@@ -173,7 +199,6 @@ impl App {
                 }
             }
             Message::ProfileLoaded(Ok(profile)) => self.profile.load(profile.unwrap_or_default()),
-            Message::ConsentLoaded(Ok(consent)) => self.profile.consent = consent,
             Message::Profile(message) => return self.edit_profile(message),
             Message::ProfileSaved(Ok(())) => {
                 let saved = self.language.pick("Perfil guardado.", "Profile saved.");
@@ -181,7 +206,6 @@ impl App {
             }
             Message::Projects(Err(error))
             | Message::Created(Err(error))
-            | Message::ConsentLoaded(Err(error))
             | Message::ProfileLoaded(Err(error))
             | Message::ProfileSaved(Err(error)) => {
                 self.notice = Some(self.language.error(&error));
@@ -207,13 +231,6 @@ impl App {
                     Message::ProfileSaved,
                 )
             }
-            profile::Message::ConsentChanged(granted) => Task::perform(
-                async move {
-                    services.set_cloud_consent(granted).await?;
-                    services.cloud_consent().await
-                },
-                Message::ConsentLoaded,
-            ),
             other => {
                 self.notice = None;
                 self.profile.update(other);
@@ -224,9 +241,71 @@ impl App {
 
     fn view(&self) -> Element<'_, Message> {
         match &self.editor {
-            Some(editor) => editor.view(self.language).map(Message::Editor),
+            Some(editor) => {
+                let page = editor
+                    .view(self.language, &self.assistants)
+                    .map(Message::Editor);
+                if self.choosing_ai {
+                    stack![page, self.assistants_window()].into()
+                } else {
+                    stack![page].into()
+                }
+            }
             None => self.start(),
         }
+    }
+
+    fn assistants_window(&self) -> Element<'_, Message> {
+        let close = button(text(self.language.pick("Listo", "Done")).size(13))
+            .style(style::chosen)
+            .on_press(Message::AssistantsClosed);
+        let title = self.language.pick("Ajustes de IA", "AI settings");
+        let window = column![
+            text(title).size(18),
+            self.assistants.view(self.language).map(Message::Assistants),
+            close,
+        ]
+        .spacing(12);
+        let window = container(window)
+            .padding(20)
+            .width(620)
+            .height(680)
+            .style(style::panel);
+        opaque(
+            container(window)
+                .center(Fill)
+                .padding(20)
+                .style(style::shade),
+        )
+    }
+
+    fn settings(&self) -> Element<'_, Message> {
+        let tab = |label, tab| {
+            button(text(label).size(13))
+                .style(style::toggle(self.tab == tab))
+                .on_press(Message::TabChosen(tab))
+        };
+        let tabs = row![
+            tab(
+                self.language.pick("Tu perfil", "Your profile"),
+                Tab::Profile
+            ),
+            tab(
+                self.language.pick("Ajustes de IA", "AI settings"),
+                Tab::Assistants
+            ),
+        ]
+        .spacing(6);
+        let content = match self.tab {
+            Tab::Profile => self.profile.view(self.language).map(Message::Profile),
+            Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
+        };
+        container(column![tabs, content].spacing(16))
+            .padding(16)
+            .width(480)
+            .height(Fill)
+            .style(style::panel)
+            .into()
     }
 
     fn start(&self) -> Element<'_, Message> {
@@ -275,7 +354,7 @@ impl App {
                 .width(Fill)
                 .height(Fill)
                 .style(style::panel),
-            self.profile.view(language).map(Message::Profile),
+            self.settings(),
         ]
         .spacing(12)
         .padding(12);

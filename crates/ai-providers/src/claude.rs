@@ -1,3 +1,4 @@
+use anthropic::error::RequestError;
 use anthropic::types::beta::messages::{
     BetaCacheControl, BetaContentBlock, BetaContentBlockParam, BetaEffortLevel, BetaFallbacksParam,
     BetaMessage, BetaMessageParam, BetaOutputConfig, BetaStopReason, BetaTool, BetaToolInputSchema,
@@ -89,6 +90,7 @@ fn failure(error: &CallError) -> AiError {
     match error {
         CallError::Api(error) => match error.kind() {
             ApiErrorKind::Authentication | ApiErrorKind::PermissionDenied => AiError::Unauthorized,
+            ApiErrorKind::NotFound => AiError::UnknownModel,
             ApiErrorKind::RateLimit | ApiErrorKind::Overloaded => AiError::RateLimited {
                 retry_after_ms: error
                     .retry_after()
@@ -96,6 +98,9 @@ fn failure(error: &CallError) -> AiError {
             },
             _ => AiError::Protocol(error.to_string()),
         },
+        CallError::Request(
+            RequestError::MissingCredentials { .. } | RequestError::Credentials(_),
+        ) => AiError::Unauthorized,
         CallError::Timeout(_) => AiError::Timeout,
         CallError::Connection(_) => AiError::Unavailable,
         other => AiError::Protocol(other.to_string()),

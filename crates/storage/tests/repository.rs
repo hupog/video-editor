@@ -156,3 +156,17 @@ fn missing_projects_are_reported() {
         Err(StorageError::NotFound)
     ));
 }
+
+#[test]
+fn several_programs_can_open_a_new_database_at_once() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let path = folder.path().join("projects.sqlite");
+    std::thread::scope(|scope| {
+        let openings: Vec<_> = (0..8)
+            .map(|_| scope.spawn(|| SqliteRepository::open(&path).is_ok()))
+            .collect();
+        for opening in openings {
+            assert!(opening.join().unwrap());
+        }
+    });
+}

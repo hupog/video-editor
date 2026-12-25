@@ -1,4 +1,5 @@
 use crate::SharedServices;
+use crate::assistants::{Assistants, Job};
 use crate::inspector::{Inspected, Property, heading};
 use crate::keys::Shortcut;
 use crate::menu::{Choice, Context, Menu};
@@ -30,6 +31,7 @@ const STILL_SECONDS: i64 = 5;
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
     Leave,
+    ChooseAssistants,
     Loaded(Result<Arc<TimelineDto>>),
     AssetsLoaded(Result<Vec<AssetDto>>),
     Applied(Result<Arc<TimelineDto>>),
@@ -975,11 +977,11 @@ impl Editor {
             .flat_map(|(_, clip)| [clip.start_ticks, clip.start_ticks + clip.duration_ticks])
     }
 
-    pub(crate) fn view(&self, language: Language) -> Element<'_, Message> {
+    pub(crate) fn view(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
         let top = row![
             self.media(language),
             self.program(language),
-            self.side(language),
+            self.side(language, assistants),
         ]
         .spacing(8)
         .height(Fill);
@@ -1163,10 +1165,10 @@ impl Editor {
         .into()
     }
 
-    fn side(&self, language: Language) -> Element<'_, Message> {
+    fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
         let content = match &self.inspected {
             Some(inspected) => inspected.view(language),
-            None => self.assistant(language),
+            None => self.assistant(language, assistants),
         };
         container(content)
             .width(300)
@@ -1175,7 +1177,7 @@ impl Editor {
             .into()
     }
 
-    fn assistant(&self, language: Language) -> Element<'_, Message> {
+    fn assistant(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
         if let Some(outbound) = &self.outbound {
             return consent(outbound, language);
         }
@@ -1213,7 +1215,8 @@ impl Editor {
                 ready.then_some(Message::Generate)
             ),
         ]
-        .spacing(10);
+        .spacing(10)
+        .push(engine(assistants.summary(Job::Drafts, language), language));
         if self.clips().next().is_some() {
             let ready = !self.request.trim().is_empty();
             content = content
@@ -1228,7 +1231,8 @@ impl Editor {
                     .on_input(Message::RequestTyped)
                     .on_submit_maybe(ready.then_some(Message::Refine))
                     .size(14),
-                );
+                )
+                .push(engine(assistants.summary(Job::Changes, language), language));
         }
         let replies = self
             .replies
@@ -1357,6 +1361,19 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
     ]
     .spacing(10)
     .padding(12)
+    .into()
+}
+
+fn engine<'a>(summary: String, language: Language) -> Element<'a, Message> {
+    row![
+        text(summary).size(11).color(style::MUTED).width(Fill),
+        button(text(language.pick("Cambiar IA", "Change AI")).size(11))
+            .padding([2, 8])
+            .style(style::quiet)
+            .on_press(Message::ChooseAssistants),
+    ]
+    .spacing(8)
+    .align_y(Center)
     .into()
 }
 

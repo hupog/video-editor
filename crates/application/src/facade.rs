@@ -5,17 +5,18 @@ use crate::manual;
 use crate::mapping;
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BoxStream, BriefDto,
-    CONTRACT_VERSION, EditorialProfileDto, EventEnvelope, EventStream, ExportService,
-    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
-    PlaybackService, PlaybackStateDto, ProjectService, ProjectSummary, Result, SegmentDto,
-    ServiceError, SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
+    AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, EditorialProfileDto,
+    EventEnvelope, EventStream, ExportService, IntegrationEvent, JobId, JobKind, JobOutcome,
+    JobService, JobStatusDto, MediaLibraryService, PlaybackService, PlaybackStateDto,
+    ProjectService, ProjectSummary, Result, SegmentDto, ServiceError, SettingsService,
+    ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
-    AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas, DraftRecord, EditCommand,
-    ExportRequest, History, HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin,
-    PlaybackEngine, PlaybackState, Project, ProjectId, ProjectRepository, Revision, SequenceId,
-    SettingsRepository, TimeCode, Timeline, VideoExporter,
+    AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
+    DraftRecord, EditCommand, ExportRequest, History, HistoryChange, MediaAnalyzer, MediaPreview,
+    MediaProbe, Origin, PlaybackEngine, PlaybackState, Project, ProjectId, ProjectRepository,
+    Revision, SequenceId, SettingsRepository, TimeCode, Timeline, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -37,7 +38,7 @@ pub struct Ports {
     pub probe: Arc<dyn MediaProbe>,
     pub analyzer: Arc<dyn MediaAnalyzer>,
     pub exporter: Arc<dyn VideoExporter>,
-    pub assistant: Option<Arc<dyn AiProvider>>,
+    pub ai: Arc<dyn AiConnections>,
     pub preview: Arc<dyn MediaPreview>,
     pub player: Option<Arc<dyn PlaybackEngine>>,
 }
@@ -72,6 +73,12 @@ impl Events {
             tracing::trace!("no event subscribers");
         }
     }
+}
+
+#[derive(Clone, Copy)]
+enum AiTask {
+    Draft,
+    Change,
 }
 
 struct Shared {
@@ -250,15 +257,33 @@ impl Shared {
             .map_err(mapping::storage("project"))
     }
 
-    fn assistant(&self) -> Result<Arc<dyn AiProvider>> {
+    fn ai_choices(&self) -> Result<AiChoices> {
+        let saved = self
+            .ports
+            .settings
+            .ai_choices()
+            .map_err(mapping::storage("settings"))?;
+        Ok(saved.unwrap_or_else(|| {
+            let default = self.ports.ai.default_choice();
+            AiChoices {
+                drafts: default.clone(),
+                changes: default,
+            }
+        }))
+    }
+
+    fn assistant(&self, task: AiTask) -> Result<Arc<dyn AiProvider>> {
+        let choices = self.ai_choices()?;
+        let choice = match task {
+            AiTask::Draft => choices.drafts,
+            AiTask::Change => choices.changes,
+        }
+        .ok_or(ServiceError::AssistantOff)?;
         let provider = self
             .ports
-            .assistant
-            .clone()
-            .ok_or_else(|| ServiceError::Unavailable {
-                service: "assistant".into(),
-                retry_after_ms: None,
-            })?;
+            .ai
+            .connect(&choice)
+            .map_err(|error| mapping::provider(&error))?;
         let consent = || {
             self.ports
                 .settings
@@ -333,7 +358,7 @@ impl Shared {
     }
 
     async fn generate(&self, id: ProjectId, brief: Brief, job: &JobHandle) -> Result<JobOutcome> {
-        let provider = self.assistant()?;
+        let provider = self.assistant(AiTask::Draft)?;
         let started = Instant::now();
         let (mut drafting, base) = self.drafting(id, Some(&brief))?;
         let message = self.draft_message(&drafting, &brief)?;
@@ -364,7 +389,7 @@ impl Shared {
     }
 
     async fn refine(&self, id: ProjectId, request: &str, job: &JobHandle) -> Result<JobOutcome> {
-        let provider = self.assistant()?;
+        let provider = self.assistant(AiTask::Change)?;
         let (mut drafting, base) = self.drafting(id, None)?;
         let message = self.refine_message(&drafting, request)?;
         assistant::run(
@@ -683,7 +708,7 @@ impl AiEditService for Core {
     async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId> {
         let id = ProjectId::from_uuid(project);
         let brief = mapping::brief(brief)?;
-        self.shared.assistant()?;
+        self.shared.assistant(AiTask::Draft)?;
         self.shared.drafting(id, Some(&brief))?;
         let shared = Arc::clone(&self.shared);
         Ok(self
@@ -698,7 +723,7 @@ impl AiEditService for Core {
         if request.trim().is_empty() {
             return Err(mapping::invalid("the request is empty"));
         }
-        self.shared.assistant()?;
+        self.shared.assistant(AiTask::Change)?;
         self.shared.drafting(id, None)?;
         let shared = Arc::clone(&self.shared);
         Ok(self
@@ -839,6 +864,40 @@ impl SettingsService for Core {
             .settings
             .set_cloud_consent(granted)
             .map_err(mapping::storage("settings"))
+    }
+
+    async fn ai_settings(&self) -> Result<AiSettingsDto> {
+        self.shared.ai_choices().map(mapping::ai_settings)
+    }
+
+    async fn save_ai_settings(&self, settings: AiSettingsDto) -> Result<()> {
+        let choices = mapping::ai_choices(&settings)?;
+        self.shared
+            .ports
+            .settings
+            .save_ai_choices(&choices)
+            .map_err(mapping::storage("settings"))
+    }
+
+    async fn ai_models(&self, connection: AiConnectionDto) -> Result<Vec<String>> {
+        self.shared
+            .ports
+            .ai
+            .models(mapping::connection_from(connection))
+            .await
+            .map_err(|error| mapping::provider(&error))
+    }
+
+    async fn test_ai(&self, model: AiModelDto) -> Result<u64> {
+        let provider = self
+            .shared
+            .ports
+            .ai
+            .connect(&mapping::model_from(&model)?)
+            .map_err(|error| mapping::provider(&error))?;
+        let started = Instant::now();
+        assistant::check(provider.as_ref()).await?;
+        Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))
     }
 }
 

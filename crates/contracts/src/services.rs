@@ -1,8 +1,9 @@
 use crate::error::Result;
 use crate::events::EventEnvelope;
 use crate::model::{
-    AiRequestDto, AnalysisDto, AssetDto, BriefDto, EditorialProfileDto, JobId, JobStatusDto,
-    PlaybackStateDto, ProjectSummary, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
+    EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary, ThumbnailDto,
+    TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -79,6 +80,10 @@ pub trait SettingsService: Send + Sync {
     async fn save_profile(&self, profile: EditorialProfileDto) -> Result<()>;
     async fn cloud_consent(&self) -> Result<bool>;
     async fn set_cloud_consent(&self, granted: bool) -> Result<()>;
+    async fn ai_settings(&self) -> Result<AiSettingsDto>;
+    async fn save_ai_settings(&self, settings: AiSettingsDto) -> Result<()>;
+    async fn ai_models(&self, connection: AiConnectionDto) -> Result<Vec<String>>;
+    async fn test_ai(&self, model: AiModelDto) -> Result<u64>;
 }
 
 pub trait EventStream: Send + Sync {

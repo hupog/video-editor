@@ -21,6 +21,27 @@ pub struct EditorialProfile {
     pub notes: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Connection {
+    Local,
+    ClaudePlan,
+    ChatGptPlan,
+    ClaudeKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelChoice {
+    pub connection: Connection,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiChoices {
+    pub drafts: Option<ModelChoice>,
+    pub changes: Option<ModelChoice>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Brief {
     pub text: String,

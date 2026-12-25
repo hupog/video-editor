@@ -7,6 +7,7 @@ use std::time::Duration;
 
 const CONTEXT_TOKENS: u32 = 32_768;
 const TIMEOUT: Duration = Duration::from_secs(120);
+const LIST_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Ollama {
     client: Client,
@@ -28,6 +29,16 @@ struct Reply {
 struct Calls {
     #[serde(default)]
     tool_calls: Vec<Call>,
+}
+
+#[derive(Deserialize)]
+struct Installed {
+    models: Vec<InstalledModel>,
+}
+
+#[derive(Deserialize)]
+struct InstalledModel {
+    name: String,
 }
 
 #[derive(Deserialize)]
@@ -56,6 +67,27 @@ impl Ollama {
             endpoint,
             model,
         })
+    }
+
+    pub async fn installed(&self) -> Result<Vec<String>, AiError> {
+        let mut address = self.endpoint.clone();
+        address.set_path("/api/tags");
+        let installed: Installed = self
+            .client
+            .get(address)
+            .timeout(LIST_TIMEOUT)
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(|error| failure(&error))?
+            .json()
+            .await
+            .map_err(|error| failure(&error))?;
+        Ok(installed
+            .models
+            .into_iter()
+            .map(|model| model.name)
+            .collect())
     }
 
     fn body(&self, request: &ChatRequest) -> Value {
@@ -132,10 +164,7 @@ impl AiProvider for Ollama {
             .map_err(|error| failure(&error))?;
         match response.status() {
             StatusCode::NOT_FOUND => {
-                return Err(AiError::Protocol(format!(
-                    "the model {} is not installed",
-                    self.model
-                )));
+                return Err(AiError::UnknownModel);
             }
             StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
                 return Err(AiError::RateLimited {

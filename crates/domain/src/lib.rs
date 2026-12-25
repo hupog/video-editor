@@ -16,12 +16,15 @@ pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,
 };
 pub use ports::{
-    AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest, ExportRequest,
-    MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState,
-    ProjectRepository, SettingsRepository, StorageError, Thumbnail, ToolCall, ToolResult, ToolSpec,
-    Usage, VideoExporter,
+    AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
+    ExportRequest, MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine,
+    PlaybackState, ProjectRepository, SettingsRepository, StorageError, Thumbnail, ToolCall,
+    ToolResult, ToolSpec, Usage, VideoExporter,
 };
-pub use project::{Brief, DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
+pub use project::{
+    AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
+    Project, StoredProject,
+};
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, Marker, Sound, Timeline,

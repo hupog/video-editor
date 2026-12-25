@@ -1,9 +1,10 @@
+use ai_providers::LOCAL_MODEL;
+use domain::{Connection, ModelChoice};
 use std::path::PathBuf;
 use thiserror::Error;
 
 const SPEECH_MODEL: &str = "ggml-large-v3-turbo-q5_0.bin";
 const CLAUDE_MODEL: &str = "claude-opus-5-6";
-const OLLAMA_MODEL: &str = "gemma4:12b";
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -17,17 +18,11 @@ pub enum ConfigError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AssistantConfig {
-    Disabled,
-    Claude { model: String },
-    Ollama { url: String, model: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub data_dir: PathBuf,
     pub speech_model: PathBuf,
-    pub assistant: AssistantConfig,
+    pub ollama_url: String,
+    pub assistant: Option<ModelChoice>,
 }
 
 impl Config {
@@ -45,23 +40,20 @@ impl Config {
             Some(path) => path,
             None => data_dir.join("models").join(SPEECH_MODEL),
         };
-        let model = |default: &str| {
-            variable("VIDEO_EDITOR_ASSISTANT_MODEL").unwrap_or_else(|| default.into())
+        let choice = |connection, default: &str| {
+            let model = variable("VIDEO_EDITOR_ASSISTANT_MODEL").unwrap_or_else(|| default.into());
+            Some(ModelChoice { connection, model })
         };
         let assistant = match variable("VIDEO_EDITOR_ASSISTANT").as_deref() {
-            Some("claude") => AssistantConfig::Claude {
-                model: model(CLAUDE_MODEL),
-            },
-            Some("ollama") => AssistantConfig::Ollama {
-                url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
-                model: model(OLLAMA_MODEL),
-            },
-            Some("none") | None => AssistantConfig::Disabled,
+            Some("claude") => choice(Connection::ClaudeKey, CLAUDE_MODEL),
+            Some("ollama") => choice(Connection::Local, LOCAL_MODEL),
+            Some("none") | None => None,
             Some(other) => return Err(ConfigError::UnknownAssistant(other.into())),
         };
         Ok(Self {
             data_dir,
             speech_model,
+            ollama_url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
             assistant,
         })
     }
@@ -90,12 +82,12 @@ mod tests {
         let config = read(&[base, ("VIDEO_EDITOR_ASSISTANT", "ollama")]).unwrap();
         assert_eq!(
             config.assistant,
-            AssistantConfig::Ollama {
-                url: OLLAMA_URL.into(),
-                model: OLLAMA_MODEL.into()
-            }
+            Some(ModelChoice {
+                connection: Connection::Local,
+                model: LOCAL_MODEL.into()
+            })
         );
-        assert_eq!(read(&[base]).unwrap().assistant, AssistantConfig::Disabled);
+        assert_eq!(read(&[base]).unwrap().assistant, None);
         assert_eq!(
             read(&[base, ("VIDEO_EDITOR_ASSISTANT", "other")]),
             Err(ConfigError::UnknownAssistant("other".into()))

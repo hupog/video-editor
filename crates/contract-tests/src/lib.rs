@@ -8,9 +8,9 @@ mod fake;
 pub use fake::FakeServices;
 
 use contracts::{
-    CONTRACT_VERSION, EditorialProfileDto, EventStream, IntegrationEvent, JobId, JobService,
-    JobState, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto,
-    TimelineDto, TimelineService,
+    AiConnectionDto, AiModelDto, AiSettingsDto, CONTRACT_VERSION, EditorialProfileDto, EventStream,
+    IntegrationEvent, JobId, JobService, JobState, ProjectService, ServiceError, SettingsService,
+    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use futures_util::StreamExt;
 use uuid::Uuid;
@@ -116,4 +116,13 @@ async fn settings(services: &impl SettingsService) {
     };
     services.save_profile(profile.clone()).await.unwrap();
     assert_eq!(services.profile().await.unwrap(), Some(profile));
+    let chosen = AiSettingsDto {
+        drafts: Some(AiModelDto {
+            connection: AiConnectionDto::ClaudePlan,
+            model: "sonnet".into(),
+        }),
+        changes: None,
+    };
+    services.save_ai_settings(chosen.clone()).await.unwrap();
+    assert_eq!(services.ai_settings().await.unwrap(), chosen);
 }

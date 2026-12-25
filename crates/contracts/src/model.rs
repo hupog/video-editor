@@ -67,6 +67,27 @@ pub struct EditorialProfileDto {
     pub notes: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AiConnectionDto {
+    Local,
+    ClaudePlan,
+    ChatGptPlan,
+    ClaudeKey,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiModelDto {
+    pub connection: AiConnectionDto,
+    pub model: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiSettingsDto {
+    pub drafts: Option<AiModelDto>,
+    pub changes: Option<AiModelDto>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TrackType {

@@ -1,11 +1,11 @@
 mod config;
 
 pub use application::Core;
-pub use config::{AssistantConfig, Config, ConfigError};
+pub use config::{Config, ConfigError};
 
-use ai_providers::{Claude, Ollama};
+use ai_providers::Connections;
 use application::Ports;
-use domain::{AiError, AiProvider, PlaybackEngine, StorageError};
+use domain::{PlaybackEngine, StorageError};
 use media_io::Probe;
 use pipeline::{GpuExporter, LocalAnalyzer, Player, Preview};
 use std::sync::Arc;
@@ -21,8 +21,6 @@ pub enum StartError {
     DataFolder(#[from] std::io::Error),
     #[error("the project database could not be opened")]
     Storage(#[from] StorageError),
-    #[error("the assistant could not be configured")]
-    Assistant(#[from] AiError),
 }
 
 pub fn start(config: &Config) -> Result<Core, StartError> {
@@ -38,18 +36,16 @@ pub fn start_with_player(config: &Config) -> Result<(Core, Arc<dyn VideoSurface>
 fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Core, StartError> {
     std::fs::create_dir_all(&config.data_dir)?;
     let storage = Arc::new(SqliteRepository::open(&config.database())?);
-    let assistant: Option<Arc<dyn AiProvider>> = match &config.assistant {
-        AssistantConfig::Disabled => None,
-        AssistantConfig::Claude { model } => Some(Arc::new(Claude::from_env(model.clone())?)),
-        AssistantConfig::Ollama { url, model } => Some(Arc::new(Ollama::new(url, model.clone())?)),
-    };
     Ok(Core::new(Ports {
         projects: storage.clone(),
         settings: storage,
         probe: Arc::new(Probe),
         analyzer: Arc::new(LocalAnalyzer::new(config.speech_model.clone())),
         exporter: Arc::new(GpuExporter),
-        assistant,
+        ai: Arc::new(Connections::new(
+            config.ollama_url.clone(),
+            config.assistant.clone(),
+        )),
         preview: Arc::new(Preview),
         player,
     }))

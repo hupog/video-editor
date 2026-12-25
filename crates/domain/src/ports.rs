@@ -1,7 +1,10 @@
 use crate::history::Revision;
 use crate::ids::{AssetId, ProjectId};
 use crate::media::{Analysis, Asset, MediaInfo};
-use crate::project::{DraftRecord, EditorialProfile, HistoryChange, Project, StoredProject};
+use crate::project::{
+    AiChoices, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice, Project,
+    StoredProject,
+};
 use crate::time::TimeCode;
 use crate::timeline::Timeline;
 use async_trait::async_trait;
@@ -42,6 +45,8 @@ pub trait SettingsRepository: Send + Sync {
     fn save_profile(&self, profile: &EditorialProfile) -> Result<(), StorageError>;
     fn cloud_consent(&self) -> Result<bool, StorageError>;
     fn set_cloud_consent(&self, granted: bool) -> Result<(), StorageError>;
+    fn ai_choices(&self) -> Result<Option<AiChoices>, StorageError>;
+    fn save_ai_choices(&self, choices: &AiChoices) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
@@ -185,6 +190,8 @@ pub struct ChatRequest {
 pub enum AiError {
     #[error("the provider rejected the credentials")]
     Unauthorized,
+    #[error("the model is not available")]
+    UnknownModel,
     #[error("the provider is busy")]
     RateLimited { retry_after_ms: Option<u64> },
     #[error("the provider cannot be reached")]
@@ -204,4 +211,11 @@ pub trait AiProvider: Send + Sync {
     fn model(&self) -> &str;
     fn is_remote(&self) -> bool;
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError>;
+}
+
+#[async_trait]
+pub trait AiConnections: Send + Sync {
+    fn default_choice(&self) -> Option<ModelChoice>;
+    fn connect(&self, choice: &ModelChoice) -> Result<Arc<dyn AiProvider>, AiError>;
+    async fn models(&self, connection: Connection) -> Result<Vec<String>, AiError>;
 }

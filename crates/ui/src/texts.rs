@@ -52,8 +52,14 @@ impl Language {
             ServiceError::Cancelled => self.pick("Cancelado.", "Cancelled.").into(),
             ServiceError::Unavailable { .. } => self
                 .pick(
-                    "La IA no está disponible. El resto del editor funciona.",
-                    "The assistant is unavailable. The rest of the editor works.",
+                    "La IA no está disponible. Pruébala en Ajustes de IA; el resto del editor funciona.",
+                    "The assistant is unavailable. Test it in AI settings; the rest of the editor works.",
+                )
+                .into(),
+            ServiceError::AssistantOff => self
+                .pick(
+                    "No has elegido una IA para esto. Elígela en Ajustes de IA.",
+                    "No AI is chosen for this. Choose one in AI settings.",
                 )
                 .into(),
             ServiceError::Timeout => self
@@ -70,8 +76,8 @@ impl Language {
                 .into(),
             ServiceError::Unauthorized => self
                 .pick(
-                    "La clave de la IA no es válida.",
-                    "The assistant key is not valid.",
+                    "La IA no ha aceptado tu sesión o tu clave. Revísala en Ajustes de IA.",
+                    "The assistant rejected your sign-in or key. Check AI settings.",
                 )
                 .into(),
             ServiceError::AssistantFailed { .. } => self

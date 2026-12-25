@@ -1,11 +1,12 @@
 use contracts::{
-    AssetDto, BriefDto, ClipDto, ClipKind, ColorDto, EditorialProfileDto, LookDto, MarkerDto,
-    ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, ClipDto, ClipKind, ColorDto,
+    EditorialProfileDto, LookDto, MarkerDto, ServiceError, TimelineDto, TrackDto, TrackType,
+    TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
-    AiError, Animated, Asset, Brief, Clip, Content, EditError, EditorialProfile, History,
-    MediaError, MediaKind, ProjectId, StorageError, TimeCode, TimeRange, Track, TrackKind,
-    TransitionKind,
+    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EditError,
+    EditorialProfile, History, MediaError, MediaKind, ModelChoice, ProjectId, StorageError,
+    TimeCode, TimeRange, Track, TrackKind, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -52,6 +53,9 @@ pub(crate) fn provider(error: &AiError) -> ServiceError {
     };
     match error {
         AiError::Unauthorized => ServiceError::Unauthorized,
+        AiError::UnknownModel => ServiceError::NotFound {
+            entity: "model".into(),
+        },
         AiError::RateLimited { retry_after_ms } => unavailable(*retry_after_ms),
         AiError::Unavailable => unavailable(None),
         AiError::Timeout => ServiceError::Timeout,
@@ -222,5 +226,53 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
                 label: marker.label.clone(),
             })
             .collect(),
+    }
+}
+
+pub(crate) const fn connection_from(dto: AiConnectionDto) -> Connection {
+    match dto {
+        AiConnectionDto::Local => Connection::Local,
+        AiConnectionDto::ClaudePlan => Connection::ClaudePlan,
+        AiConnectionDto::ChatGptPlan => Connection::ChatGptPlan,
+        AiConnectionDto::ClaudeKey => Connection::ClaudeKey,
+    }
+}
+
+const fn connection_to(connection: Connection) -> AiConnectionDto {
+    match connection {
+        Connection::Local => AiConnectionDto::Local,
+        Connection::ClaudePlan => AiConnectionDto::ClaudePlan,
+        Connection::ChatGptPlan => AiConnectionDto::ChatGptPlan,
+        Connection::ClaudeKey => AiConnectionDto::ClaudeKey,
+    }
+}
+
+pub(crate) fn model_from(dto: &AiModelDto) -> Result<ModelChoice, ServiceError> {
+    let model = dto.model.trim();
+    let plain = |symbol: char| symbol.is_ascii_alphanumeric() || "-_.:/[]".contains(symbol);
+    if model.is_empty() || model.starts_with('-') || !model.chars().all(plain) {
+        return Err(invalid("the model name is not valid"));
+    }
+    Ok(ModelChoice {
+        connection: connection_from(dto.connection),
+        model: model.into(),
+    })
+}
+
+pub(crate) fn ai_choices(dto: &AiSettingsDto) -> Result<AiChoices, ServiceError> {
+    Ok(AiChoices {
+        drafts: dto.drafts.as_ref().map(model_from).transpose()?,
+        changes: dto.changes.as_ref().map(model_from).transpose()?,
+    })
+}
+
+pub(crate) fn ai_settings(choices: AiChoices) -> AiSettingsDto {
+    let model = |choice: ModelChoice| AiModelDto {
+        connection: connection_to(choice.connection),
+        model: choice.model,
+    };
+    AiSettingsDto {
+        drafts: choices.drafts.map(model),
+        changes: choices.changes.map(model),
     }
 }

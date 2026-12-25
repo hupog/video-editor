@@ -1,11 +1,11 @@
 mod messages;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
-    AiEditService, AiRequestDto, AnalysisService, BriefDto, ClipKind, EditorialProfileDto,
-    ExportService, JobId, JobOutcome, JobService, JobState, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService,
+    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
+    EditorialProfileDto, ExportService, JobId, JobOutcome, JobService, JobState,
+    MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineDto, TimelineService,
 };
 use futures_util::StreamExt;
 use std::io::Write;
@@ -74,6 +74,53 @@ impl From<Brief> for BriefDto {
             max_seconds: brief.max,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum Connection {
+    Local,
+    ClaudePlan,
+    ChatgptPlan,
+    ClaudeKey,
+}
+
+impl From<Connection> for AiConnectionDto {
+    fn from(connection: Connection) -> Self {
+        match connection {
+            Connection::Local => Self::Local,
+            Connection::ClaudePlan => Self::ClaudePlan,
+            Connection::ChatgptPlan => Self::ChatGptPlan,
+            Connection::ClaudeKey => Self::ClaudeKey,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Task {
+    Drafts,
+    Changes,
+    All,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AiAction {
+    #[command(about = "Muestra la IA elegida para cada tarea")]
+    Show,
+    #[command(about = "Elige la IA de una tarea")]
+    Set {
+        task: Task,
+        connection: Connection,
+        model: String,
+    },
+    #[command(about = "Deja una tarea sin IA")]
+    Off { task: Task },
+    #[command(about = "Lista los modelos de una conexión")]
+    Models { connection: Connection },
+    #[command(about = "Prueba una conexión sin enviar nada de tus vídeos")]
+    Test {
+        connection: Connection,
+        model: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -145,6 +192,11 @@ pub enum Command {
         tone: Vec<String>,
         #[arg(long, default_value = "")]
         notes: String,
+    },
+    #[command(about = "Elige o prueba la IA de cada tarea")]
+    Ai {
+        #[command(subcommand)]
+        action: AiAction,
     },
     #[command(about = "Permite o prohíbe enviar texto y miniaturas a la nube")]
     Consent {
@@ -236,9 +288,62 @@ pub async fn run<S: Services>(
             };
             services.save_profile(profile).await?;
         }
+        Command::Ai { action } => ai(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())
+}
+
+async fn ai<S: Services>(
+    services: &S,
+    action: AiAction,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let (task, chosen) = match action {
+        AiAction::Show => {
+            let settings = services.ai_settings().await?;
+            for (name, chosen) in [
+                ("Borradores", settings.drafts),
+                ("Cambios", settings.changes),
+            ] {
+                let chosen = chosen.map_or_else(
+                    || "sin IA".into(),
+                    |chosen| format!("{:?} {}", chosen.connection, chosen.model),
+                );
+                writeln!(out, "{name}: {chosen}")?;
+            }
+            return Ok(());
+        }
+        AiAction::Models { connection } => {
+            for model in services.ai_models(connection.into()).await? {
+                writeln!(out, "{model}")?;
+            }
+            return Ok(());
+        }
+        AiAction::Test { connection, model } => {
+            let connection = connection.into();
+            let elapsed = services.test_ai(AiModelDto { connection, model }).await?;
+            writeln!(out, "Funciona: {elapsed} ms")?;
+            return Ok(());
+        }
+        AiAction::Off { task } => (task, None),
+        AiAction::Set {
+            task,
+            connection,
+            model,
+        } => {
+            let connection = connection.into();
+            (task, Some(AiModelDto { connection, model }))
+        }
+    };
+    let mut settings = services.ai_settings().await?;
+    if task != Task::Changes {
+        settings.drafts.clone_from(&chosen);
+    }
+    if task != Task::Drafts {
+        settings.changes = chosen;
+    }
+    Ok(services.save_ai_settings(settings).await?)
 }
 
 async fn make<S: Services>(

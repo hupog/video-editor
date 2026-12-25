@@ -19,6 +19,8 @@ pub enum ServiceError {
         service: String,
         retry_after_ms: Option<u64>,
     },
+    #[error("no assistant is chosen for this task")]
+    AssistantOff,
     #[error("the operation took too long")]
     Timeout,
     #[error("version {found} is not supported, expected {expected}")]

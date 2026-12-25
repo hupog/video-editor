@@ -1,9 +1,9 @@
 use domain::{
-    Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange, Origin, Project,
-    ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject,
-    Timeline,
+    AiChoices, Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange,
+    Origin, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
+    StoredProject, Timeline,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -72,10 +72,12 @@ impl SqliteRepository {
     fn prepare(mut connection: Connection) -> Result<Self> {
         connection
             .execute_batch(
-                "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+                "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
             )
             .map_err(failed)?;
-        let transaction = connection.transaction().map_err(failed)?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(failed)?;
         let applied: usize = transaction
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(failed)?;
@@ -140,6 +142,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn set_cloud_consent(&self, granted: bool) -> Result<()> {
         self.write_setting("cloud_consent", &granted)
+    }
+
+    fn ai_choices(&self) -> Result<Option<AiChoices>> {
+        self.read_setting("ai_choices")
+    }
+
+    fn save_ai_choices(&self, choices: &AiChoices) -> Result<()> {
+        self.write_setting("ai_choices", choices)
     }
 }
 

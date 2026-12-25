@@ -1,4 +1,5 @@
 mod app;
+mod assistants;
 mod editor;
 mod inspector;
 mod keys;

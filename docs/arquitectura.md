@@ -177,7 +177,7 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 
 | Puerto (`domain::ports`) | Implementación | Después |
 |---|---|---|
-| `AiProvider` | `ai-providers`: Claude y Ollama | otros proveedores |
+| `AiProvider`, `AiConnections` | `ai-providers`: API de Claude, Ollama, y Claude Code o Codex con la suscripción del usuario | otros proveedores |
 | `MediaProbe` | `media-io` | |
 | `MediaAnalyzer` | `pipeline`: Whisper, silencios y escenas | caras, ritmo, embeddings |
 | `VideoExporter` | `pipeline`: decodificar, componer y codificar | proxies |

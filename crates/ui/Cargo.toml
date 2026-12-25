@@ -15,5 +15,8 @@ tracing.workspace = true
 uuid.workspace = true
 video-surface.workspace = true
 
+[dev-dependencies]
+iced_test = "0.14"
+
 [lints]
 workspace = true

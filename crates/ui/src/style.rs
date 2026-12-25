@@ -9,6 +9,7 @@ pub(crate) const LINE: Color = Color::from_rgb8(54, 57, 66);
 pub(crate) const TEXT: Color = Color::from_rgb8(226, 228, 233);
 pub(crate) const MUTED: Color = Color::from_rgb8(150, 155, 166);
 pub(crate) const ACCENT: Color = Color::from_rgb8(92, 141, 255);
+pub(crate) const GOOD: Color = Color::from_rgb8(74, 178, 120);
 pub(crate) const PLAYHEAD: Color = Color::from_rgb8(255, 92, 92);
 pub(crate) const VIDEO: Color = Color::from_rgb8(48, 86, 143);
 pub(crate) const AUDIO: Color = Color::from_rgb8(38, 104, 84);
@@ -22,7 +23,7 @@ pub(crate) fn theme() -> Theme {
             background: BACKGROUND,
             text: TEXT,
             primary: ACCENT,
-            success: Color::from_rgb8(74, 178, 120),
+            success: GOOD,
             warning: Color::from_rgb8(228, 172, 70),
             danger: PLAYHEAD,
         },
@@ -37,6 +38,13 @@ pub(crate) fn panel(_: &Theme) -> container::Style {
             width: 1.0,
             radius: 6.0.into(),
         },
+        ..container::Style::default()
+    }
+}
+
+pub(crate) fn shade(_: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Color::BLACK.scale_alpha(0.6).into()),
         ..container::Style::default()
     }
 }

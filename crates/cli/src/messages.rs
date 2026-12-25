@@ -9,6 +9,9 @@ pub(crate) fn explain(error: &ServiceError) -> String {
         }
         ServiceError::Cancelled => "cancelado".into(),
         ServiceError::Unavailable { service, .. } => format!("no disponible: {service}"),
+        ServiceError::AssistantOff => {
+            "no hay ninguna IA elegida para esta tarea: usa «ai set»".into()
+        }
         ServiceError::Timeout => "la operación ha tardado demasiado".into(),
         ServiceError::VersionMismatch { expected, found } => {
             format!("versión {found} no compatible, se esperaba {expected}")

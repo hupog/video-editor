@@ -1,10 +1,7 @@
 use crate::style;
 use crate::texts::Language;
 use contracts::EditorialProfileDto;
-use iced::widget::{
-    Column, Row, button, checkbox, column, container, row, scrollable, text, text_editor,
-    text_input,
-};
+use iced::widget::{Column, Row, button, column, row, scrollable, text, text_editor, text_input};
 use iced::{Center, Element, Fill};
 use std::collections::HashMap;
 
@@ -26,7 +23,6 @@ pub(crate) enum Message {
     OtherTyped(Field, String),
     OtherAdded(Field),
     NotesEdited(text_editor::Action),
-    ConsentChanged(bool),
     Save,
 }
 
@@ -35,7 +31,6 @@ pub(crate) struct Profile {
     chosen: HashMap<Field, Vec<String>>,
     typing: HashMap<Field, String>,
     notes: text_editor::Content,
-    pub(crate) consent: bool,
 }
 
 const FIELDS: [Field; 5] = [
@@ -163,7 +158,7 @@ impl Profile {
             }
             Message::OtherAdded(field) => self.add_other(field),
             Message::NotesEdited(action) => self.notes.perform(action),
-            Message::ConsentChanged(_) | Message::Save => {}
+            Message::Save => {}
         }
     }
 
@@ -181,7 +176,6 @@ impl Profile {
     pub(crate) fn view(&self, language: Language) -> Element<'_, Message> {
         let pick = |spanish, english| language.pick(spanish, english);
         let mut content = column![
-            text(pick("Tu perfil", "Your profile")).size(18),
             text(pick(
                 "Elige lo que encaje contigo. La IA lo usa para adaptar los borradores.",
                 "Pick what fits you. The assistant uses it to adapt the drafts.",
@@ -206,28 +200,15 @@ impl Profile {
                 .size(13),
         ]
         .spacing(6);
-        let cloud = checkbox(self.consent)
-            .label(pick(
-                "Permitir enviar textos y miniaturas a la IA en la nube",
-                "Allow sending text and thumbnails to the cloud assistant",
-            ))
-            .on_toggle(Message::ConsentChanged)
-            .size(16)
-            .text_size(12);
         let save = button(text(pick("Guardar perfil", "Save profile")).size(13))
             .style(style::chosen)
             .on_press(Message::Save);
-        let page = column![
-            scrollable(content.push(notes).push(cloud).padding([0, 12])).height(Fill),
+        column![
+            scrollable(content.push(notes).padding([0, 12])).height(Fill),
             save,
         ]
-        .spacing(12);
-        container(page)
-            .padding(16)
-            .width(430)
-            .height(Fill)
-            .style(style::panel)
-            .into()
+        .spacing(12)
+        .into()
     }
 
     fn field(&self, field: Field, language: Language) -> Element<'_, Message> {

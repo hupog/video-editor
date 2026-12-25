@@ -2,8 +2,10 @@ use crate::drafting::{Drafting, tools};
 use crate::mapping;
 use contracts::ServiceError;
 use domain::{
-    AiProvider, Brief, CancelFlag, ChatMessage, ChatRequest, EditorialProfile, ToolResult, Usage,
+    AiProvider, Brief, CancelFlag, ChatMessage, ChatRequest, EditorialProfile, ToolResult,
+    ToolSpec, Usage,
 };
+use serde_json::json;
 use std::time::Duration;
 
 const MAX_ROUNDS: usize = 60;
@@ -99,6 +101,30 @@ pub(crate) async fn run(
         result = tokio::time::timeout(TIME_LIMIT, converse(provider, drafting, message, progress)) =>
             result.unwrap_or(Err(ServiceError::Timeout)),
     }
+}
+
+pub(crate) async fn check(provider: &dyn AiProvider) -> Result<(), ServiceError> {
+    let request = ChatRequest {
+        system: "This is a connection test.".into(),
+        tools: vec![ToolSpec {
+            name: "ready".into(),
+            description: "Confirms that you can answer.".into(),
+            input_schema: json!({
+                "type": "object", "properties": {}, "required": [], "additionalProperties": false,
+            }),
+        }],
+        messages: vec![ChatMessage::User("Call the tool `ready` now.".into())],
+    };
+    let turn = provider
+        .converse(&request)
+        .await
+        .map_err(|error| mapping::provider(&error))?;
+    if turn.calls.is_empty() {
+        return Err(ServiceError::AssistantFailed {
+            reason: "the model does not use tools".into(),
+        });
+    }
+    Ok(())
 }
 
 async fn converse(

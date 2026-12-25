@@ -3,16 +3,16 @@
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
-    AiEditService, AiRequestDto, AnalysisService, BriefDto, ClipDto, ClipEdge, ClipKind,
-    EventStream, ExportService, IntegrationEvent, JobId, JobOutcome, JobService, JobState, LookDto,
-    MediaLibraryService, PlaceMode, ProjectService, ServiceError, SettingsService,
-    TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipDto, ClipEdge,
+    ClipKind, EventStream, ExportService, IntegrationEvent, JobId, JobOutcome, JobService,
+    JobState, LookDto, MediaLibraryService, PlaceMode, ProjectService, ServiceError,
+    SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
 };
 use domain::{
-    AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe,
-    Thumbnail, TimeCode, TimeRange, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage,
-    VideoExporter,
+    AiConnections, AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage,
+    ChatRequest, Connection, ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind,
+    MediaPreview, MediaProbe, ModelChoice, Thumbnail, TimeCode, TimeRange, ToolCall, Transcript,
+    TranscriptSegment, TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -157,6 +157,26 @@ impl AiProvider for Script {
     }
 }
 
+struct Scripted(Arc<Script>);
+
+#[async_trait]
+impl AiConnections for Scripted {
+    fn default_choice(&self) -> Option<ModelChoice> {
+        Some(ModelChoice {
+            connection: Connection::Local,
+            model: "script".into(),
+        })
+    }
+
+    fn connect(&self, _: &ModelChoice) -> Result<Arc<dyn AiProvider>, AiError> {
+        Ok(self.0.clone())
+    }
+
+    async fn models(&self, _: Connection) -> Result<Vec<String>, AiError> {
+        Ok(vec!["script".into()])
+    }
+}
+
 struct Setup {
     core: Core,
     project: Uuid,
@@ -171,7 +191,7 @@ fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
         probe: Arc::new(FakeMedia),
         analyzer: Arc::new(FakeMedia),
         exporter: Arc::new(FakeMedia),
-        assistant: Some(assistant),
+        ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
         player: None,
     })
@@ -624,4 +644,32 @@ async fn a_reply_with_a_failed_call_does_not_close_the_change() {
     ));
     let edited = core.snapshot(project).await.unwrap();
     assert_eq!(edited.duration_ticks, 3 * contracts::TICKS_PER_SECOND);
+}
+
+#[tokio::test]
+async fn each_task_uses_the_assistant_chosen_for_it() {
+    let script = Script::new(false, vec![vec![("ready", json!({}))]]);
+    let setup = setup(script).await;
+    let mut settings = setup.core.ai_settings().await.unwrap();
+    assert_eq!(settings.drafts, settings.changes);
+    let model = settings.drafts.take().unwrap();
+    setup.core.save_ai_settings(settings).await.unwrap();
+    let brief = BriefDto {
+        text: "Demo".into(),
+        min_seconds: 1,
+        max_seconds: 5,
+    };
+    assert_eq!(
+        setup.core.generate_draft(setup.project, brief).await,
+        Err(ServiceError::AssistantOff)
+    );
+    assert!(setup.core.test_ai(model.clone()).await.is_ok());
+    let unsafe_model = AiModelDto {
+        model: "--resume".into(),
+        ..model
+    };
+    assert!(matches!(
+        setup.core.test_ai(unsafe_model).await,
+        Err(ServiceError::Invalid { .. })
+    ));
 }

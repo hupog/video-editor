@@ -23,11 +23,24 @@ Todo son variables de entorno; `.env.example` las lista.
 |---|---|---|
 | `VIDEO_EDITOR_DATA_DIR` | Proyectos y modelos | carpeta de datos locales del usuario |
 | `VIDEO_EDITOR_SPEECH_MODEL` | Modelo de Whisper | `models/ggml-large-v3-turbo-q5_0.bin` en la carpeta de datos |
-| `VIDEO_EDITOR_ASSISTANT` | `claude`, `ollama` o `none` | `none` |
+| `VIDEO_EDITOR_ASSISTANT` | IA inicial, hasta que se elige otra en la app: `claude`, `ollama` o `none` | `none` |
 | `VIDEO_EDITOR_ASSISTANT_MODEL` | Modelo de IA | `claude-opus-5-6` o `gemma4:12b` |
 | `VIDEO_EDITOR_OLLAMA_URL` | Servidor de Ollama | `http://127.0.0.1:11434` |
 | `ANTHROPIC_API_KEY` | Clave, solo con `claude` | |
 | `VIDEO_EDITOR_LOG` | Nivel de registro; el escritorio lo guarda en `editor.log`, en la carpeta de datos | `error` (órdenes), `warn` (escritorio) |
+
+### Elegir la IA
+
+En la app, pestaña **Ajustes de IA** o botón **Cambiar IA** del editor. Por línea de comandos: `ai show`, `ai set drafts claude-plan sonnet`, `ai test claude-plan sonnet`.
+
+| Conexión | Necesita |
+|---|---|
+| `local` | Ollama con el modelo descargado |
+| `claude-plan` | Claude Code con la sesión iniciada por el usuario (`claude auth login`) |
+| `chatgpt-plan` | Codex con la sesión iniciada por el usuario (`codex login`) |
+| `claude-key` | `ANTHROPIC_API_KEY` |
+
+Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El editor no lee ni guarda sus credenciales. Esos programas guardan las conversaciones en su propia carpeta.
 
 ## Atajos
 

@@ -1,10 +1,10 @@
 use async_trait::async_trait;
 use contracts::{
-    BoxStream, CONTRACT_VERSION, ClipDto, ClipKind, ColorDto, EditorialProfileDto, EventEnvelope,
-    EventStream, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    LookDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType,
-    VolumeDto,
+    AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
+    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, IntegrationEvent, JobId, JobKind,
+    JobOutcome, JobService, JobState, JobStatusDto, LookDto, ProjectService, ProjectSummary,
+    Result, ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
+    TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -20,6 +20,7 @@ struct State {
     job: JobStatusDto,
     profile: Option<EditorialProfileDto>,
     consent: bool,
+    ai: AiSettingsDto,
     sequence: u64,
 }
 
@@ -94,6 +95,7 @@ impl Default for FakeServices {
                 },
                 profile: None,
                 consent: false,
+                ai: AiSettingsDto::default(),
                 sequence: 0,
             }),
         }
@@ -308,6 +310,23 @@ impl SettingsService for FakeServices {
     async fn set_cloud_consent(&self, granted: bool) -> Result<()> {
         self.state().consent = granted;
         Ok(())
+    }
+
+    async fn ai_settings(&self) -> Result<AiSettingsDto> {
+        Ok(self.state().ai.clone())
+    }
+
+    async fn save_ai_settings(&self, settings: AiSettingsDto) -> Result<()> {
+        self.state().ai = settings;
+        Ok(())
+    }
+
+    async fn ai_models(&self, _: AiConnectionDto) -> Result<Vec<String>> {
+        Ok(vec!["demo".into()])
+    }
+
+    async fn test_ai(&self, _: AiModelDto) -> Result<u64> {
+        Ok(1)
     }
 }
 
