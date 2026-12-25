@@ -231,3 +231,76 @@ async fn captions_come_from_the_voice_when_the_main_track_has_none() {
         .unwrap();
     assert_eq!(captions(&recreated), expected);
 }
+
+#[tokio::test]
+async fn a_voice_can_be_attached_over_sounds_that_are_linked() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let placed = place_video(&setup).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let apply = |revision, command| setup.core.apply(setup.project, revision, vec![command]);
+    let add = TimelineCommandDto::AddTrack {
+        kind: TrackType::Audio,
+    };
+    let added = apply(placed.revision, add).await.unwrap();
+    let is_empty =
+        |track: &&contracts::TrackDto| track.kind == TrackType::Audio && track.clips.is_empty();
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 20 * TICKS_PER_SECOND,
+        track: Some(added.tracks.iter().find(is_empty).unwrap().id),
+        at_ticks: 0,
+        mode: PlaceMode::Overwrite,
+    };
+    let both = apply(added.revision, place).await.unwrap();
+    let clips = clips(&both, TrackType::Audio)
+        .iter()
+        .map(|clip| clip.id)
+        .collect::<Vec<_>>();
+    assert_eq!(clips.len(), 2);
+    let link = TimelineCommandDto::Link { clips };
+    apply(both.revision, link).await.unwrap();
+
+    let (attached, _) = attach(&setup, "voice.wav", 2).await;
+    let audio = attached
+        .tracks
+        .iter()
+        .filter(|track| track.kind == TrackType::Audio && track.name != "Voz");
+    for track in audio {
+        let ducked: Vec<_> = track.clips.iter().map(|clip| clip.volume.duck_db).collect();
+        assert_eq!(ducked, [0.0, 12.0, 0.0]);
+    }
+}
+
+#[tokio::test]
+async fn a_voice_can_be_attached_over_linked_sounds_of_other_lengths() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let placed = place_video(&setup).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let apply = |revision, command| setup.core.apply(setup.project, revision, vec![command]);
+    let add = TimelineCommandDto::AddTrack {
+        kind: TrackType::Audio,
+    };
+    let added = apply(placed.revision, add).await.unwrap();
+    let is_empty =
+        |track: &&contracts::TrackDto| track.kind == TrackType::Audio && track.clips.is_empty();
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 4 * TICKS_PER_SECOND,
+        track: Some(added.tracks.iter().find(is_empty).unwrap().id),
+        at_ticks: 0,
+        mode: PlaceMode::Overwrite,
+    };
+    let both = apply(added.revision, place).await.unwrap();
+    let clips = clips(&both, TrackType::Audio)
+        .iter()
+        .map(|clip| clip.id)
+        .collect::<Vec<_>>();
+    assert_eq!(clips.len(), 2);
+    let link = TimelineCommandDto::Link { clips };
+    apply(both.revision, link).await.unwrap();
+
+    let (attached, _) = attach(&setup, "voice.wav", 2).await;
+    assert_eq!(sources(&attached, "Voz").len(), 1);
+}

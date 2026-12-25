@@ -4,6 +4,7 @@ use domain::{
     AssetCatalog, AssetId, Clip, ClipId, Content, EditCommand, EditError, Placement, Sound, Speed,
     TimeCode, Timeline, Track, TrackId, TrackKind,
 };
+use std::collections::HashSet;
 
 const VOICE_TRACK: &str = "Voz";
 const LOWERED_DB: f32 = 12.0;
@@ -117,7 +118,9 @@ fn may_speak(clip: &Clip, transcripts: &Transcripts) -> bool {
 
 fn can_be_split(timeline: &Timeline, clip: &Clip, at: TimeCode) -> bool {
     let is_free = |(track, other): (&Track, &Clip)| {
-        !track.state.locked || clip.link.is_none() || other.link != clip.link
+        clip.link.is_none()
+            || other.link != clip.link
+            || (!track.state.locked && other.start < at && at < other.end())
     };
     at - clip.start >= SHORTEST_PIECE
         && clip.end() - at >= SHORTEST_PIECE
@@ -135,8 +138,10 @@ fn lowered_under(
     let mut commands = Vec::new();
     for edge in [voice.start - LOWERING, voice.end() + RAISING] {
         let at = frames.snap(edge);
+        let mut divided = HashSet::new();
         let splits: Vec<_> = competing(&draft, voice)
             .filter(|clip| may_speak(clip, transcripts) && can_be_split(&draft, clip, at))
+            .filter(|clip| clip.link.is_none_or(|link| divided.insert(link)))
             .map(|clip| EditCommand::Split { clip: clip.id, at })
             .collect();
         draft = domain::apply(&draft, &splits, catalog)?;
