@@ -22,6 +22,7 @@ struct Layer {
 @group(1) @binding(0) var first: texture_2d<f32>;
 @group(1) @binding(1) var second: texture_2d<f32>;
 @group(1) @binding(2) var third: texture_2d<f32>;
+@group(1) @binding(3) var transparency: texture_2d<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
@@ -132,6 +133,10 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     let green = (yuv.x - kr * red - kb * blue) / (1.0 - kr - kb);
     var signal = clamp(vec3<f32>(red, green, blue), vec3<f32>(0.0), vec3<f32>(1.0));
     var opacity = layer.opacity;
+    let alpha = textureSample(transparency, linear_sampler, in.uv).r;
+    if (layer.key.z > 0.5) {
+        opacity = opacity * alpha;
+    }
     if (layer.key.x > 0.5) {
         opacity = opacity * (1.0 - screen_amount(signal));
         signal = without_spill(signal);

@@ -144,12 +144,17 @@ impl Painter {
             .iter()
             .map(|layer| match layer.source {
                 LayerSource::Media { .. } => None,
-                LayerSource::Title(title) => Some(self.text.title(title, self.size)),
+                LayerSource::Title(title) => {
+                    Some(self.text.title(title, timeline.text_style(), self.size))
+                }
                 LayerSource::Caption {
                     words,
                     style,
                     elapsed,
-                } => Some(self.text.caption(words, style, elapsed, self.size)),
+                } => {
+                    let design = (style, timeline.text_style());
+                    Some(self.text.caption(words, design, elapsed, self.size))
+                }
             })
             .collect();
         let drawings: Vec<_> = layers
@@ -229,6 +234,9 @@ fn planes(picture: &Picture, rotation_degrees: i32) -> Planes<'_> {
         size: (picture.width(), picture.height()),
         data: [0, 1, 2].map(|index| picture.plane(index)),
         strides: [0, 1, 2].map(|index| picture.stride(index)),
+        alpha: picture
+            .transparent
+            .then(|| (picture.plane(3), picture.stride(3))),
         depth: match picture.depth {
             Depth::Eight => SampleDepth::Eight,
             Depth::Ten => SampleDepth::Ten,

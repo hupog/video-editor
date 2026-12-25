@@ -388,6 +388,26 @@ pub struct TimelineDto {
     pub can_undo: bool,
     pub can_redo: bool,
     pub markers: Vec<MarkerDto>,
+    pub text_style: TextStyleDto,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TextStyleDto {
+    pub fill: [u8; 3],
+    pub accent: [u8; 3],
+    pub size: f32,
+    pub caption_height: f32,
+}
+
+impl Default for TextStyleDto {
+    fn default() -> Self {
+        Self {
+            fill: [255, 255, 255],
+            accent: [255, 213, 46],
+            size: 1.0,
+            caption_height: 0.74,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -483,6 +503,9 @@ pub enum TimelineCommandDto {
     SetCaptionLook {
         clip: Uuid,
         look: CaptionLook,
+    },
+    SetTextStyle {
+        style: TextStyleDto,
     },
     SetFormat {
         format: FormatDto,

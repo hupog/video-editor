@@ -1,14 +1,14 @@
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
-    MarkerDto, PreferenceDto, ServiceError, TimelineDto, TrackDto, TrackType, TransitionDto,
-    TransitionStyle, VolumeDto,
+    MarkerDto, PreferenceDto, ServiceError, TextStyleDto, TimelineDto, TrackDto, TrackType,
+    TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
     Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MediaError, MediaKind,
-    ModelChoice, Preference, ProjectId, StorageError, StyleId, TimeCode, TimeRange, Track,
-    TrackKind, Transform, TransitionKind,
+    ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode, TimeRange,
+    Track, TrackKind, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -300,6 +300,24 @@ fn track(track: &Track) -> TrackDto {
     }
 }
 
+const fn text_style(style: &TextStyle) -> TextStyleDto {
+    TextStyleDto {
+        fill: style.fill,
+        accent: style.accent,
+        size: style.size,
+        caption_height: style.caption_height,
+    }
+}
+
+pub(crate) const fn text_style_from(style: TextStyleDto) -> TextStyle {
+    TextStyle {
+        fill: style.fill,
+        accent: style.accent,
+        size: style.size,
+        caption_height: style.caption_height,
+    }
+}
+
 pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
     let timeline = history.timeline();
     TimelineDto {
@@ -311,6 +329,7 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
         tracks: timeline.tracks().iter().map(track).collect(),
         can_undo: history.can_undo(),
         can_redo: history.can_redo(),
+        text_style: text_style(timeline.text_style()),
         frame_ticks: timeline.canvas().frame_rate.frame_duration().ticks(),
         markers: timeline
             .markers()

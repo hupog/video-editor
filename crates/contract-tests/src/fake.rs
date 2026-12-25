@@ -4,7 +4,7 @@ use contracts::{
     ColorDto, EditorialProfileDto, EventEnvelope, EventStream, HabitDto, IntegrationEvent, JobId,
     JobKind, JobOutcome, JobService, JobState, JobStatusDto, LookDto, PreferenceDto,
     ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
+    TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -71,6 +71,7 @@ impl Default for FakeServices {
             can_redo: false,
             frame_ticks: TICKS_PER_SECOND / 30,
             markers: Vec::new(),
+            text_style: TextStyleDto::default(),
         };
         Self {
             project,
@@ -328,6 +329,10 @@ impl SettingsService for FakeServices {
 
     async fn ai_models(&self, _: AiConnectionDto) -> Result<Vec<String>> {
         Ok(vec!["demo".into()])
+    }
+
+    async fn save_brand(&self, _: TextStyleDto) -> Result<()> {
+        Ok(())
     }
 
     async fn preferences(&self) -> Result<Vec<PreferenceDto>> {

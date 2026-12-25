@@ -7,7 +7,7 @@ use crate::project::{
     StoredProject,
 };
 use crate::time::TimeCode;
-use crate::timeline::Timeline;
+use crate::timeline::{TextStyle, Timeline};
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -50,6 +50,8 @@ pub trait SettingsRepository: Send + Sync {
     fn save_ai_choices(&self, choices: &AiChoices) -> Result<(), StorageError>;
     fn preferences(&self) -> Result<Vec<Preference>, StorageError>;
     fn save_preferences(&self, preferences: &[Preference]) -> Result<(), StorageError>;
+    fn brand(&self) -> Result<Option<TextStyle>, StorageError>;
+    fn save_brand(&self, brand: &TextStyle) -> Result<(), StorageError>;
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>, StorageError>;
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
 }

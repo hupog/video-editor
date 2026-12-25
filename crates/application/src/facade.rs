@@ -10,8 +10,8 @@ use contracts::{
     EditorialProfileDto, EventEnvelope, EventStream, ExportDto, ExportService, HabitDto,
     IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
     PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService, ProjectSummary, Result,
-    SegmentDto, ServiceError, SettingsService, ThumbnailDto, TimelineCommandDto, TimelineDto,
-    TimelineService,
+    SegmentDto, ServiceError, SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto,
+    TimelineDto, TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
@@ -704,8 +704,15 @@ impl ProjectService for Core {
             id: ProjectId::generate(),
             name,
         };
+        let brand = self
+            .shared
+            .ports
+            .settings
+            .brand()
+            .map_err(mapping::storage("settings"))?;
         let timeline = Timeline::new(SequenceId::generate(), Canvas::VERTICAL)
-            .map_err(|error| mapping::internal(&error))?;
+            .map_err(|error| mapping::internal(&error))?
+            .with_text_style(brand.unwrap_or_default());
         self.shared
             .ports
             .projects
@@ -1082,6 +1089,14 @@ impl SettingsService for Core {
             .models(mapping::connection_from(connection))
             .await
             .map_err(|error| mapping::provider(&error))
+    }
+
+    async fn save_brand(&self, style: TextStyleDto) -> Result<()> {
+        self.shared
+            .ports
+            .settings
+            .save_brand(&mapping::text_style_from(style))
+            .map_err(mapping::storage("settings"))
     }
 
     async fn preferences(&self) -> Result<Vec<PreferenceDto>> {

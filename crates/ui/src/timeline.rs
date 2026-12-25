@@ -958,7 +958,7 @@ impl canvas::Program<Gesture> for Scene<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::{ColorDto, LookDto, VolumeDto};
+    use contracts::{ColorDto, LookDto, TextStyleDto, VolumeDto};
     use iced::Fill;
     use iced_test::simulator;
     use std::time::Instant;
@@ -1013,6 +1013,7 @@ mod tests {
             can_undo: false,
             can_redo: false,
             markers: Vec::new(),
+            text_style: TextStyleDto::default(),
         };
         let names = HashMap::from([(asset, "Entrevista.mp4".to_owned())]);
         let waveforms = HashMap::from([(asset, vec![120_u8; 60])]);

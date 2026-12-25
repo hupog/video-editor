@@ -126,3 +126,21 @@ pub(crate) fn chosen(theme: &Theme, status: button::Status) -> button::Style {
 pub(crate) fn toggle(active: bool) -> fn(&Theme, button::Status) -> button::Style {
     if active { chosen } else { quiet }
 }
+
+pub(crate) fn swatch([red, green, blue]: [u8; 3]) -> button::Style {
+    let brightness = u32::from(red) * 3 + u32::from(green) * 6 + u32::from(blue);
+    button::Style {
+        background: Some(Color::from_rgb8(red, green, blue).into()),
+        text_color: if brightness > 1300 {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        },
+        border: Border {
+            color: MUTED,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..button::Style::default()
+    }
+}

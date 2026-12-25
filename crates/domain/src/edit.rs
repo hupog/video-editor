@@ -1,8 +1,8 @@
 use crate::ids::{ClipId, LinkId, MarkerId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
-    AssetCatalog, Canvas, Clip, ColorAdjust, Content, Marker, Sound, Timeline, Title, Track,
-    TrackKind, TrackState, Transform, Transition, Violation, Word,
+    AssetCatalog, Canvas, Clip, ColorAdjust, Content, Marker, Sound, TextStyle, Timeline, Title,
+    Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,9 @@ pub enum EditCommand {
     SetCanvas {
         canvas: Canvas,
     },
+    SetTextStyle {
+        style: TextStyle,
+    },
     AddMarker {
         marker: Marker,
     },
@@ -235,6 +238,10 @@ impl Timeline {
                 ripple,
             } => self.set_speed(*clip, *speed, *ripple),
             EditCommand::ClearCaptions { start, end } => self.carve_captions(*start, *end, &[]),
+            EditCommand::SetTextStyle { style } => {
+                self.text_style = *style;
+                Ok(())
+            }
             EditCommand::SetCanvas { canvas } => {
                 self.canvas = *canvas;
                 Ok(())

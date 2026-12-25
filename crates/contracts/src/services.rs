@@ -3,7 +3,8 @@ use crate::events::EventEnvelope;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
     DownloadDto, EditorialProfileDto, ExportDto, HabitDto, JobId, JobStatusDto, PlaybackStateDto,
-    PreferenceDto, ProjectSummary, SetupDto, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    PreferenceDto, ProjectSummary, SetupDto, TextStyleDto, ThumbnailDto, TimelineCommandDto,
+    TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -85,6 +86,7 @@ pub trait SettingsService: Send + Sync {
     async fn ai_settings(&self) -> Result<AiSettingsDto>;
     async fn save_ai_settings(&self, settings: AiSettingsDto) -> Result<()>;
     async fn ai_models(&self, connection: AiConnectionDto) -> Result<Vec<String>>;
+    async fn save_brand(&self, style: TextStyleDto) -> Result<()>;
     async fn preferences(&self) -> Result<Vec<PreferenceDto>>;
     async fn use_preference(&self, habit: HabitDto) -> Result<()>;
     async fn forget_preference(&self, habit: HabitDto) -> Result<()>;

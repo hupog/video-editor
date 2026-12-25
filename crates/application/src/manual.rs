@@ -105,6 +105,9 @@ pub(crate) fn commands(
             track: find(timeline, clip)?.0.id,
             style: mapping::caption_style(look),
         },
+        TimelineCommandDto::SetTextStyle { style } => EditCommand::SetTextStyle {
+            style: mapping::text_style_from(style),
+        },
         TimelineCommandDto::SetFormat { format } => {
             return Ok(change_format(timeline, assets, format));
         }

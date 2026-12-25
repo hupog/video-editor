@@ -7,7 +7,7 @@ use contracts::{
     BriefDto, CaptionLook, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream,
     ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState,
     KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode, PlaybackService,
-    ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
+    ProjectService, ServiceError, SettingsService, TextStyleDto, TimelineCommandDto, TimelineDto,
     TimelineService, TrackType, TrimStyle, VolumeDto,
 };
 use domain::{
@@ -1130,4 +1130,24 @@ async fn five_exports_with_the_same_correction_teach_the_next_draft() {
         block,
     ];
     assert_eq!(styles, expected);
+}
+
+#[tokio::test]
+async fn a_saved_design_is_used_by_new_projects_and_can_be_undone() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let style = TextStyleDto {
+        accent: [240, 66, 82],
+        size: 1.3,
+        ..TextStyleDto::default()
+    };
+    let change = |style| vec![TimelineCommandDto::SetTextStyle { style }];
+    let edited = core.apply(project, 0, change(style)).await.unwrap();
+    assert_eq!(edited.text_style, style);
+    let huge = TextStyleDto { size: 9.0, ..style };
+    assert!(core.apply(project, 1, change(huge)).await.is_err());
+    core.save_brand(style).await.unwrap();
+    let new = core.create("Otro".into()).await.unwrap().id;
+    assert_eq!(core.snapshot(new).await.unwrap().text_style, style);
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.text_style, TextStyleDto::default());
 }

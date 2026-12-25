@@ -47,6 +47,7 @@ impl Source {
                 size: (64, 64),
                 data: [&self.planes[0], &self.planes[1], &self.planes[2]],
                 strides: [SOURCE, SOURCE / 2, SOURCE / 2].map(|stride| stride * self.bytes),
+                alpha: None,
                 depth: if self.bytes == 2 {
                     SampleDepth::Ten
                 } else {

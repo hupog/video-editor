@@ -3,7 +3,8 @@ use crate::style;
 use crate::texts::Language;
 use contracts::{
     CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
-    TICKS_PER_SECOND, TimelineCommandDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TrackType, TransitionDto,
+    TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Fill};
@@ -29,6 +30,8 @@ pub(crate) enum Property {
     Highlights,
     Vignette,
     KeyStrength,
+    TextSize,
+    CaptionHeight,
 }
 
 #[derive(Clone, Debug)]
@@ -45,11 +48,23 @@ pub(crate) struct Inspected {
     volume: VolumeDto,
     speed: f32,
     transition: Option<TransitionDto>,
+    text_style: TextStyleDto,
 }
 
 fn seconds(ticks: i64) -> f32 {
     crate::timeline::seconds(ticks)
 }
+
+const SWATCHES: [[u8; 3]; 8] = [
+    [255, 255, 255],
+    [20, 20, 24],
+    [255, 213, 46],
+    [255, 122, 48],
+    [240, 66, 82],
+    [120, 220, 130],
+    [72, 156, 255],
+    [178, 120, 255],
+];
 
 const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
     Some(match property {
@@ -63,10 +78,11 @@ const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
 }
 
 impl Inspected {
-    pub(crate) fn new(track: TrackType, clip: &ClipDto, frame_ticks: i64) -> Self {
+    pub(crate) fn new(track: TrackType, clip: &ClipDto, timeline: &TimelineDto) -> Self {
         Self {
             source: clip.clone(),
-            frame_ticks,
+            frame_ticks: timeline.frame_ticks,
+            text_style: timeline.text_style,
             dragged: None,
             clip: clip.id,
             track,
@@ -140,6 +156,8 @@ impl Inspected {
             Property::Shadows => self.color.shadows = value / 100.0,
             Property::Highlights => self.color.highlights = value / 100.0,
             Property::Vignette => self.color.vignette = value / 100.0,
+            Property::TextSize => self.text_style.size = value / 100.0,
+            Property::CaptionHeight => self.text_style.caption_height = 1.0 - value / 100.0,
             Property::KeyStrength => self.color.key_strength = value / 100.0,
         }
     }
@@ -159,6 +177,9 @@ impl Inspected {
             | Property::Opacity => TimelineCommandDto::SetLook {
                 clip,
                 look: self.look,
+            },
+            Property::TextSize | Property::CaptionHeight => TimelineCommandDto::SetTextStyle {
+                style: self.text_style,
             },
             Property::Speed => TimelineCommandDto::SetSpeed {
                 clip,
@@ -196,6 +217,9 @@ impl Inspected {
         }
         if let ClipKind::Caption { style, .. } = &self.source.kind {
             content = content.push(self.caption_look(language, *style));
+        }
+        if self.text.is_some() {
+            content = content.push(self.design(language));
         }
         let sound = self.is_media && self.track == TrackType::Audio;
         if self.track == TrackType::Video {
@@ -371,6 +395,72 @@ impl Inspected {
                 keyframe: KeyframeDto { curve, ..*keyframe },
             })
             .collect()
+    }
+
+    fn design(&self, language: Language) -> Element<'_, Message> {
+        let style = self.text_style;
+        let swatches =
+            |label: &'static str, current: [u8; 3], change: fn(&mut TextStyleDto, [u8; 3])| {
+                let colors = SWATCHES.into_iter().fold(row![], |row, color| {
+                    let mut next = style;
+                    change(&mut next, color);
+                    row.push(
+                        button(text(if color == current { "✓" } else { " " }).size(11))
+                            .width(24)
+                            .height(24)
+                            .padding([4, 6])
+                            .style(move |_, _| style::swatch(color))
+                            .on_press(Message::Edit(TimelineCommandDto::SetTextStyle {
+                                style: next,
+                            })),
+                    )
+                });
+                row![text(label).size(12).width(76), colors.spacing(4)]
+                    .spacing(8)
+                    .align_y(Center)
+            };
+        column![
+            heading(language.pick("Diseño de todos los textos", "Design of every text")),
+            swatches(
+                language.pick("Color", "Color"),
+                style.fill,
+                |style, color| style.fill = color
+            ),
+            swatches(
+                language.pick("Destacado", "Highlight"),
+                style.accent,
+                |style, color| style.accent = color
+            ),
+            control(
+                language.pick("Tamaño", "Size"),
+                Property::TextSize,
+                40.0..=250.0,
+                style.size * 100.0,
+                5.0
+            ),
+            control(
+                language.pick("Altura subt.", "Caption height"),
+                Property::CaptionHeight,
+                5.0..=95.0,
+                (1.0 - style.caption_height) * 100.0,
+                1.0
+            ),
+            button(
+                text(language.pick(
+                    "Usar este diseño en los vídeos nuevos",
+                    "Use this design in new videos",
+                ))
+                .size(12)
+            )
+            .style(style::quiet)
+            .on_press(Message::SaveBrand),
+        ]
+        .spacing(6)
+        .into()
+    }
+
+    pub(crate) const fn text_style(&self) -> TextStyleDto {
+        self.text_style
     }
 
     fn caption_look(&self, language: Language, current: CaptionLook) -> Element<'_, Message> {
@@ -647,7 +737,20 @@ mod tests {
             transition: None,
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
         };
-        Inspected::new(TrackType::Video, &clip, FRAME)
+        let timeline = TimelineDto {
+            project_id: Uuid::now_v7(),
+            revision: 1,
+            width: 1080,
+            height: 1920,
+            frame_ticks: FRAME,
+            duration_ticks: 20 * TICKS_PER_SECOND,
+            tracks: Vec::new(),
+            can_undo: false,
+            can_redo: false,
+            markers: Vec::new(),
+            text_style: TextStyleDto::default(),
+        };
+        Inspected::new(TrackType::Video, &clip, &timeline)
     }
 
     fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {

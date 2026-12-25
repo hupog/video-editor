@@ -410,6 +410,34 @@ pub enum Violation {
     Duplicate(uuid::Uuid),
     #[error("the canvas must have an even, non-zero size of at most 8192 pixels")]
     InvalidCanvas,
+    #[error("the text style has an invalid value")]
+    InvalidTextStyle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct TextStyle {
+    pub fill: [u8; 3],
+    pub accent: [u8; 3],
+    pub size: f32,
+    pub caption_height: f32,
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        Self {
+            fill: [255, 255, 255],
+            accent: [255, 213, 46],
+            size: 1.0,
+            caption_height: 0.74,
+        }
+    }
+}
+
+impl TextStyle {
+    fn is_valid(&self) -> bool {
+        (0.4..=2.5).contains(&self.size) && (0.05..=0.95).contains(&self.caption_height)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -419,6 +447,7 @@ pub struct Timeline {
     pub(crate) canvas: Canvas,
     pub(crate) tracks: Vec<Track>,
     pub(crate) markers: Vec<Marker>,
+    pub(crate) text_style: TextStyle,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -428,6 +457,8 @@ struct RawTimeline {
     tracks: Vec<Track>,
     #[serde(default)]
     markers: Vec<Marker>,
+    #[serde(default)]
+    text_style: TextStyle,
 }
 
 impl TryFrom<RawTimeline> for Timeline {
@@ -439,6 +470,7 @@ impl TryFrom<RawTimeline> for Timeline {
             canvas: raw.canvas,
             tracks: raw.tracks,
             markers: raw.markers,
+            text_style: raw.text_style,
         };
         timeline.normalize();
         timeline.validate_structure()?;
@@ -453,6 +485,7 @@ impl Timeline {
             canvas,
             tracks: Vec::new(),
             markers: Vec::new(),
+            text_style: TextStyle::default(),
         };
         timeline.validate_structure()?;
         Ok(timeline)
@@ -468,6 +501,19 @@ impl Timeline {
 
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    pub const fn text_style(&self) -> &TextStyle {
+        &self.text_style
+    }
+
+    #[must_use]
+    pub fn with_text_style(self, text_style: TextStyle) -> Self {
+        if text_style.is_valid() {
+            Self { text_style, ..self }
+        } else {
+            self
+        }
     }
 
     pub fn markers(&self) -> &[Marker] {
@@ -536,6 +582,9 @@ impl Timeline {
         let valid_side = |side: u32| (2..=8192).contains(&side) && side.is_multiple_of(2);
         if !valid_side(width) || !valid_side(height) {
             return Err(Violation::InvalidCanvas);
+        }
+        if !self.text_style.is_valid() {
+            return Err(Violation::InvalidTextStyle);
         }
         let mut seen = HashSet::new();
         for track in &self.tracks {

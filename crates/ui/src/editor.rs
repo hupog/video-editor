@@ -47,6 +47,8 @@ pub(crate) enum Message {
     Adjusted(Property),
     CurveChosen(Curve),
     FollowFace(Uuid),
+    SaveBrand,
+    BrandSaved(Result<()>),
     JumpedTo(i64),
     TextTyped(String),
     TextAccepted,
@@ -577,11 +579,14 @@ impl Editor {
     }
 
     fn inspect(&mut self) {
-        let frame = self.timeline.as_ref().map_or(0, |found| found.frame_ticks);
+        let Some(timeline) = self.timeline.clone() else {
+            self.inspected = None;
+            return;
+        };
         let chosen: Vec<_> = self
             .clips()
             .filter(|(_, clip)| self.selection.contains(&clip.id))
-            .map(|(track, clip)| Inspected::new(track.kind, clip, frame))
+            .map(|(track, clip)| Inspected::new(track.kind, clip, &timeline))
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
             Ok([only]) => Some(only),
@@ -643,39 +648,8 @@ impl Editor {
         self.notice = Some(language.error(error));
     }
 
-    pub(crate) fn update(&mut self, message: Message, language: Language) -> Task<Message> {
+    fn inspecting(&mut self, message: Message, language: Language) -> Task<Message> {
         match message {
-            Message::Loaded(Ok(timeline)) => return self.show(timeline),
-            Message::Applied(result) => return self.applied(result, language),
-            Message::Loaded(Err(error)) | Message::Copied(_, Err(error)) => {
-                self.fail(&error, language);
-            }
-            Message::Copied(afterwards, Ok(content)) => return self.copied(afterwards, content),
-            Message::MenuClosed => self.menu = None,
-            Message::Chosen(choice) => return self.chosen(choice, language),
-            Message::TimelineScrolled(offset) => self.lanes_offset = offset,
-            Message::AssetsLoaded(Ok(assets)) => {
-                self.names = assets
-                    .iter()
-                    .map(|asset| (asset.id, file_name(&asset.path)))
-                    .collect();
-                self.assets = assets;
-                self.cache.clear();
-                return Task::batch([self.load_pictures(), self.load_waveforms()]);
-            }
-            Message::AssetsLoaded(Err(error)) => self.fail(&error, language),
-            Message::Thumbnail(asset, at, Ok(image)) => {
-                let handle = Handle::from_rgba(image.width, image.height, image.rgba);
-                self.thumbnails.insert((asset, at), handle);
-                self.cache.clear();
-            }
-            Message::Waveform(asset, Ok(peaks)) => {
-                self.waveforms.insert(asset, peaks);
-                self.cache.clear();
-            }
-            Message::Gesture(gesture) => return self.gesture(gesture, language),
-            Message::Shortcut(shortcut) => return self.shortcut(shortcut),
-            Message::Edit(command) => return self.apply(vec![command]),
             Message::Adjusting(property, value) => {
                 if let Some(inspected) = &mut self.inspected {
                     inspected.set(property, value);
@@ -703,7 +677,71 @@ impl Editor {
                 self.notice = Some(searching.into());
                 return self.change(Change::FollowFace(clip));
             }
+            Message::SaveBrand => {
+                let Some(style) = self.inspected.as_ref().map(Inspected::text_style) else {
+                    return Task::none();
+                };
+                let services = Arc::clone(&self.services);
+                return Task::perform(
+                    async move { services.save_brand(style).await },
+                    Message::BrandSaved,
+                );
+            }
+            Message::BrandSaved(Ok(())) => {
+                let saved = language.pick(
+                    "Los vídeos nuevos empezarán con este diseño.",
+                    "New videos will start with this design.",
+                );
+                self.notice = Some(saved.into());
+            }
             Message::JumpedTo(at) => self.seek_program(at),
+            _ => {}
+        }
+        Task::none()
+    }
+
+    pub(crate) fn update(&mut self, message: Message, language: Language) -> Task<Message> {
+        match message {
+            Message::Loaded(Ok(timeline)) => return self.show(timeline),
+            Message::Applied(result) => return self.applied(result, language),
+            Message::Loaded(Err(error))
+            | Message::Copied(_, Err(error))
+            | Message::AssetsLoaded(Err(error))
+            | Message::BrandSaved(Err(error)) => {
+                self.fail(&error, language);
+            }
+            Message::Copied(afterwards, Ok(content)) => return self.copied(afterwards, content),
+            Message::MenuClosed => self.menu = None,
+            Message::Chosen(choice) => return self.chosen(choice, language),
+            Message::TimelineScrolled(offset) => self.lanes_offset = offset,
+            Message::AssetsLoaded(Ok(assets)) => {
+                self.names = assets
+                    .iter()
+                    .map(|asset| (asset.id, file_name(&asset.path)))
+                    .collect();
+                self.assets = assets;
+                self.cache.clear();
+                return Task::batch([self.load_pictures(), self.load_waveforms()]);
+            }
+            Message::Thumbnail(asset, at, Ok(image)) => {
+                let handle = Handle::from_rgba(image.width, image.height, image.rgba);
+                self.thumbnails.insert((asset, at), handle);
+                self.cache.clear();
+            }
+            Message::Waveform(asset, Ok(peaks)) => {
+                self.waveforms.insert(asset, peaks);
+                self.cache.clear();
+            }
+            Message::Gesture(gesture) => return self.gesture(gesture, language),
+            Message::Shortcut(shortcut) => return self.shortcut(shortcut),
+            Message::Edit(command) => return self.apply(vec![command]),
+            Message::Adjusting(..)
+            | Message::Adjusted(_)
+            | Message::CurveChosen(_)
+            | Message::FollowFace(_)
+            | Message::SaveBrand
+            | Message::BrandSaved(Ok(()))
+            | Message::JumpedTo(_) => return self.inspecting(message, language),
             Message::TextTyped(value) => {
                 if let Some(inspected) = &mut self.inspected {
                     inspected.text = Some(value);

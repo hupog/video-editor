@@ -36,6 +36,7 @@ pub struct Planes<'a> {
     pub size: (u32, u32),
     pub data: [&'a [u8]; 3],
     pub strides: [usize; 3],
+    pub alpha: Option<(&'a [u8], usize)>,
     pub depth: SampleDepth,
     pub matrix: Matrix,
     pub transfer: TransferCurve,
@@ -94,6 +95,7 @@ struct Uniforms {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Shape {
     size: (u32, u32),
+    transparent: bool,
     format: wgpu::TextureFormat,
 }
 
@@ -157,6 +159,7 @@ impl Compositor {
             device,
             Shape {
                 size,
+                transparent: false,
                 format: COMPOSED,
             },
             target | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -184,7 +187,11 @@ impl Compositor {
         .map(|(size, format)| {
             texture(
                 device,
-                Shape { size, format },
+                Shape {
+                    size,
+                    transparent: false,
+                    format,
+                },
                 target | wgpu::TextureUsages::COPY_SRC,
             )
         });
@@ -328,11 +335,18 @@ impl Compositor {
                     SampleDepth::Ten => wgpu::TextureFormat::R16Float,
                 };
                 let size = planes.size;
-                (Shape { size, format }, Some(planes.version))
+                let transparent = planes.alpha.is_some();
+                let shape = Shape {
+                    size,
+                    transparent,
+                    format,
+                };
+                (shape, Some(planes.version))
             }
             Pixels::Text(image) => (
                 Shape {
                     size: (image.width, image.height),
+                    transparent: false,
                     format: wgpu::TextureFormat::Rgba8Unorm,
                 },
                 None,
@@ -361,11 +375,9 @@ impl Compositor {
                 image.width as usize * 4,
             ),
             Pixels::Video(planes) => {
-                for ((texture, data), stride) in uploaded
-                    .textures
-                    .iter()
-                    .zip(planes.data)
-                    .zip(planes.strides)
+                let layers = planes.data.into_iter().zip(planes.strides);
+                for (texture, (data, stride)) in
+                    uploaded.textures.iter().zip(layers.chain(planes.alpha))
                 {
                     match planes.depth {
                         SampleDepth::Eight => write(&self.gpu.queue, texture, data, stride),
@@ -384,7 +396,9 @@ impl Compositor {
             vec![shape.size]
         } else {
             let half = (width.div_ceil(2), height.div_ceil(2));
-            vec![shape.size, half, half]
+            let mut sizes = vec![shape.size, half, half];
+            sizes.extend(shape.transparent.then_some(shape.size));
+            sizes
         };
         let textures: Vec<_> = sizes
             .into_iter()
@@ -397,7 +411,7 @@ impl Compositor {
             })
             .collect();
         let views: Vec<_> = textures.iter().map(view).collect();
-        let entries: Vec<_> = (0..3)
+        let entries: Vec<_> = (0..4)
             .map(|binding| wgpu::BindGroupEntry {
                 binding,
                 resource: wgpu::BindingResource::TextureView(
@@ -514,7 +528,7 @@ fn uniform_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let entries = [0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
+    let entries = [0, 1, 2, 3].map(|binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
@@ -648,6 +662,7 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
                 Matrix::Bt709 => (0.2126, 0.0722),
                 Matrix::Bt2020 => (0.2627, 0.0593),
             };
+            result.key[2] = f32::from(u8::from(planes.alpha.is_some()));
             result.transfer = match planes.transfer {
                 TransferCurve::Sdr => 0.0,
                 TransferCurve::Hlg => 1.0,

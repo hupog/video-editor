@@ -1,14 +1,12 @@
 use cosmic_text::{
     Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
 };
-use domain::{StyleId, TimeCode, Title, Word};
-use std::collections::HashMap;
+use domain::{StyleId, TextStyle, TimeCode, Title, Word};
 use std::sync::Arc;
 
 const MAX_ROWS: usize = 8192;
 const FONT: &[u8] = include_bytes!("../fonts/Poppins-Bold.ttf");
-const WHITE: Color = Color::rgb(255, 255, 255);
-const ACCENT: Color = Color::rgb(255, 213, 46);
+const SINGLE_WORD_RAISE: f32 = 0.04;
 const CACHED: usize = 64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,27 +25,33 @@ enum Look {
 }
 
 impl Look {
-    const fn size_and_position(self) -> (f32, f32) {
-        match self {
+    fn size_and_position(self, style: &TextStyle) -> (f32, f32) {
+        let (size, position) = match self {
             Self::Title => (0.085, 0.17),
-            Self::Block => (0.068, 0.74),
-            Self::SingleWord => (0.11, 0.70),
-        }
+            Self::Block => (0.068, style.caption_height),
+            Self::SingleWord => (0.11, style.caption_height - SINGLE_WORD_RAISE),
+        };
+        (size * style.size, position)
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq)]
 struct Request {
     words: Vec<String>,
     highlighted: Option<usize>,
     look: Look,
     canvas: (u32, u32),
+    style: TextStyle,
+}
+
+const fn color([red, green, blue]: [u8; 3]) -> Color {
+    Color::rgb(red, green, blue)
 }
 
 pub struct TextEngine {
     fonts: FontSystem,
     glyphs: SwashCache,
-    images: HashMap<Request, Arc<TextImage>>,
+    images: Vec<(Request, Arc<TextImage>)>,
 }
 
 impl Default for TextEngine {
@@ -57,25 +61,31 @@ impl Default for TextEngine {
         Self {
             fonts,
             glyphs: SwashCache::new(),
-            images: HashMap::new(),
+            images: Vec::new(),
         }
     }
 }
 
 impl TextEngine {
-    pub fn title(&mut self, title: &Title, canvas: (u32, u32)) -> Arc<TextImage> {
+    pub fn title(
+        &mut self,
+        title: &Title,
+        style: &TextStyle,
+        canvas: (u32, u32),
+    ) -> Arc<TextImage> {
         self.image(Request {
             words: vec![title.text.clone()],
             highlighted: None,
             look: Look::Title,
             canvas,
+            style: *style,
         })
     }
 
     pub fn caption(
         &mut self,
         words: &[Word],
-        style: &StyleId,
+        (style, design): (&StyleId, &TextStyle),
         elapsed: TimeCode,
         canvas: (u32, u32),
     ) -> Arc<TextImage> {
@@ -101,18 +111,20 @@ impl TextEngine {
             highlighted,
             look,
             canvas,
+            style: *design,
         })
     }
 
     fn image(&mut self, request: Request) -> Arc<TextImage> {
-        if let Some(image) = self.images.get(&request) {
+        let known = self.images.iter().find(|(known, _)| *known == request);
+        if let Some((_, image)) = known {
             return Arc::clone(image);
         }
         if self.images.len() >= CACHED {
             self.images.clear();
         }
         let image = Arc::new(self.rasterize(&request));
-        self.images.insert(request, Arc::clone(&image));
+        self.images.push((request, Arc::clone(&image)));
         image
     }
 
@@ -124,7 +136,7 @@ impl TextEngine {
         reason = "canvas sizes are small positive integers"
     )]
     fn rasterize(&mut self, request: &Request) -> TextImage {
-        let (size, position) = request.look.size_and_position();
+        let (size, position) = request.look.size_and_position(&request.style);
         let short_side = request.canvas.0.min(request.canvas.1) as f32;
         let size = short_side * size;
         let outline = (size * 0.09).ceil() as usize;
@@ -134,14 +146,14 @@ impl TextEngine {
         let base = Attrs::new()
             .family(Family::Name("Poppins"))
             .weight(Weight::BOLD)
-            .color(WHITE);
+            .color(color(request.style.fill));
         let spans: Vec<(String, Attrs<'_>)> = request
             .words
             .iter()
             .enumerate()
             .map(|(index, word)| {
                 let attributes = if request.highlighted == Some(index) {
-                    base.clone().color(ACCENT)
+                    base.clone().color(color(request.style.accent))
                 } else {
                     base.clone()
                 };
@@ -169,7 +181,7 @@ impl TextEngine {
         buffer.draw(
             &mut self.fonts,
             &mut self.glyphs,
-            WHITE,
+            color(request.style.fill),
             |x, y, _, _, color| {
                 let column = usize::try_from(x + outline as i32);
                 let row = usize::try_from(y + outline as i32);
@@ -260,7 +272,12 @@ mod tests {
     fn captions_have_a_white_fill_and_a_dark_outline() {
         let mut engine = TextEngine::default();
         let style = StyleId::new("block");
-        let image = engine.caption(&words(), &style, TimeCode::ZERO, CANVAS);
+        let image = engine.caption(
+            &words(),
+            (&style, &TextStyle::default()),
+            TimeCode::ZERO,
+            CANVAS,
+        );
         assert!(count(&image, |pixel| *pixel == [255; 4]) > 500);
         assert!(count(&image, |pixel| *pixel == [0, 0, 0, 255]) > 500);
         assert!(count(&image, |pixel| pixel[3] == 0) > 500);
@@ -271,14 +288,19 @@ mod tests {
         let mut engine = TextEngine::default();
         let style = StyleId::new("karaoke");
         let at = |engine: &mut TextEngine, millis| {
-            engine.caption(&words(), &style, TimeCode::from_millis(millis), CANVAS)
+            engine.caption(
+                &words(),
+                (&style, &TextStyle::default()),
+                TimeCode::from_millis(millis),
+                CANVAS,
+            )
         };
         let first = at(&mut engine, 100);
         let same = at(&mut engine, 300);
         let second = at(&mut engine, 700);
         assert!(Arc::ptr_eq(&first, &same));
         assert_ne!(first.pixels, second.pixels);
-        assert!(count(&first, |pixel| *pixel == ACCENT.as_rgba()) > 100);
+        assert!(count(&first, |pixel| *pixel == [255, 213, 46, 255]) > 100);
     }
 
     #[test]
@@ -288,8 +310,12 @@ mod tests {
             text: text.into(),
             style: StyleId::new("title"),
         };
-        let short = engine.title(&title("Hola"), CANVAS);
-        let long = engine.title(&title("Tres formas de cerrar el mes sin errores"), CANVAS);
+        let short = engine.title(&title("Hola"), &TextStyle::default(), CANVAS);
+        let long = engine.title(
+            &title("Tres formas de cerrar el mes sin errores"),
+            &TextStyle::default(),
+            CANVAS,
+        );
         assert!(long.height > short.height && long.width <= CANVAS.0);
     }
 }

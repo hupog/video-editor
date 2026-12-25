@@ -1,6 +1,8 @@
 use crate::edit::{EditCommand, EditError, apply};
 use crate::ids::{ClipId, SequenceId, TrackId};
-use crate::timeline::{AssetCatalog, Canvas, Clip, Marker, Timeline, Track, TrackKind, TrackState};
+use crate::timeline::{
+    AssetCatalog, Canvas, Clip, Marker, TextStyle, Timeline, Track, TrackKind, TrackState,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,6 +34,8 @@ struct Header {
     canvas: Canvas,
     tracks: Vec<TrackHeader>,
     markers: Vec<Marker>,
+    #[serde(default)]
+    text_style: TextStyle,
 }
 
 impl Header {
@@ -50,6 +54,7 @@ impl Header {
                 })
                 .collect(),
             markers: timeline.markers.clone(),
+            text_style: timeline.text_style,
         }
     }
 }
@@ -110,6 +115,7 @@ impl Delta {
             id: header.id,
             canvas: header.canvas,
             markers: header.markers,
+            text_style: header.text_style,
             tracks: header
                 .tracks
                 .into_iter()

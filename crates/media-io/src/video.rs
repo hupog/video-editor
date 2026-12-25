@@ -50,6 +50,7 @@ pub struct Picture {
     pub matrix: ColorMatrix,
     pub transfer: Transfer,
     pub full_range: bool,
+    pub transparent: bool,
 }
 
 impl Picture {
@@ -225,7 +226,13 @@ impl VideoReader {
         let matrix = matrix_of(&frame);
         let transfer = transfer_of(frame.color_transfer_characteristic());
         let source = frame.format();
-        let full_range = frame.color_range() == color::Range::JPEG || source == Pixel::YUVJ420P;
+        let from_rgb = frame.color_space() == color::Space::RGB;
+        let full_range =
+            !from_rgb && frame.color_range() == color::Range::JPEG || source == Pixel::YUVJ420P;
+        let transparent = source == Pixel::PAL8
+            || source
+                .descriptor()
+                .is_some_and(|format| matches!(format.nb_components(), 2 | 4));
         let depth = match source {
             Pixel::YUV420P | Pixel::YUVJ420P => Depth::Eight,
             Pixel::YUV420P10LE => Depth::Ten,
@@ -240,7 +247,7 @@ impl VideoReader {
         let frame = if native && fits {
             frame
         } else {
-            convert(&frame, depth)?
+            convert(&frame, depth, transparent)?
         };
         Ok(Picture {
             time: to_time(timestamp, self.base) - self.origin,
@@ -249,12 +256,19 @@ impl VideoReader {
             matrix,
             transfer,
             full_range,
+            transparent,
         })
     }
 }
 
-fn convert(frame: &ffmpeg::frame::Video, depth: Depth) -> Result<ffmpeg::frame::Video, MediaError> {
+fn convert(
+    frame: &ffmpeg::frame::Video,
+    depth: Depth,
+    transparent: bool,
+) -> Result<ffmpeg::frame::Video, MediaError> {
     let target = match depth {
+        Depth::Eight if transparent => Pixel::YUVA420P,
+        Depth::Ten if transparent => Pixel::YUVA420P10LE,
         Depth::Eight => Pixel::YUV420P,
         Depth::Ten => Pixel::YUV420P10LE,
     };

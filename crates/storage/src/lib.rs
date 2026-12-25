@@ -1,7 +1,7 @@
 use domain::{
     AiChoices, Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange,
     Origin, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
-    StorageError, StoredProject, Timeline,
+    StorageError, StoredProject, TextStyle, Timeline,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -178,6 +178,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_preferences(&self, preferences: &[Preference]) -> Result<()> {
         self.write_setting("preferences", &preferences)
+    }
+
+    fn brand(&self) -> Result<Option<TextStyle>> {
+        self.read_setting("brand")
+    }
+
+    fn save_brand(&self, brand: &TextStyle) -> Result<()> {
+        self.write_setting("brand", brand)
     }
 
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>> {
