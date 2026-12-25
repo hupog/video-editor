@@ -363,11 +363,46 @@ impl Clip {
                 words.retain(|word| word.end > word.start);
             }
         }
-        let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
-        for property in self.transform.properties_mut().into_iter().chain(masked) {
+        for property in self.animated_mut() {
             property.shift(-delta);
         }
-        self.sound.gain_db.shift(-delta);
+    }
+
+    fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
+        let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
+        let look = self.transform.properties_mut().into_iter().chain(masked);
+        look.chain([&mut self.sound.gain_db])
+    }
+
+    pub(crate) fn change_speed(&mut self, to: Speed) -> bool {
+        let Content::Asset { speed, .. } = &mut self.content else {
+            return false;
+        };
+        let before = self.duration;
+        self.duration = to.source_to_timeline(speed.timeline_to_source(before));
+        *speed = to;
+        let after = self.duration;
+        for property in self.animated_mut() {
+            property.rescale(after, before);
+        }
+        true
+    }
+
+    pub(crate) fn slip(&mut self, delta: TimeCode) -> bool {
+        let Content::Asset {
+            source_start,
+            speed,
+            ..
+        } = &mut self.content
+        else {
+            return false;
+        };
+        *source_start += delta;
+        let shown = speed.source_to_timeline(delta);
+        for property in self.mask.iter_mut().flat_map(Mask::properties_mut) {
+            property.shift(-shown);
+        }
+        true
     }
 
     pub(crate) fn trim_end(&mut self, delta: TimeCode) {

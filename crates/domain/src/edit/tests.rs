@@ -2,7 +2,7 @@ use super::*;
 use crate::animated::{Animated, Easing, Keyframe};
 use crate::history::{History, Revision};
 use crate::ids::{AssetId, SequenceId};
-use crate::timeline::AssetFacts;
+use crate::timeline::{AssetFacts, MaskShape};
 use proptest::prelude::*;
 use uuid::Uuid;
 
@@ -640,4 +640,63 @@ fn an_old_fixed_mask_still_loads_and_a_moving_one_is_cut_with_its_clip() {
     assert_eq!(read, after);
     let outside = Animated::Keyframes(vec![keyframe(0, 5.0)]);
     assert!(apply(&sample(), &[masked(outside)], &assets()).is_err());
+}
+
+#[test]
+fn a_moving_mask_stays_on_its_picture_when_the_speed_or_the_source_changes() {
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let clip = clip_id(0);
+    let mask = Mask {
+        shape: MaskShape::Ellipse,
+        x: Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 0.8)]),
+        y: Animated::Fixed(0.5),
+        width: Animated::Fixed(0.2),
+        height: Animated::Fixed(0.2),
+        feather: 0.1,
+        inverted: false,
+    };
+    let set_mask = EditCommand::SetMask {
+        clip,
+        mask: Some(mask),
+    };
+    let before = apply(&sample(), &[set_mask], &assets()).unwrap();
+    let shown_at = |timeline: &Timeline, source: TimeCode| {
+        let found = &timeline.tracks()[0].clips[0];
+        let Content::Asset {
+            source_start,
+            speed,
+            ..
+        } = found.content
+        else {
+            panic!("the clip plays media");
+        };
+        let elapsed = speed.source_to_timeline(source - source_start);
+        found.mask.as_ref().unwrap().x.sample(elapsed)
+    };
+    let start = before.tracks()[0].clips[0].source_range().unwrap().start();
+    let faster = EditCommand::SetSpeed {
+        clip,
+        speed: Speed::new(2, 1).unwrap(),
+        ripple: false,
+    };
+    let slipped = EditCommand::Slip {
+        clip,
+        delta: seconds(1),
+    };
+    for commands in [
+        vec![faster.clone()],
+        vec![slipped.clone()],
+        vec![faster, slipped],
+    ] {
+        let after = apply(&before, &commands, &assets()).unwrap();
+        for millis in [1500, 2000, 2500] {
+            let source = start + TimeCode::from_millis(millis);
+            let (expected, shown) = (shown_at(&before, source), shown_at(&after, source));
+            assert!((expected - shown).abs() < 1e-4, "{shown} {commands:?}");
+        }
+    }
 }

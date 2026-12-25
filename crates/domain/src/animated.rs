@@ -101,6 +101,15 @@ impl Animated {
             }
     }
 
+    pub(crate) fn rescale(&mut self, new: TimeCode, old: TimeCode) {
+        if let Self::Keyframes(frames) = self {
+            for frame in frames.iter_mut() {
+                frame.at = frame.at.scaled(new.ticks(), old.ticks());
+            }
+            frames.dedup_by_key(|frame| frame.at);
+        }
+    }
+
     pub(crate) fn shift(&mut self, delta: TimeCode) {
         if let Self::Keyframes(frames) = self {
             for frame in frames {
