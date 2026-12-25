@@ -14,6 +14,7 @@ use domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::RangeInclusive;
 use uuid::Uuid;
 
 pub(crate) type Transcripts = HashMap<AssetId, Transcript>;
@@ -22,6 +23,7 @@ const PERCENT: u32 = 100;
 const CROPPED: f32 = 1.3;
 const FACE_STEP: TimeCode = TimeCode::from_millis(125);
 const FACE_LIMIT: i64 = 600;
+const USUAL_RATES: RangeInclusive<u32> = 1..=240;
 const STILL: TimeCode = TimeCode::from_millis(5000);
 
 fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
@@ -340,7 +342,11 @@ pub(crate) fn source_timeline(asset: &Asset, largest: u32) -> Result<Timeline> {
         Canvas {
             width: scaled(width),
             height: scaled(height),
-            frame_rate: asset.info.frame_rate.unwrap_or(vertical.frame_rate),
+            frame_rate: asset
+                .info
+                .frame_rate
+                .filter(|rate| USUAL_RATES.contains(&(rate.num() / rate.den())))
+                .unwrap_or(vertical.frame_rate),
         }
     };
     let empty = Timeline::new(SequenceId::generate(), canvas)
@@ -886,4 +892,38 @@ pub(crate) fn retimed(current: &[Word], text: &str, duration: TimeCode) -> Vec<W
             end: share(index + 1),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain::{FrameRate, MediaInfo, MediaKind};
+
+    #[test]
+    fn a_source_with_an_impossible_frame_rate_is_shown_at_the_usual_one() {
+        let shown = |num, den| {
+            let asset = Asset {
+                id: AssetId::generate(),
+                path: "a.mp4".into(),
+                content_hash: String::new(),
+                info: MediaInfo {
+                    kind: MediaKind::Video,
+                    duration: Some(TimeCode::from_millis(60_000)),
+                    width: 3840,
+                    height: 2160,
+                    rotation_degrees: 0,
+                    frame_rate: Some(FrameRate::new(num, den).unwrap()),
+                    has_audio: false,
+                    is_hdr: false,
+                },
+            };
+            source_timeline(&asset, LIGHT_VIEW)
+                .unwrap()
+                .canvas()
+                .frame_rate
+        };
+        assert_eq!(shown(60_000, 1001), FrameRate::new(60_000, 1001).unwrap());
+        assert_eq!(shown(1_000_000, 1), FrameRate::FPS_30);
+        assert_eq!(shown(1, 1_000_000), FrameRate::FPS_30);
+    }
 }
