@@ -120,6 +120,10 @@ pub enum EditCommand {
         clip: ClipId,
         words: Vec<Word>,
     },
+    ClearCaptions {
+        start: TimeCode,
+        end: TimeCode,
+    },
     SetCaptionStyle {
         track: TrackId,
         style: StyleId,
@@ -230,6 +234,7 @@ impl Timeline {
                 speed,
                 ripple,
             } => self.set_speed(*clip, *speed, *ripple),
+            EditCommand::ClearCaptions { start, end } => self.carve_captions(*start, *end, &[]),
             EditCommand::SetCanvas { canvas } => {
                 self.canvas = *canvas;
                 Ok(())

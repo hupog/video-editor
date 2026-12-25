@@ -38,6 +38,7 @@ enum Message {
     Resized(Size),
     Key(Shortcut),
     Dropped(PathBuf),
+    Closing,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -85,6 +86,7 @@ pub(crate) fn run(
     .theme(|_: &App| style::theme())
     .subscription(App::subscription)
     .window_size(WINDOW)
+    .exit_on_close_request(false)
     .run()
 }
 
@@ -142,12 +144,33 @@ impl App {
         Task::perform(async move { services.list().await }, Message::Projects)
     }
 
+    fn remember(&mut self, setup: SetupDto) {
+        if let Err(error) = self.setup.save(setup) {
+            tracing::warn!(%error, "the settings were not saved");
+        }
+        self.form = Form::new(Arc::clone(&self.setup), false);
+    }
+
+    fn remember_panels(&mut self) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let current = self.setup.current();
+        let panels = editor.layout();
+        if panels != current.panels {
+            self.remember(SetupDto { panels, ..current });
+        }
+    }
+
     fn load_assistants(&self) -> Task<Message> {
         Assistants::load(&self.services).map(Message::Assistants)
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let events = event::listen_with(listen);
+        let events = Subscription::batch([
+            event::listen_with(listen),
+            window::close_requests().map(|_| Message::Closing),
+        ]);
         if self.editor.is_some() {
             Subscription::batch([events, window::frames().map(|_| Message::Frame)])
         } else {
@@ -162,6 +185,7 @@ impl App {
             project,
             self.size,
             self.language,
+            &self.setup.current().panels,
         );
         self.editor = Some(editor);
         task.map(Message::Editor)
@@ -171,8 +195,14 @@ impl App {
         match message {
             Message::Editor(editor::Message::Leave) => {
                 self.services.pause();
+                self.remember_panels();
+                let quiet = self
+                    .editor
+                    .as_mut()
+                    .map_or_else(Task::none, Editor::stop_listening)
+                    .map(Message::Editor);
                 self.editor = None;
-                return Task::batch([self.load_projects(), self.load_assistants()]);
+                return Task::batch([quiet, self.load_projects(), self.load_assistants()]);
             }
             Message::Editor(editor::Message::ChooseAssistants) => {
                 self.choosing_ai = true;
@@ -238,14 +268,14 @@ impl App {
             }
             Message::LanguageChanged => {
                 self.language = self.language.other();
-                let chosen = SetupDto {
+                self.remember(SetupDto {
                     language: self.language.into(),
                     ..self.setup.current()
-                };
-                if let Err(error) = self.setup.save(chosen) {
-                    tracing::warn!(%error, "the language was not saved");
-                }
-                self.form = Form::new(Arc::clone(&self.setup), false);
+                });
+            }
+            Message::Closing => {
+                self.remember_panels();
+                return iced::exit();
             }
         }
         Task::none()

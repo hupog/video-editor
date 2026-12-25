@@ -1,3 +1,5 @@
+use crate::source::Mark;
+use contracts::PlaceMode;
 use iced::keyboard::key::Named;
 use iced::keyboard::{Event, Key, Modifiers};
 
@@ -34,6 +36,8 @@ pub(crate) enum Shortcut {
     ZoomIn,
     ZoomOut,
     ZoomFit,
+    Mark(Mark),
+    Place(PlaceMode),
 }
 
 pub(crate) fn shortcut(event: &Event) -> Option<Shortcut> {
@@ -94,6 +98,10 @@ fn plain(text: &str, modifiers: Modifiers) -> Option<Shortcut> {
         "s" => Shortcut::Snapping,
         "d" => Shortcut::Disable,
         "z" if modifiers.shift() => Shortcut::ZoomFit,
+        "i" => Shortcut::Mark(Mark::In),
+        "o" => Shortcut::Mark(Mark::Out),
+        "," => Shortcut::Place(PlaceMode::Insert),
+        "." => Shortcut::Place(PlaceMode::Overwrite),
         "+" | "=" => Shortcut::ZoomIn,
         "-" => Shortcut::ZoomOut,
         _ => return None,

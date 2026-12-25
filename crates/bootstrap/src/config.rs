@@ -1,12 +1,23 @@
 use ai_providers::Ollama;
-use contracts::{LanguageDto, SetupDto, SetupError, SetupService};
+use contracts::{BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 use thiserror::Error;
+use tokio::sync::mpsc::unbounded_channel;
+use tokio_stream::wrappers::UnboundedReceiverStream;
+use web_media::{RemoteFile, download};
 
 const FOLDER: &str = "video-editor";
 const SETTINGS_FILE: &str = "settings.json";
+const MODELS_FOLDER: &str = "models";
+const SPEECH_MODEL: RemoteFile<'static> = RemoteFile {
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin",
+    name: "ggml-large-v3-turbo-q5_0.bin",
+    bytes: 574_041_195,
+    sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -55,6 +66,7 @@ fn suggested(variable: impl Fn(&str) -> Option<String>) -> SetupDto {
             .unwrap_or_default(),
         speech_model: variable("VIDEO_EDITOR_SPEECH_MODEL"),
         ollama_url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
+        panels: Vec::new(),
     }
 }
 
@@ -145,12 +157,46 @@ impl SetupService for Setup {
                 SetupError::NotRestarted
             })
     }
+
+    fn speech_model_bytes(&self) -> u64 {
+        SPEECH_MODEL.bytes
+    }
+
+    fn download_speech_model(&self, data_folder: String) -> BoxStream<DownloadDto> {
+        let (sender, receiver) = unbounded_channel();
+        std::thread::spawn(move || {
+            let step = SPEECH_MODEL.bytes / 200;
+            let told = Cell::new(0);
+            let folder = Path::new(&data_folder);
+            let result = if is_writable(folder) {
+                download(&SPEECH_MODEL, &folder.join(MODELS_FOLDER), |done_bytes| {
+                    if done_bytes < told.get() + step {
+                        return !sender.is_closed();
+                    }
+                    told.set(done_bytes);
+                    sender.send(DownloadDto::Running { done_bytes }).is_ok()
+                })
+                .inspect_err(|error| tracing::warn!(%error, "the speech model is missing"))
+                .ok()
+            } else {
+                None
+            };
+            let last = result.map_or(DownloadDto::Failed, |path| DownloadDto::Ready {
+                path: path.to_string_lossy().into_owned(),
+            });
+            if sender.send(last).is_err() {
+                tracing::debug!("the download was cancelled");
+            }
+        });
+        Box::pin(UnboundedReceiverStream::new(receiver))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+    use tokio_stream::StreamExt;
 
     #[test]
     fn the_first_run_suggests_values_and_later_runs_use_the_saved_ones() {
@@ -195,5 +241,28 @@ mod tests {
         assert_eq!(setup.save(no_model), Err(SetupError::SpeechModel));
         assert_eq!(setup.save(no_address), Err(SetupError::OllamaUrl));
         assert!(!Setup::at(folder.path(), |_| None).is_ready());
+    }
+
+    #[tokio::test]
+    #[ignore = "downloads 574 MB; run it with --release --ignored --nocapture"]
+    async fn the_suggested_speech_model_downloads_completely() {
+        let folder = TempDir::new().unwrap();
+        let setup = Setup::at(folder.path(), |_| None);
+        let data = folder.path().to_string_lossy().into_owned();
+        let mut steps = setup.download_speech_model(data);
+        let mut count = 0;
+        while let Some(step) = steps.next().await {
+            count += 1;
+            match step {
+                DownloadDto::Running { done_bytes } => assert!(done_bytes <= SPEECH_MODEL.bytes),
+                DownloadDto::Ready { path } => {
+                    let size = Path::new(&path).metadata().unwrap().len();
+                    assert_eq!(size, SPEECH_MODEL.bytes);
+                }
+                DownloadDto::Failed => panic!("the download failed"),
+            }
+        }
+        println!("{count} steps");
+        assert!(count > 100);
     }
 }

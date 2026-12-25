@@ -1,12 +1,12 @@
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, ClipDto, ClipKind, ColorDto,
-    EditorialProfileDto, LookDto, MarkerDto, ServiceError, TimelineDto, TrackDto, TrackType,
-    TransitionDto, TransitionStyle, VolumeDto,
+    Curve, EditorialProfileDto, KeyframeDto, LookDto, LookProperty, MarkerDto, ServiceError,
+    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
-    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EditError,
+    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Easing, EditError,
     EditorialProfile, History, MediaError, MediaKind, ModelChoice, ProjectId, StorageError,
-    TimeCode, TimeRange, Track, TrackKind, TransitionKind,
+    TimeCode, TimeRange, Track, TrackKind, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -37,6 +37,10 @@ pub(crate) fn storage(entity: &str) -> impl Fn(StorageError) -> ServiceError + '
 pub(crate) fn media(error: MediaError) -> ServiceError {
     match error {
         MediaError::Cancelled => ServiceError::Cancelled,
+        MediaError::NoMicrophone => ServiceError::Unavailable {
+            service: "microphone".into(),
+            retry_after_ms: None,
+        },
         MediaError::NoSpeechModel => ServiceError::Unavailable {
             service: "speech".into(),
             retry_after_ms: None,
@@ -134,6 +138,32 @@ fn speed_percent(clip: &Clip) -> f32 {
     }
 }
 
+fn keyframes(transform: &Transform) -> Vec<KeyframeDto> {
+    let properties = [
+        (LookProperty::X, &transform.x),
+        (LookProperty::Y, &transform.y),
+        (LookProperty::Scale, &transform.scale),
+        (LookProperty::Rotation, &transform.rotation),
+        (LookProperty::Opacity, &transform.opacity),
+    ];
+    let mut found = Vec::new();
+    for (property, animated) in properties {
+        if let Animated::Keyframes(frames) = animated {
+            found.extend(frames.iter().map(|frame| KeyframeDto {
+                property,
+                at_ticks: frame.at.ticks(),
+                value: frame.value,
+                curve: match frame.easing {
+                    Easing::Linear => Curve::Linear,
+                    Easing::Smooth => Curve::Smooth,
+                    Easing::Hold => Curve::Hold,
+                },
+            }));
+        }
+    }
+    found
+}
+
 fn clip(clip: &Clip) -> ClipDto {
     let kind = match &clip.content {
         Content::Asset {
@@ -180,6 +210,7 @@ fn clip(clip: &Clip) -> ClipDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
             fade_out_ticks: clip.sound.fade_out.ticks(),
+            duck_db: clip.sound.duck_db,
         },
         transition: clip.transition_in.map(|transition| TransitionDto {
             style: match transition.kind {
@@ -189,6 +220,7 @@ fn clip(clip: &Clip) -> ClipDto {
             },
             duration_ticks: transition.duration.ticks(),
         }),
+        keyframes: keyframes(&clip.transform),
     }
 }
 

@@ -586,6 +586,21 @@ impl Scene<'_> {
                 ..Text::default()
             });
         }
+        for keyframe in &clip.keyframes {
+            let x = self.x(clip.start_ticks + shift + keyframe.at_ticks);
+            if x < HEADER || x < body.x || x > body.x + body.width {
+                continue;
+            }
+            let center = Point::new(x, body.y + body.height - 6.0);
+            let mark = Path::new(|path| {
+                path.move_to(Point::new(center.x, center.y - 4.0));
+                path.line_to(Point::new(center.x + 4.0, center.y));
+                path.line_to(Point::new(center.x, center.y + 4.0));
+                path.line_to(Point::new(center.x - 4.0, center.y));
+                path.close();
+            });
+            frame.fill(&mark, Color::WHITE.scale_alpha(faded));
+        }
         if clip.transition.is_some() {
             let mark = Path::new(|path| {
                 path.move_to(Point::new(body.x, body.y));
@@ -936,6 +951,108 @@ impl canvas::Program<Gesture> for Scene<'_> {
             mouse::Interaction::Grabbing
         } else {
             mouse::Interaction::Grab
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contracts::{ColorDto, LookDto, VolumeDto};
+    use iced::Fill;
+    use iced_test::simulator;
+    use std::time::Instant;
+
+    fn long_track(kind: TrackType, asset_id: Uuid) -> TrackDto {
+        let second = contracts::TICKS_PER_SECOND;
+        TrackDto {
+            id: Uuid::now_v7(),
+            kind,
+            name: "V1".into(),
+            locked: false,
+            muted: false,
+            solo: false,
+            hidden: false,
+            clips: (0..250)
+                .map(|index| ClipDto {
+                    id: Uuid::now_v7(),
+                    start_ticks: index * second,
+                    duration_ticks: second,
+                    kind: ClipKind::Asset {
+                        asset_id,
+                        source_start_ticks: 0,
+                    },
+                    link_id: None,
+                    disabled: false,
+                    speed_percent: 100.0,
+                    look: LookDto::default(),
+                    color: ColorDto::default(),
+                    volume: VolumeDto::default(),
+                    transition: None,
+                    keyframes: Vec::new(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    #[ignore = "measures time; run it with --release --ignored --nocapture"]
+    fn five_hundred_clips_are_drawn_within_a_frame_while_dragging() {
+        let asset = Uuid::now_v7();
+        let timeline = TimelineDto {
+            project_id: Uuid::now_v7(),
+            revision: 1,
+            width: 1080,
+            height: 1920,
+            frame_ticks: contracts::TICKS_PER_SECOND / 30,
+            duration_ticks: 250 * contracts::TICKS_PER_SECOND,
+            tracks: vec![
+                long_track(TrackType::Video, asset),
+                long_track(TrackType::Audio, asset),
+            ],
+            can_undo: false,
+            can_redo: false,
+            markers: Vec::new(),
+        };
+        let names = HashMap::from([(asset, "Entrevista.mp4".to_owned())]);
+        let waveforms = HashMap::from([(asset, vec![120_u8; 60])]);
+        for (view, zoom) in [("everything visible", 3.4), ("usual zoom", 60.0)] {
+            let cache = Cache::default();
+            let scene = Scene {
+                timeline: &timeline,
+                names: &names,
+                waveforms: &waveforms,
+                thumbnails: &HashMap::new(),
+                selection: &HashSet::new(),
+                playhead: 0,
+                zoom,
+                scroll: 0.0,
+                tool: Tool::Select,
+                snapping: true,
+                cache: &cache,
+            };
+            let canvas = canvas::Canvas::<_, Gesture>::new(scene)
+                .width(Fill)
+                .height(Fill);
+            let mut screen = simulator(canvas);
+            let mut at = Point::new(HEADER + 100.0, RULER + 20.0);
+            screen.point_at(at);
+            screen.simulate([Event::Mouse(mouse::Event::ButtonPressed(
+                mouse::Button::Left,
+            ))]);
+            let mut taken: Vec<_> = (0..100)
+                .map(|_| {
+                    at.x += 5.0;
+                    let started = Instant::now();
+                    cache.clear();
+                    screen.point_at(at);
+                    screen.simulate([Event::Mouse(mouse::Event::CursorMoved { position: at })]);
+                    screen.snapshot(&Theme::Dark).unwrap();
+                    started.elapsed()
+                })
+                .collect();
+            taken.sort();
+            println!("{view}: median {:?}, p95 {:?}", taken[50], taken[95]);
         }
     }
 }

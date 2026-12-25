@@ -27,6 +27,25 @@ impl LocalAnalyzer {
         }
     }
 
+    pub(crate) fn check_model(&self) -> Result<&Path, MediaError> {
+        let model = self.model.as_deref().filter(|model| model.is_file());
+        model.ok_or(MediaError::NoSpeechModel)
+    }
+
+    pub(crate) fn write_down(
+        &self,
+        samples: &[f32],
+        cancel: &CancelFlag,
+    ) -> Result<String, MediaError> {
+        let transcript = self.transcriber()?.transcribe(samples, cancel, |_| {})?;
+        let spoken: Vec<_> = transcript
+            .segments
+            .iter()
+            .map(|segment| segment.text.trim())
+            .collect();
+        Ok(spoken.join(" "))
+    }
+
     fn transcriber(&self) -> Result<Arc<Transcriber>, MediaError> {
         let mut loaded = self
             .transcriber
@@ -35,8 +54,7 @@ impl LocalAnalyzer {
         if let Some(transcriber) = &*loaded {
             return Ok(Arc::clone(transcriber));
         }
-        let model = self.model.as_deref().filter(|model| model.is_file());
-        let transcriber = Arc::new(Transcriber::load(model.ok_or(MediaError::NoSpeechModel)?)?);
+        let transcriber = Arc::new(Transcriber::load(self.check_model()?)?);
         *loaded = Some(Arc::clone(&transcriber));
         Ok(transcriber)
     }

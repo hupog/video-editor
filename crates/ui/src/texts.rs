@@ -6,6 +6,149 @@ pub(crate) enum Language {
     English,
 }
 
+const REASONS: [(&str, &str, &str); 28] = [
+    (
+        "keyframe is outside",
+        "Lleva el cursor dentro del clip para animarlo.",
+        "Move the playhead inside the clip to animate it.",
+    ),
+    (
+        "is locked",
+        "La pista está bloqueada. Desbloquéala con la L de su cabecera.",
+        "The track is locked. Unlock it with the L in its header.",
+    ),
+    (
+        "cut must be inside",
+        "Coloca el corte dentro del clip.",
+        "Place the cut inside the clip.",
+    ),
+    (
+        "needs an adjacent clip",
+        "Hace falta otro clip pegado a este.",
+        "Another clip next to this one is needed.",
+    ),
+    (
+        "no gap",
+        "Aquí no hay ningún hueco que cerrar.",
+        "There is no gap to close here.",
+    ),
+    (
+        "does not apply to this kind",
+        "Ese cambio no sirve para este tipo de clip.",
+        "That change does not work on this kind of clip.",
+    ),
+    (
+        "overlapping clips",
+        "No cabe: chocaría con otro clip de la pista.",
+        "It does not fit: it would overlap another clip in the track.",
+    ),
+    (
+        "starts before zero",
+        "No se puede poner antes del principio.",
+        "It cannot go before the beginning.",
+    ),
+    (
+        "has no duration",
+        "El clip se quedaría sin duración.",
+        "The clip would have no duration.",
+    ),
+    (
+        "does not belong in this kind",
+        "Ese clip no puede ir en esa pista.",
+        "That clip cannot go in that track.",
+    ),
+    (
+        "outside its source",
+        "No queda más material en el vídeo original.",
+        "There is no more material in the original file.",
+    ),
+    (
+        "has an invalid value",
+        "Ese valor no es válido.",
+        "That value is not valid.",
+    ),
+    (
+        "does not exist",
+        "Ese elemento ya no existe.",
+        "That item no longer exists.",
+    ),
+    (
+        "the brief is empty",
+        "Escribe qué vídeo quieres.",
+        "Write what video you want.",
+    ),
+    (
+        "minimum duration",
+        "La duración mínima tiene que ser menor que la máxima.",
+        "The minimum duration must be below the maximum.",
+    ),
+    (
+        "model name",
+        "El nombre del modelo no es válido.",
+        "The model name is not valid.",
+    ),
+    (
+        "analyze at least one",
+        "Espera a que se analice al menos un vídeo.",
+        "Wait until at least one video is analyzed.",
+    ),
+    (
+        "replace a source file",
+        "Elige otro nombre: ese archivo es uno de tus vídeos originales.",
+        "Choose another name: that file is one of your original videos.",
+    ),
+    (
+        "no speech was found",
+        "No hay voz analizada en la pista principal.",
+        "There is no analyzed speech in the main track.",
+    ),
+    (
+        "timeline is empty",
+        "La línea de tiempo está vacía.",
+        "The timeline is empty.",
+    ),
+    (
+        "needs a name",
+        "Ponle un nombre al vídeo.",
+        "Give the video a name.",
+    ),
+    (
+        "at least one file",
+        "Elige al menos un archivo.",
+        "Choose at least one file.",
+    ),
+    (
+        "request is empty",
+        "Escribe qué quieres cambiar.",
+        "Write what you want to change.",
+    ),
+    (
+        "nothing to paste",
+        "No hay nada que pegar.",
+        "There is nothing to paste.",
+    ),
+    (
+        "clipboard is not valid",
+        "Lo copiado ya no sirve. Vuelve a copiarlo.",
+        "The copied content is no longer valid. Copy it again.",
+    ),
+    (
+        "speed must be",
+        "La velocidad debe estar entre 10 % y 1000 %.",
+        "The speed must be between 10 % and 1000 %.",
+    ),
+    (
+        "text is empty",
+        "El texto está vacío.",
+        "The text is empty.",
+    ),
+    (
+        "file is not supported",
+        "Este tipo de archivo no se puede usar.",
+        "This kind of file cannot be used.",
+    ),
+];
+
 impl From<LanguageDto> for Language {
     fn from(language: LanguageDto) -> Self {
         match language {
@@ -49,17 +192,25 @@ impl Language {
         }
     }
 
+    fn reason(self, reason: &str) -> String {
+        let known = REASONS.iter().find(|(part, ..)| reason.contains(part));
+        known.map_or_else(
+            || {
+                format!(
+                    "{}: {reason}",
+                    self.pick("No se puede hacer", "Not possible")
+                )
+            },
+            |(_, spanish, english)| self.pick(spanish, english).into(),
+        )
+    }
+
     pub(crate) fn error(self, error: &ServiceError) -> String {
         match error {
             ServiceError::NotFound { .. } => self
                 .pick("Ese elemento ya no existe.", "That item no longer exists.")
                 .into(),
-            ServiceError::Invalid { reason } => {
-                format!(
-                    "{}: {reason}",
-                    self.pick("No se puede hacer", "Not possible")
-                )
-            }
+            ServiceError::Invalid { reason } => self.reason(reason),
             ServiceError::Conflict { .. } => self
                 .pick(
                     "El proyecto ha cambiado. Inténtalo otra vez.",
@@ -69,8 +220,14 @@ impl Language {
             ServiceError::Cancelled => self.pick("Cancelado.", "Cancelled.").into(),
             ServiceError::Unavailable { service, .. } if service == "speech" => self
                 .pick(
-                    "Falta el modelo de voz para analizar el vídeo. Elígelo en Ajustes, en la pantalla inicial.",
-                    "Analyzing the video needs a speech model. Choose it in Settings, on the start screen.",
+                    "Falta el modelo de voz. Elígelo en Ajustes, en la pantalla inicial.",
+                    "The speech model is missing. Choose it in Settings, on the start screen.",
+                )
+                .into(),
+            ServiceError::Unavailable { service, .. } if service == "microphone" => self
+                .pick(
+                    "No encuentro ningún micrófono. Conéctalo o revisa los permisos de Windows.",
+                    "No microphone was found. Connect one or check the Windows permissions.",
                 )
                 .into(),
             ServiceError::Unavailable { .. } => self
@@ -86,7 +243,10 @@ impl Language {
                 )
                 .into(),
             ServiceError::Timeout => self
-                .pick("Ha tardado demasiado.", "It took too long.")
+                .pick(
+                    "La IA no ha contestado a tiempo. Comprueba tu conexión a internet; el resto del editor funciona.",
+                    "The assistant did not answer in time. Check your internet connection; the rest of the editor works.",
+                )
                 .into(),
             ServiceError::VersionMismatch { .. } => self
                 .pick("Versión no compatible.", "Incompatible version.")
@@ -114,5 +274,25 @@ impl Language {
                 self.pick("Error interno. Código:", "Internal error. Code:")
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rejected_edit_is_explained_without_identifiers() {
+        let error = ServiceError::Invalid {
+            reason: "track 01a2a9e8-04a9-7499-b12a-105ef788b166 is locked".into(),
+        };
+        let spanish = Language::Spanish.error(&error);
+        assert!(spanish.starts_with("La pista está bloqueada"));
+        assert!(!spanish.contains("01a2a9e8"));
+        assert!(
+            Language::English
+                .error(&error)
+                .starts_with("The track is locked")
+        );
     }
 }

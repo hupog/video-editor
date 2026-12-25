@@ -1,18 +1,23 @@
+use crate::captions;
 use crate::mapping::{edit, internal, invalid};
 use contracts::{
-    ClipEdge, ColorDto, LookDto, PlaceMode, Result, TimelineCommandDto, TrackType, TransitionDto,
-    TransitionStyle, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, Curve, LookDto, LookProperty, PlaceMode, Result, TimelineCommandDto,
+    TrackType, TransitionDto, TransitionStyle, TrimStyle, VolumeDto,
 };
 use domain::{
-    Animated, Asset, AssetId, Clip, ClipId, ColorAdjust, Content, Edge, EditCommand, EditError,
-    LinkId, Marker, MarkerId, Placement, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transform, Transition, TransitionKind, TrimMode, Word,
+    Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Easing,
+    Edge, EditCommand, EditError, Keyframe, LinkId, Marker, MarkerId, Placement, SequenceId, Sound,
+    Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transcript,
+    Transform, Transition, TransitionKind, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
+pub(crate) type Transcripts = HashMap<AssetId, Transcript>;
+
 const PERCENT: u32 = 100;
+const STILL: TimeCode = TimeCode::from_millis(5000);
 
 fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
     clips.into_iter().map(ClipId::from_uuid).collect()
@@ -40,6 +45,7 @@ pub(crate) fn commands(
     request: TimelineCommandDto,
     timeline: &Timeline,
     assets: &[Asset],
+    transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
     let single = match request {
         TimelineCommandDto::PlaceAsset {
@@ -54,15 +60,19 @@ pub(crate) fn commands(
                 .iter()
                 .find(|candidate| *candidate.id.as_uuid() == asset)
                 .ok_or_else(|| invalid("unknown media"))?;
-            return Ok(place_asset(
+            let mut commands = place_asset(
                 timeline,
                 asset,
                 (time(source_start_ticks), time(duration_ticks)),
                 track.map(TrackId::from_uuid),
                 time(at_ticks),
                 placement(mode),
-            ));
+            );
+            let captions = placed_captions(timeline, &commands, transcripts);
+            commands.extend(captions);
+            return Ok(commands);
         }
+        TimelineCommandDto::CreateCaptions => return create_captions(timeline, transcripts),
         TimelineCommandDto::PlaceTitle {
             text,
             at_ticks,
@@ -87,6 +97,34 @@ pub(crate) fn commands(
                 transform: transform(&found.transform, &look),
             }
         }
+        TimelineCommandDto::SetFormat { format } => {
+            let (width, height) = format.size();
+            EditCommand::SetCanvas {
+                canvas: timeline.canvas().with_size(width, height),
+            }
+        }
+        TimelineCommandDto::SetKeyframe { clip, keyframe } => {
+            let (_, found) = find(timeline, clip)?;
+            let at = time(keyframe.at_ticks);
+            if at < TimeCode::ZERO || at > found.duration {
+                return Err(invalid("the keyframe is outside the clip"));
+            }
+            let keyframe_added = Keyframe {
+                at,
+                value: keyframe.value,
+                easing: easing(keyframe.curve),
+            };
+            animate(found, keyframe.property, |animated| {
+                animated.with_keyframe(keyframe_added)
+            })
+        }
+        TimelineCommandDto::RemoveKeyframe {
+            clip,
+            property,
+            at_ticks,
+        } => animate(find(timeline, clip)?.1, property, |animated| {
+            animated.without_keyframe(time(at_ticks))
+        }),
         TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
         TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
             clip: ClipId::from_uuid(clip),
@@ -237,6 +275,44 @@ fn first_track(timeline: &Timeline, kind: TrackKind) -> Option<TrackId> {
         .map(|track| track.id)
 }
 
+pub(crate) fn source_timeline(asset: &Asset) -> Result<Timeline> {
+    let vertical = Canvas::VERTICAL;
+    let quarter = asset.info.rotation_degrees.rem_euclid(180) != 0;
+    let (width, height) = if quarter {
+        (asset.info.height, asset.info.width)
+    } else {
+        (asset.info.width, asset.info.height)
+    };
+    let longest = u64::from(width.max(height).max(1));
+    let limit = u64::from(vertical.height).min(longest);
+    let scaled = |side: u32| {
+        let side = u64::from(side) * limit / longest;
+        u32::try_from(side / 2 * 2).unwrap_or(2).max(2)
+    };
+    let canvas = if width == 0 || height == 0 {
+        vertical
+    } else {
+        Canvas {
+            width: scaled(width),
+            height: scaled(height),
+            frame_rate: asset.info.frame_rate.unwrap_or(vertical.frame_rate),
+        }
+    };
+    let empty = Timeline::new(SequenceId::generate(), canvas)
+        .map_err(|error| invalid(error.to_string()))?;
+    let duration = asset.info.duration.unwrap_or(STILL);
+    let commands = place_asset(
+        &empty,
+        asset,
+        (TimeCode::ZERO, duration),
+        None,
+        TimeCode::ZERO,
+        Placement::Strict,
+    );
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    domain::apply(&empty, &commands, &catalog).map_err(|error| edit(&error))
+}
+
 fn place_asset(
     timeline: &Timeline,
     asset: &Asset,
@@ -280,6 +356,106 @@ fn place_asset(
     }
     commands.push(EditCommand::AddClips { clips, placement });
     commands
+}
+
+fn caption_track(timeline: &Timeline) -> Option<&Track> {
+    timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Caption && !track.state.locked)
+}
+
+fn caption_style(track: Option<&Track>) -> StyleId {
+    track
+        .and_then(|track| track.clips.first())
+        .and_then(|clip| match &clip.content {
+            Content::Caption { style, .. } => Some(style.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| StyleId::new("block"))
+}
+
+fn main_track(timeline: &Timeline) -> Option<&Track> {
+    timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Video)
+}
+
+fn spoken_captions(transcripts: &Transcripts, clip: &Clip, style: &StyleId) -> Vec<Clip> {
+    let Content::Asset { asset_id, .. } = &clip.content else {
+        return Vec::new();
+    };
+    transcripts
+        .get(asset_id)
+        .map_or_else(Vec::new, |transcript| {
+            captions::for_clip(transcript, clip, style)
+        })
+}
+
+fn placed_captions(
+    timeline: &Timeline,
+    placed: &[EditCommand],
+    transcripts: &Transcripts,
+) -> Vec<EditCommand> {
+    let Some(track) = caption_track(timeline).filter(|track| !track.clips.is_empty()) else {
+        return Vec::new();
+    };
+    let main = main_track(timeline).map(|track| track.id);
+    let added = placed.iter().find_map(|command| match command {
+        EditCommand::AddClips { clips, .. } => clips.iter().find(|(id, _)| Some(*id) == main),
+        _ => None,
+    });
+    let Some((_, clip)) = added else {
+        return Vec::new();
+    };
+    let clips = spoken_captions(transcripts, clip, &caption_style(Some(track)));
+    let clear = EditCommand::ClearCaptions {
+        start: clip.start,
+        end: clip.end(),
+    };
+    let add = EditCommand::AddClips {
+        clips: clips.into_iter().map(|clip| (track.id, clip)).collect(),
+        placement: Placement::Overwrite,
+    };
+    vec![clear, add]
+}
+
+fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec<EditCommand>> {
+    let track = caption_track(timeline);
+    let style = caption_style(track);
+    let main = main_track(timeline).ok_or_else(|| invalid("the timeline is empty"))?;
+    let created: Vec<_> = main
+        .clips
+        .iter()
+        .filter(|clip| !clip.disabled)
+        .flat_map(|clip| spoken_captions(transcripts, clip, &style))
+        .collect();
+    if created.is_empty() {
+        return Err(invalid("no speech was found in the main track"));
+    }
+    let mut commands = Vec::new();
+    let id = track.map_or_else(
+        || {
+            let id = TrackId::generate();
+            commands.push(add_track(
+                id,
+                TrackKind::Caption,
+                track_name(TrackKind::Caption),
+            ));
+            id
+        },
+        |track| track.id,
+    );
+    commands.push(EditCommand::ClearCaptions {
+        start: TimeCode::ZERO,
+        end: timeline.duration(),
+    });
+    commands.push(EditCommand::AddClips {
+        clips: created.into_iter().map(|clip| (id, clip)).collect(),
+        placement: Placement::Overwrite,
+    });
+    Ok(commands)
 }
 
 fn place_title(
@@ -423,6 +599,34 @@ fn transform(current: &Transform, look: &LookDto) -> Transform {
     }
 }
 
+const fn easing(curve: Curve) -> Easing {
+    match curve {
+        Curve::Linear => Easing::Linear,
+        Curve::Smooth => Easing::Smooth,
+        Curve::Hold => Easing::Hold,
+    }
+}
+
+fn animate(
+    clip: &Clip,
+    property: LookProperty,
+    change: impl FnOnce(&Animated) -> Animated,
+) -> EditCommand {
+    let mut transform = clip.transform.clone();
+    let animated = match property {
+        LookProperty::X => &mut transform.x,
+        LookProperty::Y => &mut transform.y,
+        LookProperty::Scale => &mut transform.scale,
+        LookProperty::Rotation => &mut transform.rotation,
+        LookProperty::Opacity => &mut transform.opacity,
+    };
+    *animated = change(animated);
+    EditCommand::SetTransform {
+        clip: clip.id,
+        transform,
+    }
+}
+
 fn adjust(color: ColorDto) -> ColorAdjust {
     ColorAdjust {
         exposure: color.exposure,
@@ -437,6 +641,7 @@ fn sound(volume: VolumeDto) -> Sound {
         gain_db: Animated::Fixed(volume.gain_db),
         fade_in: time(volume.fade_in_ticks),
         fade_out: time(volume.fade_out_ticks),
+        duck_db: volume.duck_db,
     }
 }
 

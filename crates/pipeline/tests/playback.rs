@@ -2,8 +2,11 @@
 
 mod common;
 
-use common::{flashing_source, ms, request};
-use domain::PlaybackEngine;
+use common::{flashing_source, ms, request, sized_source};
+use domain::{
+    Animated, AssetCatalog, Clip, ClipId, Content, EditCommand, Placement, PlaybackEngine, Speed,
+    TimeCode, TrackId, TrackKind, apply,
+};
 use pipeline::Player;
 use render::headless_gpu;
 use std::sync::Arc;
@@ -63,4 +66,56 @@ fn playback_runs_in_real_time_and_stops_at_the_end() {
         player.state().position == request.timeline.duration()
     });
     wait_for(Duration::from_secs(1), || !player.state().playing);
+}
+
+#[test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+fn three_full_hd_tracks_play_without_losing_frames() {
+    let folder = TempDir::new().unwrap();
+    let source = sized_source(folder.path(), 12, (1920, 1080));
+    let mut request = request(&source, folder.path().join("unused.mp4"), &[(0, 12_000)]);
+    let asset = request.assets.values().next().unwrap().clone();
+    let tracks = [TrackId::generate(), TrackId::generate()];
+    let mut commands = Vec::new();
+    for (index, id) in tracks.into_iter().enumerate() {
+        let start = 2000 * i64::try_from(index).unwrap();
+        let mut clip = Clip::new(
+            ClipId::generate(),
+            TimeCode::ZERO,
+            ms(11_900 - start),
+            Content::Asset {
+                asset_id: asset.id,
+                source_start: ms(start),
+                speed: Speed::NORMAL,
+            },
+        );
+        clip.transform.scale = Animated::Fixed(0.4);
+        commands.push(EditCommand::AddTrack {
+            id,
+            kind: TrackKind::Video,
+            name: "over".into(),
+            index: usize::MAX,
+        });
+        commands.push(EditCommand::AddClips {
+            clips: vec![(id, clip)],
+            placement: Placement::Strict,
+        });
+    }
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    request.timeline = Arc::new(apply(&request.timeline, &commands, &catalog).unwrap());
+    let player = Player::default();
+    player.attach(headless_gpu().unwrap());
+    player.show(Arc::clone(&request.timeline), request.assets.clone());
+    wait_for(Duration::from_secs(10), || sequence(&player) > 0);
+    sleep(Duration::from_millis(1500));
+
+    let first = sequence(&player);
+    player.play();
+    sleep(Duration::from_secs(8));
+    let position = player.state().position.as_millis();
+    let drawn = i64::try_from(sequence(&player) - first).unwrap();
+    let expected = position * 30 / 1000;
+    println!("{drawn} of {expected} frames in {position} ms");
+    assert!(position > 7800, "{position} ms after eight seconds");
+    assert!(drawn * 100 >= expected * 99, "{drawn} of {expected} frames");
 }

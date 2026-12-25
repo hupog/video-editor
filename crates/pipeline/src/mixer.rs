@@ -1,5 +1,7 @@
-use audio::{audible_clips, frames, limit, mix_clip};
-use domain::{Asset, AssetId, CancelFlag, Content, MediaError, TimeCode, TimeRange, Timeline};
+use audio::{Ducking, audible_clips, frames, limit, mix_clip};
+use domain::{
+    Asset, AssetId, CancelFlag, Clip, Content, MediaError, TimeCode, TimeRange, Timeline,
+};
 use media_io::{AudioFormat, read_audio};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -51,43 +53,63 @@ impl Mixer {
     ) -> Result<Vec<[f32; 2]>, MediaError> {
         let mut output = vec![[0.0; 2]; frames(timeline.duration())];
         let mut used: Vec<Piece> = Vec::new();
-        for clip in audible_clips(timeline) {
-            let (Content::Asset { asset_id, .. }, Some(range)) =
-                (&clip.content, clip.source_range())
-            else {
-                continue;
-            };
-            let Some(asset) = assets.get(asset_id) else {
-                continue;
-            };
-            let known = |piece: &&Piece| piece.covers(*asset_id, range);
-            if let Some(piece) = used.iter().find(known) {
-                mix_clip(clip, piece.from(range.start()), &mut output);
-                continue;
+        let (lowered, voices): (Vec<_>, Vec<_>) =
+            audible_clips(timeline).partition(|clip| clip.sound.duck_db > 0.0);
+        for clip in voices {
+            if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
+                mix_clip(clip, piece.from(start), None, &mut output);
+                used.push(piece);
             }
-            let piece = if let Some(piece) = self.decoded.iter().find(known) {
-                piece.clone()
-            } else {
-                let samples = match read_audio(&asset.path, Some(range), FORMAT, cancel) {
-                    Ok(samples) => samples,
-                    Err(error) if unreadable == Unreadable::Silence => {
-                        tracing::warn!(%error, "a clip will be silent");
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                };
-                Piece {
-                    asset: *asset_id,
-                    range,
-                    samples: Arc::new(samples),
-                }
-            };
-            mix_clip(clip, piece.from(range.start()), &mut output);
-            used.push(piece);
+        }
+        let ducking = (!lowered.is_empty()).then(|| Ducking::under(&output));
+        for clip in lowered {
+            if let Some((piece, start)) = self.piece(clip, assets, &used, unreadable, cancel)? {
+                mix_clip(clip, piece.from(start), ducking.as_ref(), &mut output);
+                used.push(piece);
+            }
         }
         self.decoded = used;
         limit(&mut output);
         Ok(output)
+    }
+
+    fn piece(
+        &self,
+        clip: &Clip,
+        assets: &HashMap<AssetId, Asset>,
+        used: &[Piece],
+        unreadable: Unreadable,
+        cancel: &CancelFlag,
+    ) -> Result<Option<(Piece, TimeCode)>, MediaError> {
+        let (Content::Asset { asset_id, .. }, Some(range)) = (&clip.content, clip.source_range())
+        else {
+            return Ok(None);
+        };
+        let Some(asset) = assets.get(asset_id) else {
+            return Ok(None);
+        };
+        let known = used
+            .iter()
+            .chain(&self.decoded)
+            .find(|piece| piece.covers(*asset_id, range));
+        if let Some(piece) = known {
+            return Ok(Some((piece.clone(), range.start())));
+        }
+        match read_audio(&asset.path, Some(range), FORMAT, cancel) {
+            Ok(samples) => {
+                let piece = Piece {
+                    asset: *asset_id,
+                    range,
+                    samples: Arc::new(samples),
+                };
+                Ok(Some((piece, range.start())))
+            }
+            Err(error) if unreadable == Unreadable::Silence => {
+                tracing::warn!(%error, "a clip will be silent");
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -95,8 +117,8 @@ impl Mixer {
 mod tests {
     use super::*;
     use domain::{
-        Canvas, Clip, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed,
-        TrackId, TrackKind, apply,
+        Canvas, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed, TrackId,
+        TrackKind, apply,
     };
 
     #[test]

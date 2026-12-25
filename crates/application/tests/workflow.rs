@@ -4,19 +4,22 @@ use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
-    BriefDto, ClipDto, ClipEdge, ClipKind, EventStream, ExportService, IntegrationEvent, JobId,
-    JobOutcome, JobService, JobState, LookDto, MediaLibraryService, PlaceMode, ProjectService,
-    ServiceError, SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType,
-    TrimStyle,
+    BriefDto, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream, ExportService,
+    FormatDto, IntegrationEvent, JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto,
+    LookProperty, MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError,
+    SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
+    VolumeDto,
 };
 use domain::{
-    AiConnections, AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage,
-    ChatRequest, Connection, ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind,
-    MediaPreview, MediaProbe, ModelChoice, Thumbnail, TimeCode, TimeRange, ToolCall, Transcript,
-    TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+    AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
+    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, MediaAnalyzer, MediaError,
+    MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice, PlaybackEngine, PlaybackState,
+    Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript, TranscriptSegment,
+    TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -80,6 +83,18 @@ impl VideoExporter for FakeMedia {
         }
         Err(MediaError::Cancelled)
     }
+}
+
+impl Dictation for FakeMedia {
+    fn start(&self) -> Result<(), MediaError> {
+        Err(MediaError::NoMicrophone)
+    }
+
+    fn finish(&self) -> Result<String, MediaError> {
+        Ok("un reel de Laura".into())
+    }
+
+    fn cancel(&self) {}
 }
 
 impl MediaPreview for FakeMedia {
@@ -177,7 +192,36 @@ struct Setup {
     folder: TempDir,
 }
 
+#[derive(Default)]
+struct FakePlayer(Mutex<Vec<(u32, u32, usize)>>);
+
+impl PlaybackEngine for FakePlayer {
+    fn show(&self, timeline: Arc<Timeline>, _: HashMap<AssetId, Asset>) {
+        let canvas = timeline.canvas();
+        let shown = (canvas.width, canvas.height, timeline.clips().count());
+        self.0.lock().unwrap().push(shown);
+    }
+
+    fn play(&self) {}
+
+    fn pause(&self) {}
+
+    fn seek(&self, _: TimeCode) {}
+
+    fn state(&self) -> PlaybackState {
+        PlaybackState::default()
+    }
+}
+
 fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
+    core_with(folder, assistant, None)
+}
+
+fn core_with(
+    folder: &TempDir,
+    assistant: Arc<Script>,
+    player: Option<Arc<dyn PlaybackEngine>>,
+) -> Core {
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
     Core::new(Ports {
         projects: storage.clone(),
@@ -187,7 +231,8 @@ fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
         exporter: Arc::new(FakeMedia),
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
-        player: None,
+        player,
+        dictation: Arc::new(FakeMedia),
     })
 }
 
@@ -675,4 +720,256 @@ async fn each_task_uses_the_assistant_chosen_for_it() {
         setup.core.test_ai(unsafe_model).await,
         Err(ServiceError::Invalid { .. })
     ));
+}
+
+#[tokio::test]
+async fn watching_a_source_is_not_interrupted_by_edits() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let player = Arc::new(FakePlayer::default());
+    let script = Script::new(false, Vec::new());
+    let core = core_with(&setup.folder, script, Some(player.clone()));
+    let asset = core.assets(setup.project).await.unwrap()[0].id;
+    core.open(setup.project).unwrap();
+    core.open_source(setup.project, asset).unwrap();
+    let revision = core.snapshot(setup.project).await.unwrap().revision;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: contracts::TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    core.apply(setup.project, revision, vec![place])
+        .await
+        .unwrap();
+    core.open(setup.project).unwrap();
+    assert_eq!(
+        *player.0.lock().unwrap(),
+        [(1080, 1920, 0), (1920, 1080, 2), (1080, 1920, 2)]
+    );
+}
+
+fn captions(timeline: &TimelineDto) -> Vec<(i64, String)> {
+    let track = timeline
+        .tracks
+        .iter()
+        .find(|track| track.kind == TrackType::Caption);
+    track.map_or_else(Vec::new, |track| {
+        track
+            .clips
+            .iter()
+            .map(|clip| match &clip.kind {
+                ClipKind::Caption { text } => (clip.start_ticks, text.clone()),
+                other => panic!("not a caption: {other:?}"),
+            })
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn captions_are_created_by_hand_and_follow_what_is_placed() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let second = contracts::TICKS_PER_SECOND;
+    let place = |from: i64, at: i64| TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: from * second,
+        duration_ticks: 5 * second,
+        track: None,
+        at_ticks: at * second,
+        mode: PlaceMode::Overwrite,
+    };
+    let edit = async |command: TimelineCommandDto| {
+        let revision = setup.core.snapshot(setup.project).await.unwrap().revision;
+        setup
+            .core
+            .apply(setup.project, revision, vec![command])
+            .await
+    };
+    assert!(matches!(
+        edit(TimelineCommandDto::CreateCaptions).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    let placed = edit(place(0, 0)).await.unwrap();
+    assert_eq!(captions(&placed), []);
+    let created = edit(TimelineCommandDto::CreateCaptions).await.unwrap();
+    assert_eq!(captions(&created), [(0, "Hola".into())]);
+    let again = edit(place(0, 5)).await.unwrap();
+    assert_eq!(
+        captions(&again),
+        [(0, "Hola".into()), (5 * second, "Hola".into())]
+    );
+    let silent = edit(place(30, 0)).await.unwrap();
+    assert_eq!(captions(&silent), [(5 * second, "Hola".into())]);
+}
+
+#[tokio::test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+async fn editing_five_hundred_clips_stays_fast() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let frame = contracts::TICKS_PER_SECOND / 30;
+    let place = |index: i64| TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: 30 * frame,
+        track: None,
+        at_ticks: index * 30 * frame,
+        mode: PlaceMode::Overwrite,
+    };
+    let mut current = setup.core.snapshot(setup.project).await.unwrap();
+    current = setup
+        .core
+        .apply(
+            setup.project,
+            current.revision,
+            (0..250).map(place).collect(),
+        )
+        .await
+        .unwrap();
+    let mut taken = Vec::new();
+    for round in 0..40 {
+        let clips: Vec<_> = current
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .collect();
+        assert_eq!(clips.len(), 500);
+        let trim = TimelineCommandDto::Trim {
+            clip: clips[round].id,
+            edge: ClipEdge::End,
+            delta_ticks: -frame,
+            style: TrimStyle::Ripple,
+        };
+        let started = std::time::Instant::now();
+        current = setup
+            .core
+            .apply(setup.project, current.revision, vec![trim])
+            .await
+            .unwrap();
+        taken.push(started.elapsed());
+    }
+    taken.sort();
+    println!("median {:?}, p95 {:?}", taken[20], taken[37]);
+    assert!(taken[37] < Duration::from_millis(100));
+}
+
+#[tokio::test]
+async fn dictation_returns_text_and_reports_a_missing_microphone() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    assert!(matches!(
+        setup.core.start_dictation().await,
+        Err(ServiceError::Unavailable { service, .. }) if service == "microphone"
+    ));
+    let text = setup.core.finish_dictation().await.unwrap();
+    assert_eq!(text, "un reel de Laura");
+}
+
+#[tokio::test]
+async fn a_look_is_animated_with_keyframes_and_survives_other_changes() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let second = contracts::TICKS_PER_SECOND;
+    let title = TimelineCommandDto::PlaceTitle {
+        text: "Hola".into(),
+        at_ticks: 0,
+        duration_ticks: 4 * second,
+    };
+    let placed = core.apply(project, 0, vec![title]).await.unwrap();
+    let clip = clips(&placed, TrackType::Video)[0].id;
+    let keyframe = |at_ticks, value, curve| TimelineCommandDto::SetKeyframe {
+        clip,
+        keyframe: KeyframeDto {
+            property: LookProperty::Scale,
+            at_ticks,
+            value,
+            curve,
+        },
+    };
+    let animation = vec![
+        keyframe(3 * second, 2.0, Curve::Linear),
+        keyframe(second, 1.0, Curve::Smooth),
+    ];
+    let animated = core.apply(project, 1, animation).await.unwrap();
+    let shown = clips(&animated, TrackType::Video)[0];
+    for tenth in 0..40 {
+        let at = tenth * second / 10;
+        let expected = domain::Animated::Keyframes(vec![
+            domain::Keyframe {
+                at: TimeCode::from_ticks(second),
+                value: 1.0,
+                easing: domain::Easing::Smooth,
+            },
+            domain::Keyframe {
+                at: TimeCode::from_ticks(3 * second),
+                value: 2.0,
+                easing: domain::Easing::Linear,
+            },
+        ])
+        .sample(TimeCode::from_ticks(at));
+        assert!((shown.value_at(LookProperty::Scale, at) - expected).abs() < 1e-4);
+    }
+
+    let look = LookDto {
+        opacity: 0.5,
+        ..shown.look
+    };
+    let faded = core
+        .apply(project, 2, vec![TimelineCommandDto::SetLook { clip, look }])
+        .await
+        .unwrap();
+    assert_eq!(clips(&faded, TrackType::Video)[0].keyframes.len(), 2);
+
+    let outside = keyframe(9 * second, 1.0, Curve::Linear);
+    assert!(matches!(
+        core.apply(project, 3, vec![outside]).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    let remove = |at_ticks| TimelineCommandDto::RemoveKeyframe {
+        clip,
+        property: LookProperty::Scale,
+        at_ticks,
+    };
+    let still = core
+        .apply(project, 3, vec![remove(second), remove(3 * second)])
+        .await
+        .unwrap();
+    let still = clips(&still, TrackType::Video)[0];
+    assert!(still.keyframes.is_empty() && (still.look.scale - 2.0).abs() < 1e-4);
+}
+
+#[tokio::test]
+async fn the_format_and_the_music_level_can_be_changed_and_undone() {
+    let Setup { core, project, .. } = setup(Script::new(true, vec![])).await;
+    let asset = core.assets(project).await.unwrap()[0].id;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: contracts::TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let music = clips(&placed, TrackType::Audio)[0];
+    let lowered = |duck_db| TimelineCommandDto::SetVolume {
+        clip: music.id,
+        volume: VolumeDto {
+            duck_db,
+            ..music.volume
+        },
+    };
+    let square = TimelineCommandDto::SetFormat {
+        format: FormatDto::Square,
+    };
+    let edited = core
+        .apply(project, 1, vec![square, lowered(12.0)])
+        .await
+        .unwrap();
+    assert_eq!((edited.width, edited.height), FormatDto::Square.size());
+    let level = clips(&edited, TrackType::Audio)[0].volume.duck_db;
+    assert!((level - 12.0).abs() < 1e-6);
+    assert!(core.apply(project, 2, vec![lowered(-5.0)]).await.is_err());
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!((undone.width, undone.height), FormatDto::Vertical.size());
 }

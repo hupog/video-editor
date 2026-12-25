@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*", "xtask"]
 exclude = ["spikes"]
-default-members = ["crates/ai-providers", "crates/application", "crates/cli", "crates/contracts", "crates/domain", "crates/contract-tests", "crates/storage", "xtask"]
+default-members = ["crates/ai-providers", "crates/application", "crates/cli", "crates/contracts", "crates/domain", "crates/contract-tests", "crates/storage", "crates/web-media", "xtask"]
 
 [workspace.package]
 version = "0.0.1"
@@ -30,6 +30,7 @@ render = { path = "crates/render" }
 storage = { path = "crates/storage" }
 ui = { path = "crates/ui" }
 video-surface = { path = "crates/video-surface" }
+web-media = { path = "crates/web-media" }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1"

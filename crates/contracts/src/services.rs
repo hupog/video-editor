@@ -2,8 +2,8 @@ use crate::error::{Result, SetupError};
 use crate::events::EventEnvelope;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
-    EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary, SetupDto,
-    ThumbnailDto, TimelineCommandDto, TimelineDto,
+    DownloadDto, EditorialProfileDto, JobId, JobStatusDto, PlaybackStateDto, ProjectSummary,
+    SetupDto, ThumbnailDto, TimelineCommandDto, TimelineDto,
 };
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -29,6 +29,7 @@ pub trait MediaLibraryService: Send + Sync {
 
 pub trait PlaybackService: Send + Sync {
     fn open(&self, project: Uuid) -> Result<()>;
+    fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()>;
     fn play(&self);
     fn pause(&self);
     fn seek(&self, ticks: i64);
@@ -94,4 +95,13 @@ pub trait SetupService: Send + Sync {
     fn current(&self) -> SetupDto;
     fn save(&self, setup: SetupDto) -> std::result::Result<(), SetupError>;
     fn restart(&self) -> std::result::Result<(), SetupError>;
+    fn speech_model_bytes(&self) -> u64;
+    fn download_speech_model(&self, data_folder: String) -> BoxStream<DownloadDto>;
+}
+
+#[async_trait]
+pub trait DictationService: Send + Sync {
+    async fn start_dictation(&self) -> Result<()>;
+    async fn finish_dictation(&self) -> Result<String>;
+    async fn cancel_dictation(&self);
 }

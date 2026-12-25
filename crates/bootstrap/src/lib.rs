@@ -7,7 +7,7 @@ use ai_providers::Connections;
 use application::Ports;
 use domain::{PlaybackEngine, StorageError};
 use media_io::Probe;
-use pipeline::{GpuExporter, LocalAnalyzer, Player, Preview};
+use pipeline::{GpuExporter, LocalAnalyzer, LocalDictation, Player, Preview};
 use std::sync::Arc;
 use storage::SqliteRepository;
 use thiserror::Error;
@@ -34,11 +34,13 @@ pub fn start_with_player(config: &Config) -> Result<(Core, Arc<dyn VideoSurface>
 fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Core, StartError> {
     std::fs::create_dir_all(&config.data_dir)?;
     let storage = Arc::new(SqliteRepository::open(&config.database())?);
+    let analyzer = Arc::new(LocalAnalyzer::new(config.speech_model.clone()));
     Ok(Core::new(Ports {
         projects: storage.clone(),
         settings: storage,
         probe: Arc::new(Probe),
-        analyzer: Arc::new(LocalAnalyzer::new(config.speech_model.clone())),
+        analyzer: analyzer.clone(),
+        dictation: Arc::new(LocalDictation::new(analyzer)),
         exporter: Arc::new(GpuExporter),
         ai: Arc::new(Connections::new(config.ollama_url.clone())),
         preview: Arc::new(Preview),

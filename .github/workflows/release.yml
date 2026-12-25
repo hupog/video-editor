@@ -2,13 +2,14 @@ name: Release
 
 on:
   push:
-    branches: [master]
+    branches: [master, development]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -18,6 +19,7 @@ env:
 
 jobs:
   windows:
+    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
     runs-on: windows-2022
     timeout-minutes: 120
     defaults:
@@ -30,9 +32,13 @@ jobs:
       - name: Read the version
         id: version
         run: echo "tag=v$(tools/version.sh --require-new)" >> "$GITHUB_OUTPUT"
+      - name: Build in a short path
+        run: echo "CARGO_TARGET_DIR=${GITHUB_WORKSPACE:0:2}\\t" >> "$GITHUB_ENV"
       - name: Install Rust
         run: rustup toolchain install 1.100 --profile minimal && rustup default 1.100
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: . -> ${{ env.CARGO_TARGET_DIR }}
       - name: Install the Vulkan SDK
         shell: pwsh
         run: |
@@ -44,6 +50,9 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "The Vulkan SDK installer failed with code $($process.ExitCode)" }
           "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           "$sdk\Bin" >> $env:GITHUB_PATH
+          $loader = "$env:SystemRoot\System32\vulkan-1.dll"
+          if (-not (Test-Path $loader)) { Start-Process "$sdk\Helpers\VulkanRT.exe" -Wait -ArgumentList '/S' }
+          if (-not (Test-Path $loader)) { throw 'The Vulkan loader was not installed' }
       - name: Get FFmpeg
         shell: pwsh
         run: |
@@ -58,9 +67,29 @@ jobs:
           "LIBCLANG_PATH=$env:ProgramFiles\LLVM\bin" >> $env:GITHUB_ENV
           'CMAKE_GENERATOR=Ninja' >> $env:GITHUB_ENV
       - name: Build
-        run: cargo build --locked --release -p app-desktop -p app-cli
-      - name: Test the settings
-        run: cargo test --locked --release -p bootstrap
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set CC=cl
+          set CXX=cl
+          echo VC_RUNTIME=%VCToolsRedistDir%x64\Microsoft.VC143.CRT>> "%GITHUB_ENV%"
+          cargo build --locked --release -p app-desktop -p app-cli > "%RUNNER_TEMP%\build.log" 2>&1
+          set CODE=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\build.log"
+          exit /b %CODE%
+      - name: Test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set CC=cl
+          set CXX=cl
+          cargo test --locked --release -p bootstrap -p app-desktop -p app-cli > "%RUNNER_TEMP%\build.log" 2>&1
+          set CODE=%ERRORLEVEL%
+          type "%RUNNER_TEMP%\build.log"
+          exit /b %CODE%
+      - name: Explain the failure
+        if: failure()
+        run: tools/explain.sh "$RUNNER_TEMP/build.log"
       - name: Package
         id: package
         env:
@@ -69,17 +98,27 @@ jobs:
         run: |
           $name = "video-editor-$env:TAG-windows-x64"
           New-Item -ItemType Directory "$name\licenses" | Out-Null
-          Copy-Item target\release\video-editor-desktop.exe, target\release\video-editor.exe, "$env:FFMPEG_DIR\bin\*.dll" $name
+          Copy-Item "$env:CARGO_TARGET_DIR\release\video-editor-desktop.exe", "$env:CARGO_TARGET_DIR\release\video-editor.exe", "$env:FFMPEG_DIR\bin\*.dll" $name
+          Copy-Item "$env:VC_RUNTIME\msvcp140*.dll", "$env:VC_RUNTIME\vcruntime140*.dll", "$env:SystemRoot\System32\vulkan-1.dll" $name
           Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" "$name\licenses\FFmpeg.txt"
           Copy-Item crates\render\fonts\OFL.txt "$name\licenses\Poppins.txt"
+          Copy-Item "$env:VULKAN_SDK\Licenses\LICENSE.txt" "$name\licenses\Vulkan.txt"
+          cmd /c "cargo xtask licenses > $name\licenses\Rust.txt"
+          if ($LASTEXITCODE -ne 0) { throw 'The licenses could not be collected' }
           & "$name\video-editor.exe" --version
           if ($LASTEXITCODE -ne 0) { throw 'The packaged program does not start' }
           Compress-Archive $name "$name.zip"
-          (Get-FileHash "$name.zip" -Algorithm SHA256).Hash.ToLower() + "  $name.zip" | Set-Content "$name.zip.sha256"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$($env:TAG.Substring(1))" "/DSource=$PWD\$name" "/O$PWD" tools\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw 'The installer could not be built' }
+          Start-Process ".\$name-setup.exe" -Wait -ArgumentList '/VERYSILENT', '/NOICONS', "/DIR=$env:RUNNER_TEMP\installed"
+          & "$env:RUNNER_TEMP\installed\video-editor.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw 'The installed program does not start' }
+          foreach ($file in "$name.zip", "$name-setup.exe") { (Get-FileHash $file -Algorithm SHA256).Hash.ToLower() + "  $file" | Set-Content "$file.sha256" }
           "name=$name" >> $env:GITHUB_OUTPUT
       - name: Create the tag and the release
+        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           NAME: ${{ steps.package.outputs.name }}
-        run: gh release create "$TAG" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+        run: gh release create "$TAG" "$NAME-setup.exe" "$NAME-setup.exe.sha256" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

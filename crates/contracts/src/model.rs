@@ -130,6 +130,105 @@ pub struct ClipDto {
     pub color: ColorDto,
     pub volume: VolumeDto,
     pub transition: Option<TransitionDto>,
+    pub keyframes: Vec<KeyframeDto>,
+}
+
+impl ClipDto {
+    pub fn is_animated(&self, property: LookProperty) -> bool {
+        self.keyframes_of(property).next().is_some()
+    }
+
+    pub fn keyframes_of(&self, property: LookProperty) -> impl Iterator<Item = &KeyframeDto> {
+        self.keyframes
+            .iter()
+            .filter(move |keyframe| keyframe.property == property)
+    }
+
+    pub fn value_at(&self, property: LookProperty, at_ticks: i64) -> f32 {
+        let before = self
+            .keyframes_of(property)
+            .take_while(|keyframe| keyframe.at_ticks <= at_ticks)
+            .last();
+        let after = self
+            .keyframes_of(property)
+            .find(|keyframe| keyframe.at_ticks > at_ticks);
+        match (before, after) {
+            (Some(from), Some(to)) => {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_precision_loss,
+                    reason = "interpolation needs no more than f32 precision"
+                )]
+                let progress = ((at_ticks - from.at_ticks) as f64
+                    / (to.at_ticks - from.at_ticks) as f64) as f32;
+                let eased = match from.curve {
+                    Curve::Linear => progress,
+                    Curve::Hold => 0.0,
+                    Curve::Smooth => progress * progress * (3.0 - 2.0 * progress),
+                };
+                from.value + (to.value - from.value) * eased
+            }
+            (Some(only), None) | (None, Some(only)) => only.value,
+            (None, None) => match property {
+                LookProperty::X => self.look.x,
+                LookProperty::Y => self.look.y,
+                LookProperty::Scale => self.look.scale,
+                LookProperty::Rotation => self.look.rotation_degrees,
+                LookProperty::Opacity => self.look.opacity,
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FormatDto {
+    Vertical,
+    Square,
+    Horizontal,
+}
+
+impl FormatDto {
+    pub const ALL: [Self; 3] = [Self::Vertical, Self::Square, Self::Horizontal];
+
+    pub const fn size(self) -> (u32, u32) {
+        match self {
+            Self::Vertical => (1080, 1920),
+            Self::Square => (1080, 1080),
+            Self::Horizontal => (1920, 1080),
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Vertical => "9:16",
+            Self::Square => "1:1",
+            Self::Horizontal => "16:9",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LookProperty {
+    X,
+    Y,
+    Scale,
+    Rotation,
+    Opacity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Curve {
+    Linear,
+    Smooth,
+    Hold,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeyframeDto {
+    pub property: LookProperty,
+    pub at_ticks: i64,
+    pub value: f32,
+    pub curve: Curve,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -177,6 +276,7 @@ pub struct VolumeDto {
     pub gain_db: f32,
     pub fade_in_ticks: i64,
     pub fade_out_ticks: i64,
+    pub duck_db: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +307,13 @@ pub struct TrackDto {
     pub solo: bool,
     pub hidden: bool,
     pub clips: Vec<ClipDto>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadDto {
+    Running { done_bytes: u64 },
+    Ready { path: String },
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -288,6 +395,7 @@ pub enum TimelineCommandDto {
         at_ticks: i64,
         mode: PlaceMode,
     },
+    CreateCaptions,
     SplitAll {
         at_ticks: i64,
     },
@@ -302,6 +410,18 @@ pub enum TimelineCommandDto {
     SetLook {
         clip: Uuid,
         look: LookDto,
+    },
+    SetKeyframe {
+        clip: Uuid,
+        keyframe: KeyframeDto,
+    },
+    RemoveKeyframe {
+        clip: Uuid,
+        property: LookProperty,
+        at_ticks: i64,
+    },
+    SetFormat {
+        format: FormatDto,
     },
     SetColor {
         clip: Uuid,
@@ -436,10 +556,12 @@ pub enum LanguageDto {
     English,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SetupDto {
     pub language: LanguageDto,
     pub data_folder: String,
     pub speech_model: Option<String>,
     pub ollama_url: String,
+    #[serde(default)]
+    pub panels: Vec<f32>,
 }

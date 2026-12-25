@@ -755,8 +755,11 @@ dependencies = [
  "sys-locale",
  "tempfile",
  "thiserror 2.0.24",
+ "tokio",
+ "tokio-stream",
  "tracing",
  "video-surface",
+ "web-media",
 ]
 
 [[package]]
@@ -5832,6 +5835,17 @@ dependencies = [
  "dlib",
  "log",
  "pkg-config",
+]
+
+[[package]]
+name = "web-media"
+version = "0.0.1"
+dependencies = [
+ "reqwest 0.13.5",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]
