@@ -243,6 +243,10 @@ impl ClipDto {
                 LookProperty::Scale => self.look.scale,
                 LookProperty::Rotation => self.look.rotation_degrees,
                 LookProperty::Opacity => self.look.opacity,
+                LookProperty::MaskX => self.mask.map_or(0.0, |mask| mask.x),
+                LookProperty::MaskY => self.mask.map_or(0.0, |mask| mask.y),
+                LookProperty::MaskWidth => self.mask.map_or(0.0, |mask| mask.width),
+                LookProperty::MaskHeight => self.mask.map_or(0.0, |mask| mask.height),
             },
         }
     }
@@ -297,6 +301,19 @@ pub enum LookProperty {
     Scale,
     Rotation,
     Opacity,
+    MaskX,
+    MaskY,
+    MaskWidth,
+    MaskHeight,
+}
+
+impl LookProperty {
+    pub const fn is_of_mask(self) -> bool {
+        matches!(
+            self,
+            Self::MaskX | Self::MaskY | Self::MaskWidth | Self::MaskHeight
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,6 +369,7 @@ pub struct ColorDto {
     pub shadows: f32,
     pub highlights: f32,
     pub vignette: f32,
+    pub pixelate: f32,
     pub key: KeyDto,
     pub key_strength: f32,
     pub shadow_tint: [f32; 3],
@@ -370,6 +388,7 @@ impl Default for ColorDto {
             shadows: 0.0,
             highlights: 0.0,
             vignette: 0.0,
+            pixelate: 0.0,
             key: KeyDto::None,
             key_strength: 0.5,
             shadow_tint: [0.0; 3],
@@ -589,6 +608,10 @@ pub enum TimelineCommandDto {
     SetMask {
         clip: Uuid,
         mask: Option<MaskDto>,
+    },
+    HoldMask {
+        clip: Uuid,
+        at_ticks: i64,
     },
     SetVolume {
         clip: Uuid,

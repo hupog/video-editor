@@ -82,6 +82,10 @@ Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede r
 ## Color
 El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y medidores de luz y color. Una capa de ajuste (clic derecho en la línea de tiempo) aplica todo eso a lo que tiene debajo. Los LUT se leen desde donde estén: si el archivo se mueve, el clip se ve sin él.
 
+**Aclarar o tapar una cara:** pon una capa de ajuste encima del vídeo y pulsa **Seguir la cara con la máscara** en su inspector. Crea una elipse alrededor de la cara y la mueve con ella; aguanta pérdidas cortas. Después sube **Exposición** para aclararla o **Pixelado** para taparla. La posición y el tamaño son fotogramas clave: se corrigen con los controles de la máscara. **Dejar de seguir** la deja fija donde está. En un clip de vídeo la máscara recorta la imagen.
+
+Si la persona sale del plano, la máscara se queda en el último sitio. Si cambias el encuadre, la velocidad o el formato después de seguir, vuelve a pulsar el botón. Revisa el vídeo entero antes de publicar una cara tapada.
+
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.
 

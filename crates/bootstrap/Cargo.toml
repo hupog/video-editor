@@ -26,5 +26,8 @@ tokio-stream.workspace = true
 video-surface.workspace = true
 web-media.workspace = true
 
+[dev-dependencies]
+uuid.workspace = true
+
 [lints]
 workspace = true

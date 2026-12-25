@@ -1,4 +1,5 @@
 use super::*;
+use crate::animated::{Animated, Easing, Keyframe};
 use crate::history::{History, Revision};
 use crate::ids::{AssetId, SequenceId};
 use crate::timeline::AssetFacts;
@@ -602,4 +603,41 @@ proptest! {
         prop_assert_eq!((clip.start, clip.end()), (start, cut));
         prop_assert_eq!((right.start, right.end()), (cut, end));
     }
+}
+
+#[test]
+fn an_old_fixed_mask_still_loads_and_a_moving_one_is_cut_with_its_clip() {
+    let saved = r#"{"shape":"ellipse","x":0.5,"y":0.4,"width":0.6,"height":0.3,"feather":0.1,"inverted":true}"#;
+    let old: Mask = serde_json::from_str(saved).unwrap();
+    assert_eq!(old.x, Animated::Fixed(0.5));
+    assert_eq!(old.height, Animated::Fixed(0.3));
+
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let masked = |x| EditCommand::SetMask {
+        clip: clip_id(0),
+        mask: Some(Mask { x, ..old.clone() }),
+    };
+    let moving = Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 0.8)]);
+    let split = EditCommand::Split {
+        clip: clip_id(0),
+        at: seconds(1),
+    };
+    let before = apply(&sample(), &[masked(moving.clone())], &assets()).unwrap();
+    let after = apply(&before, &[split], &assets()).unwrap();
+    let shown = |timeline: &Timeline, at: TimeCode| {
+        let clip = timeline.tracks()[0].clip_at(at).unwrap();
+        clip.mask.as_ref().unwrap().x.sample(at - clip.start)
+    };
+    for millis in [0, 500, 1000, 1500, 2500] {
+        let at = TimeCode::from_millis(millis);
+        assert!((shown(&before, at) - shown(&after, at)).abs() < 1e-4);
+    }
+    let read: Timeline = serde_json::from_value(serde_json::to_value(&after).unwrap()).unwrap();
+    assert_eq!(read, after);
+    let outside = Animated::Keyframes(vec![keyframe(0, 5.0)]);
+    assert!(apply(&sample(), &[masked(outside)], &assets()).is_err());
 }

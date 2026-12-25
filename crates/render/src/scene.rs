@@ -1,6 +1,6 @@
 use domain::{
-    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, StyleId, TimeCode, Timeline,
-    Title, Track, TrackKind, TransitionKind, Word,
+    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, StyleId, TimeCode,
+    Timeline, Title, Track, TrackKind, TransitionKind, Word,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -19,6 +19,31 @@ pub enum LayerSource<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaskArea {
+    pub shape: MaskShape,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub feather: f32,
+    pub inverted: bool,
+}
+
+impl MaskArea {
+    fn at(mask: &Mask, elapsed: TimeCode) -> Self {
+        Self {
+            shape: mask.shape,
+            x: mask.x.sample(elapsed),
+            y: mask.y.sample(elapsed),
+            width: mask.width.sample(elapsed),
+            height: mask.height.sample(elapsed),
+            feather: mask.feather,
+            inverted: mask.inverted,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layer<'a> {
     pub clip: ClipId,
     pub source: LayerSource<'a>,
@@ -30,7 +55,7 @@ pub struct Layer<'a> {
     pub opacity: f32,
     pub color: ColorAdjust,
     pub lut: Option<&'a Lut>,
-    pub mask: Option<Mask>,
+    pub mask: Option<MaskArea>,
 }
 
 pub fn layers_at(timeline: &Timeline, time: TimeCode) -> Vec<Layer<'_>> {
@@ -118,7 +143,7 @@ fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
         opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
         color: clip.color,
         lut: clip.lut.as_ref(),
-        mask: clip.mask,
+        mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
     }
 }
 

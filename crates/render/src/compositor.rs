@@ -1,7 +1,8 @@
 use crate::gpu::RenderError;
+use crate::scene::MaskArea;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
-use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, Mask, MaskShape};
+use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -64,7 +65,7 @@ pub struct Drawing<'a> {
     pub opacity: f32,
     pub color: ColorAdjust,
     pub grading: Option<Grading<'a>>,
-    pub mask: Option<Mask>,
+    pub mask: Option<MaskArea>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -836,7 +837,7 @@ fn look(drawing: &Drawing<'_>) -> Uniforms {
             drawing.color.shadows,
             drawing.color.highlights,
             drawing.color.vignette,
-            0.0,
+            drawing.color.pixelate,
         ],
         key: [
             match drawing.color.key {

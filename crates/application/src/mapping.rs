@@ -8,7 +8,7 @@ use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
     Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape, MediaError,
     MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode,
-    TimeRange, Track, TrackKind, Transform, TransitionKind,
+    TimeRange, Track, TrackKind, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -190,16 +190,25 @@ pub(crate) fn preference(preference: &Preference) -> PreferenceDto {
     }
 }
 
-fn keyframes(transform: &Transform) -> Vec<KeyframeDto> {
-    let properties = [
+fn keyframes(clip: &Clip) -> Vec<KeyframeDto> {
+    let transform = &clip.transform;
+    let look = [
         (LookProperty::X, &transform.x),
         (LookProperty::Y, &transform.y),
         (LookProperty::Scale, &transform.scale),
         (LookProperty::Rotation, &transform.rotation),
         (LookProperty::Opacity, &transform.opacity),
     ];
+    let masked = clip.mask.iter().flat_map(|mask| {
+        [
+            (LookProperty::MaskX, &mask.x),
+            (LookProperty::MaskY, &mask.y),
+            (LookProperty::MaskWidth, &mask.width),
+            (LookProperty::MaskHeight, &mask.height),
+        ]
+    });
     let mut found = Vec::new();
-    for (property, animated) in properties {
+    for (property, animated) in look.into_iter().chain(masked) {
         if let Animated::Keyframes(frames) = animated {
             found.extend(frames.iter().map(|frame| KeyframeDto {
                 property,
@@ -262,6 +271,7 @@ fn clip(clip: &Clip) -> ClipDto {
             shadows: clip.color.shadows,
             highlights: clip.color.highlights,
             vignette: clip.color.vignette,
+            pixelate: clip.color.pixelate,
             key: match clip.color.key {
                 KeyScreen::None => KeyDto::None,
                 KeyScreen::Green => KeyDto::Green,
@@ -277,15 +287,15 @@ fn clip(clip: &Clip) -> ClipDto {
             path: lut.path.clone(),
             strength: lut.strength,
         }),
-        mask: clip.mask.map(|mask| MaskDto {
+        mask: clip.mask.as_ref().map(|mask| MaskDto {
             shape: match mask.shape {
                 MaskShape::Rectangle => MaskShapeDto::Rectangle,
                 MaskShape::Ellipse => MaskShapeDto::Ellipse,
             },
-            x: mask.x,
-            y: mask.y,
-            width: mask.width,
-            height: mask.height,
+            x: start_value(&mask.x),
+            y: start_value(&mask.y),
+            width: start_value(&mask.width),
+            height: start_value(&mask.height),
             feather: mask.feather,
             inverted: mask.inverted,
         }),
@@ -300,7 +310,7 @@ fn clip(clip: &Clip) -> ClipDto {
             style: transition_style(transition.kind),
             duration_ticks: transition.duration.ticks(),
         }),
-        keyframes: keyframes(&clip.transform),
+        keyframes: keyframes(clip),
     }
 }
 

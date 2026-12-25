@@ -3,6 +3,7 @@ use crate::drafting::{Drafting, Source};
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
 use crate::mapping::{self, invalid};
+use crate::masking;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -244,6 +245,17 @@ impl Shared {
             Ok((history.revision(), transform))
         })?;
         let command = EditCommand::SetTransform { clip, transform };
+        self.edit(id, revision, &[command], Origin::User)
+    }
+
+    fn mask_face(&self, id: ProjectId, clip: Uuid) -> Result<Arc<TimelineDto>> {
+        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let assets = self.assets(id)?;
+        let found = masking::on_face(&timeline, clip, &assets, self.ports.faces.as_ref())?;
+        let (revision, command) = self.with_history(id, |history| {
+            let current = manual::find(history.timeline(), clip)?.1;
+            Ok((history.revision(), masking::placed(current, found)))
+        })?;
         self.edit(id, revision, &[command], Origin::User)
     }
 
@@ -1031,6 +1043,11 @@ impl TimelineService for Core {
     async fn follow_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>> {
         let shared = Arc::clone(&self.shared);
         blocking(move || shared.follow_face(ProjectId::from_uuid(project), clip)).await
+    }
+
+    async fn mask_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>> {
+        let shared = Arc::clone(&self.shared);
+        blocking(move || shared.mask_face(ProjectId::from_uuid(project), clip)).await
     }
 
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {

@@ -283,7 +283,7 @@ impl Timeline {
             }
             EditCommand::SetColor { clip, color } => self.clip_mut(*clip)?.color = *color,
             EditCommand::SetLut { clip, lut } => self.clip_mut(*clip)?.lut.clone_from(lut),
-            EditCommand::SetMask { clip, mask } => self.clip_mut(*clip)?.mask = *mask,
+            EditCommand::SetMask { clip, mask } => self.clip_mut(*clip)?.mask.clone_from(mask),
             EditCommand::SetSound { clip, sound } => self.clip_mut(*clip)?.sound = sound.clone(),
             EditCommand::SetTransition { clip, transition } => {
                 self.clip_mut(*clip)?.transition_in = *transition;

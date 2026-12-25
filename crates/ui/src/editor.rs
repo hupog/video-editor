@@ -52,8 +52,9 @@ pub(crate) enum Message {
     LutOpened,
     LutChosen(Option<PathBuf>),
     ScopesToggled,
-    CurveChosen(Curve),
+    CurveChosen(Curve, bool),
     FollowFace(Uuid),
+    MaskFace(Uuid),
     SaveBrand,
     BrandSaved(Result<()>),
     JumpedTo(i64),
@@ -174,6 +175,7 @@ impl Exporting {
 enum Change {
     Apply(Vec<TimelineCommandDto>),
     FollowFace(Uuid),
+    MaskFace(Uuid),
     Undo,
     Redo,
 }
@@ -437,6 +439,7 @@ impl Editor {
                 match change {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
                     Change::FollowFace(clip) => services.follow_face(id, clip).await,
+                    Change::MaskFace(clip) => services.mask_face(id, clip).await,
                     Change::Undo => services.undo(id).await,
                     Change::Redo => services.redo(id).await,
                 }
@@ -717,17 +720,21 @@ impl Editor {
                 self.scopes = watching.then(Scopes::default);
                 self.surface.watch_colors(watching);
             }
-            Message::CurveChosen(curve) => {
+            Message::CurveChosen(curve, of_mask) => {
                 let commands = self
                     .inspected
                     .as_ref()
-                    .map(|inspected| inspected.curves(*curve, self.playhead));
+                    .map(|inspected| inspected.curves(*curve, *of_mask, self.playhead));
                 return commands.map_or_else(Task::none, |commands| self.apply(commands));
             }
-            Message::FollowFace(clip) => {
+            Message::FollowFace(clip) | Message::MaskFace(clip) => {
                 let searching = language.pick("Buscando la cara…", "Looking for the face…");
                 self.notice = Some(searching.into());
-                return self.change(Change::FollowFace(*clip));
+                let change = match message {
+                    Message::MaskFace(_) => Change::MaskFace(*clip),
+                    _ => Change::FollowFace(*clip),
+                };
+                return self.change(change);
             }
             Message::SaveBrand => {
                 let Some(style) = self.inspected.as_ref().map(Inspected::text_style) else {
@@ -799,8 +806,9 @@ impl Editor {
             | Message::LutOpened
             | Message::LutChosen(_)
             | Message::ScopesToggled
-            | Message::CurveChosen(_)
+            | Message::CurveChosen(..)
             | Message::FollowFace(_)
+            | Message::MaskFace(_)
             | Message::SaveBrand
             | Message::BrandSaved(Ok(()))
             | Message::JumpedTo(_) => return self.inspecting(&message, language),

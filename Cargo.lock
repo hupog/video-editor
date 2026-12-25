@@ -773,6 +773,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+ "uuid",
  "video-surface",
  "web-media",
 ]

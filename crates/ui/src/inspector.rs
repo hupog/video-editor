@@ -32,6 +32,7 @@ pub(crate) enum Property {
     Shadows,
     Highlights,
     Vignette,
+    Pixelate,
     KeyStrength,
     LutStrength,
     TextSize,
@@ -86,6 +87,10 @@ const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
         Property::Scale => (LookProperty::Scale, 100.0),
         Property::Rotation => (LookProperty::Rotation, 1.0),
         Property::Opacity => (LookProperty::Opacity, 100.0),
+        Property::MaskX => (LookProperty::MaskX, 100.0),
+        Property::MaskY => (LookProperty::MaskY, 100.0),
+        Property::MaskWidth => (LookProperty::MaskWidth, 100.0),
+        Property::MaskHeight => (LookProperty::MaskHeight, 100.0),
         _ => return None,
     })
 }
@@ -181,6 +186,7 @@ impl Inspected {
             Property::Shadows => self.color.shadows = value / 100.0,
             Property::Highlights => self.color.highlights = value / 100.0,
             Property::Vignette => self.color.vignette = value / 100.0,
+            Property::Pixelate => self.color.pixelate = value / 100.0,
             Property::TextSize => self.text_style.size = value / 100.0,
             Property::CaptionHeight => self.text_style.caption_height = 1.0 - value / 100.0,
             Property::KeyStrength => self.color.key_strength = value / 100.0,
@@ -238,6 +244,7 @@ impl Inspected {
             | Property::Shadows
             | Property::Highlights
             | Property::Vignette
+            | Property::Pixelate
             | Property::KeyStrength => self.color_command(self.color),
             Property::MaskX
             | Property::MaskY
@@ -276,7 +283,7 @@ impl Inspected {
         }
     }
 
-    fn masking(&self, language: Language) -> Element<'_, Message> {
+    fn masking(&self, language: Language, playhead: i64) -> Element<'_, Message> {
         let choice = |label, active, mask: Option<MaskDto>| {
             button(text(label).size(12))
                 .padding([4, 8])
@@ -307,6 +314,7 @@ impl Inspected {
                 ),
             ]
             .spacing(6),
+            self.face_mask(language, playhead),
         ]
         .spacing(6);
         let Some(mask) = self.mask else {
@@ -316,43 +324,130 @@ impl Inspected {
             inverted: !mask.inverted,
             ..mask
         });
-        for (label, property, value, low) in [
-            (
-                language.pick("Centro X", "Center X"),
-                Property::MaskX,
-                mask.x,
-                0.0,
-            ),
-            (
-                language.pick("Centro Y", "Center Y"),
-                Property::MaskY,
-                mask.y,
-                0.0,
-            ),
-            (
-                language.pick("Ancho", "Width"),
-                Property::MaskWidth,
-                mask.width,
-                1.0,
-            ),
-            (
-                language.pick("Alto", "Height"),
-                Property::MaskHeight,
-                mask.height,
-                1.0,
-            ),
-            (
-                language.pick("Suavidad", "Feather"),
-                Property::MaskFeather,
-                mask.feather,
-                0.0,
-            ),
-        ] {
-            let limit = if low > 0.0 { 200.0 } else { 100.0 };
-            content = content.push(control(label, property, low..=limit, value * 100.0, 1.0));
+        let (rows, current) = self.animated_rows(
+            [
+                (
+                    language.pick("Centro X", "Center X"),
+                    Property::MaskX,
+                    0.0..=100.0,
+                    1.0,
+                ),
+                (
+                    language.pick("Centro Y", "Center Y"),
+                    Property::MaskY,
+                    0.0..=100.0,
+                    1.0,
+                ),
+                (
+                    language.pick("Ancho", "Width"),
+                    Property::MaskWidth,
+                    1.0..=200.0,
+                    1.0,
+                ),
+                (
+                    language.pick("Alto", "Height"),
+                    Property::MaskHeight,
+                    1.0..=200.0,
+                    1.0,
+                ),
+            ],
+            playhead,
+        );
+        content = content.push(rows).push(control(
+            language.pick("Suavidad", "Feather"),
+            Property::MaskFeather,
+            0.0..=100.0,
+            mask.feather * 100.0,
+            1.0,
+        ));
+        if self.is_mask_animated() {
+            content = content.push(self.keyframes(language, playhead, current, true));
         }
         let label = language.pick("Invertir", "Invert");
         content.push(choice(label, mask.inverted, inverted)).into()
+    }
+
+    fn is_mask_animated(&self) -> bool {
+        self.keyframes_shown(true).next().is_some()
+    }
+
+    fn keyframes_shown(&self, of_mask: bool) -> impl Iterator<Item = &KeyframeDto> {
+        self.source
+            .keyframes
+            .iter()
+            .filter(move |keyframe| keyframe.property.is_of_mask() == of_mask)
+    }
+
+    fn face_mask(&self, language: Language, playhead: i64) -> Element<'_, Message> {
+        let follow = button(
+            text(language.pick(
+                "Seguir la cara con la máscara",
+                "Follow the face with the mask",
+            ))
+            .size(12),
+        )
+        .padding([4, 8])
+        .style(style::quiet)
+        .on_press(Message::MaskFace(self.clip));
+        let mut buttons = row![follow].spacing(6);
+        if self.is_mask_animated() {
+            let last = self.source.duration_ticks;
+            let at_ticks = (playhead - self.source.start_ticks).clamp(0, last);
+            buttons = buttons.push(
+                button(text(language.pick("Dejar de seguir", "Stop following")).size(12))
+                    .padding([4, 8])
+                    .style(style::quiet)
+                    .on_press(Message::Edit(TimelineCommandDto::HoldMask {
+                        clip: self.clip,
+                        at_ticks,
+                    })),
+            );
+        }
+        let hint = if self.source.kind == ClipKind::Adjustment {
+            language.pick(
+                "Sigue a la persona del vídeo de debajo. Los colores y el pixelado se aplican dentro de la máscara.",
+                "Follows the person in the video below. Colors and pixelation apply inside the mask.",
+            )
+        } else {
+            language.pick(
+                "Aquí la máscara recorta el vídeo. Para aclarar o tapar una cara, ponle encima una capa de ajuste.",
+                "Here the mask cuts out the video. To brighten or hide a face, put an adjustment layer above it.",
+            )
+        };
+        column![
+            buttons.wrap(),
+            text(hint).size(11).style(style::muted).width(Fill)
+        ]
+        .spacing(6)
+        .into()
+    }
+
+    fn animated_rows<const N: usize>(
+        &self,
+        rows: [(&'static str, Property, std::ops::RangeInclusive<f32>, f32); N],
+        playhead: i64,
+    ) -> (Element<'_, Message>, Option<KeyframeDto>) {
+        let mut content = Column::new().spacing(6);
+        let mut current = None;
+        for (label, property, range, step) in rows {
+            let Some((look, unit)) = animatable(property) else {
+                continue;
+            };
+            let here = self
+                .moment(playhead)
+                .and_then(|at| self.keyframe_here(look, at));
+            current = current.or(here);
+            let value = self.shown(look, playhead) * unit;
+            content = content.push(
+                row![
+                    self.diamond(look, here, playhead),
+                    control(label, property, range, value, step)
+                ]
+                .spacing(4)
+                .align_y(Center),
+            );
+        }
+        (content.into(), current)
     }
 
     fn shaping(&self, language: Language) -> Element<'_, Message> {
@@ -459,7 +554,7 @@ impl Inspected {
             }
             content = content
                 .push(self.shaping(language))
-                .push(self.masking(language));
+                .push(self.masking(language, playhead));
         }
         if self.track == TrackType::Video {
             content = content.push(self.transition(language));
@@ -490,26 +585,8 @@ impl Inspected {
                 1.0,
             ),
         ];
-        let mut content = column![heading(language.pick("Imagen", "Picture"))].spacing(6);
-        let mut current = None;
-        for (label, property, range, step) in rows {
-            let Some((look, unit)) = animatable(property) else {
-                continue;
-            };
-            let here = self
-                .moment(playhead)
-                .and_then(|at| self.keyframe_here(look, at));
-            current = current.or(here);
-            let value = self.shown(look, playhead) * unit;
-            content = content.push(
-                row![
-                    self.diamond(look, here, playhead),
-                    control(label, property, range, value, step)
-                ]
-                .spacing(4)
-                .align_y(Center),
-            );
-        }
+        let (rows, current) = self.animated_rows(rows, playhead);
+        let mut content = column![heading(language.pick("Imagen", "Picture")), rows].spacing(6);
         if self.is_media {
             content = content.push(
                 row![
@@ -528,8 +605,8 @@ impl Inspected {
                 .align_y(Center),
             );
         }
-        if !self.source.keyframes.is_empty() {
-            content = content.push(self.keyframes(language, playhead, current));
+        if self.keyframes_shown(false).next().is_some() {
+            content = content.push(self.keyframes(language, playhead, current, false));
         }
         content.into()
     }
@@ -561,12 +638,11 @@ impl Inspected {
         language: Language,
         playhead: i64,
         current: Option<KeyframeDto>,
+        of_mask: bool,
     ) -> Element<'_, Message> {
         let at = playhead - self.source.start_ticks;
         let times = || {
-            self.source
-                .keyframes
-                .iter()
+            self.keyframes_shown(of_mask)
                 .map(|keyframe| keyframe.at_ticks)
                 .filter(|at| (0..=self.source.duration_ticks).contains(at))
         };
@@ -599,21 +675,24 @@ impl Inspected {
                     button(text(label).size(12))
                         .padding([4, 8])
                         .style(style::toggle(keyframe.curve == curve))
-                        .on_press(Message::CurveChosen(curve)),
+                        .on_press(Message::CurveChosen(curve, of_mask)),
                 );
             }
         }
         content.wrap().into()
     }
 
-    pub(crate) fn curves(&self, curve: Curve, playhead: i64) -> Vec<TimelineCommandDto> {
+    pub(crate) fn curves(
+        &self,
+        curve: Curve,
+        of_mask: bool,
+        playhead: i64,
+    ) -> Vec<TimelineCommandDto> {
         let Some(at) = self.moment(playhead) else {
             return Vec::new();
         };
         let near = |keyframe: &&KeyframeDto| (keyframe.at_ticks - at).abs() * 2 < self.frame_ticks;
-        self.source
-            .keyframes
-            .iter()
+        self.keyframes_shown(of_mask)
             .filter(near)
             .map(|keyframe| TimelineCommandDto::SetKeyframe {
                 clip: self.clip,
@@ -819,6 +898,13 @@ impl Inspected {
                 color.vignette * 100.0,
                 1.0
             ),
+            control(
+                language.pick("Pixelado", "Pixelation"),
+                Property::Pixelate,
+                0.0..=100.0,
+                color.pixelate * 100.0,
+                1.0
+            ),
             self.key(language),
         ]
         .spacing(6)
@@ -935,7 +1021,7 @@ fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iced_test::simulator;
+    use iced_test::Simulator;
 
     const FRAME: i64 = TICKS_PER_SECOND / 30;
 
@@ -980,8 +1066,14 @@ mod tests {
         Inspected::new(TrackType::Video, &clip, &timeline)
     }
 
+    fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
+        let size = iced::Size::new(420.0, 2400.0);
+        let view = inspected.view(Language::Spanish, playhead, None);
+        Simulator::with_size(iced::Settings::default(), size, view)
+    }
+
     fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {
-        let mut screen = simulator(inspected.view(Language::Spanish, playhead, None));
+        let mut screen = tall(inspected, playhead);
         screen.click(label).unwrap();
         screen.into_messages().collect()
     }
@@ -1004,6 +1096,45 @@ mod tests {
     }
 
     #[test]
+    fn a_followed_mask_is_adjusted_where_the_playhead_is_and_can_be_stopped() {
+        let second = TICKS_PER_SECOND;
+        let start = 10 * second;
+        let mut inspected = zooming();
+        inspected.source.kind = ClipKind::Adjustment;
+        inspected.mask = Some(MaskDto::new(MaskShapeDto::Ellipse));
+        inspected.source.mask = inspected.mask;
+        let fixed = tall(&inspected, start).click("Dejar de seguir").is_err();
+        assert!(fixed);
+        let asked = pressed(&inspected, start, "Seguir la cara con la máscara");
+        assert!(matches!(asked[..], [Message::MaskFace(clip)] if clip == inspected.clip));
+        inspected.set(Property::MaskX, 30.0);
+        assert!(matches!(
+            inspected.command(Property::MaskX, start),
+            Some(TimelineCommandDto::SetMask { mask: Some(mask), .. }) if (mask.x - 0.3).abs() < 1e-4
+        ));
+
+        inspected.source.keyframes.push(KeyframeDto {
+            property: LookProperty::MaskX,
+            at_ticks: 0,
+            value: 0.4,
+            curve: Curve::Linear,
+        });
+        let command = inspected.command(Property::MaskX, start + second);
+        let Some(TimelineCommandDto::SetKeyframe { keyframe, .. }) = command else {
+            panic!("expected a keyframe, got {command:?}");
+        };
+        assert_eq!(keyframe.property, LookProperty::MaskX);
+        assert_eq!(keyframe.at_ticks, second);
+        assert!((keyframe.value - 0.3).abs() < 1e-4);
+        assert_eq!(inspected.curves(Curve::Hold, true, start).len(), 1);
+        let stopped = pressed(&inspected, start + second, "Dejar de seguir");
+        assert!(matches!(
+            stopped[..],
+            [Message::Edit(TimelineCommandDto::HoldMask { at_ticks, .. })] if at_ticks == second
+        ));
+    }
+
+    #[test]
     fn diamonds_remove_the_keyframe_and_the_arrows_visit_the_others() {
         let inspected = zooming();
         let start = 10 * TICKS_PER_SECOND;
@@ -1021,8 +1152,11 @@ mod tests {
             matches!(visited[..], [Message::JumpedTo(at)] if at == start + 2 * TICKS_PER_SECOND)
         );
         let curve = pressed(&inspected, start, "Fija");
-        assert!(matches!(curve[..], [Message::CurveChosen(Curve::Hold)]));
-        assert_eq!(inspected.curves(Curve::Hold, start).len(), 1);
+        assert!(matches!(
+            curve[..],
+            [Message::CurveChosen(Curve::Hold, false)]
+        ));
+        assert_eq!(inspected.curves(Curve::Hold, false, start).len(), 1);
         assert!(pressed(&inspected, 0, "◇").is_empty());
     }
 }
