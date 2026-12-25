@@ -227,6 +227,7 @@ mod tests {
             has_audio: true,
             analyzed: false,
             available: true,
+            credit: None,
         };
         let assets = [asset(false), asset(true), asset(true)];
         let chosen = [assets[0].id, assets[2].id];

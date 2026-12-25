@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 39] = [
+const REASONS: [(&str, &str, &str); 41] = [
     (
         "valid .cube",
         "Ese archivo no es una LUT 3D .cube válida.",
