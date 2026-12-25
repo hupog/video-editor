@@ -90,6 +90,7 @@ impl Shared {
     }
 
     pub(super) fn remember_style(&self, id: ProjectId, exported: &Timeline) -> Result<()> {
+        let exported = exported.unnested();
         let storage = || mapping::storage("project");
         let mut analyses = Analyses::new();
         for asset in self.assets(id)? {
@@ -107,8 +108,8 @@ impl Shared {
             project: Some(id),
             brief: brief.map_or_else(String::new, |brief| brief.text),
             profile: self.current_profile()?,
-            spoken: domain::spoken(exported, &analyses),
-            fingerprint: Fingerprint::of_timeline(exported, &analyses),
+            spoken: domain::spoken(&exported, &analyses),
+            fingerprint: Fingerprint::of_timeline(&exported, &analyses),
         })
     }
 

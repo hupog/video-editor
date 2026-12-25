@@ -196,3 +196,25 @@ fn a_request_without_a_choice_uses_similar_works() {
     let brief: BriefDto = serde_json::from_value(request).unwrap();
     assert_eq!(brief.example, ExampleChoiceDto::Similar);
 }
+
+#[tokio::test]
+async fn nesting_clips_does_not_change_the_measured_style() {
+    let turns = vec![clip("c1", 0, 2000), clip("c2", 3000, 5000), done()];
+    let setup = ready(Script::new(false, vec![turns]), Arc::new(Written)).await;
+    draft(&setup, setup.project, ExampleChoiceDto::None).await;
+    export(&setup, setup.project).await;
+    let loose = stored(&setup).await;
+    assert_eq!(loose[0].shots, 2);
+    let timeline = setup.core.snapshot(setup.project).await.unwrap();
+    let every = timeline.tracks.iter().flat_map(|track| &track.clips);
+    let nest = TimelineCommandDto::Nest {
+        clips: every.map(|clip| clip.id).collect(),
+    };
+    setup
+        .core
+        .apply(setup.project, timeline.revision, vec![nest])
+        .await
+        .unwrap();
+    export(&setup, setup.project).await;
+    assert_eq!(stored(&setup).await, loose);
+}
