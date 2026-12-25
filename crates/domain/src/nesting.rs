@@ -351,14 +351,17 @@ impl Timeline {
 
     pub(crate) fn unnest(&mut self, id: ClipId) -> Outcome {
         let sequence = opened(self.locate(id)?.1).ok_or(EditError::NotApplicable)?;
-        let used = self.used();
-        for part in self.linked(&[id])? {
-            if opened(self.locate(part)?.1) == Some(sequence) {
-                self.spread(part, &used)?;
-            }
+        let mut parts = self.linked(&[id])?;
+        parts.retain(|part| self.clip(*part).and_then(|(_, clip)| opened(clip)) == Some(sequence));
+        let holders = self.scopes().flat_map(nested_clips);
+        let is_used = holders.filter(|(_, other)| *other == sequence).count() > parts.len();
+        let mut used = self.used();
+        if is_used {
+            used.clips.extend(self.only(sequence).used().clips);
         }
-        let shows = |tracks| nested_clips(tracks).any(|(_, other)| other == sequence);
-        let is_used = self.scopes().any(shows);
+        for part in parts {
+            self.spread(part, &used)?;
+        }
         if !is_used {
             self.nested.retain(|own| own.id != sequence);
         }

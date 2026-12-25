@@ -224,3 +224,26 @@ async fn an_open_nested_clip_is_played_and_changed_by_the_assistant() {
     core.apply(project, revision, vec![title]).await.unwrap();
     assert_eq!(last(), all(&before).len() + 1);
 }
+
+#[tokio::test]
+async fn a_face_mask_inside_never_lands_on_the_copy_that_was_unnested() {
+    let (setup, before) = montage().await;
+    let nest = TimelineCommandDto::Nest {
+        clips: all(&before),
+    };
+    let outer = edited(&setup, vec![nest]).await;
+    let (holder, sequence) = nested(&outer);
+    let content = setup.core.copy(setup.project, vec![holder]).await.unwrap();
+    let paste = TimelineCommandDto::PasteClips {
+        content,
+        at_ticks: 20 * SECOND,
+        mode: PlaceMode::Overwrite,
+    };
+    edited(&setup, vec![paste]).await;
+    let both = edited(&setup, vec![TimelineCommandDto::Unnest { clip: holder }]).await;
+    let opened = both.opened(sequence).unwrap();
+    let first = clips(&opened, TrackType::Video)[0].id;
+    let framed = setup.core.mask_face(setup.project, first).await.unwrap();
+    assert_eq!(framed.tracks, both.tracks);
+    assert_ne!(framed.nested, both.nested);
+}
