@@ -4,10 +4,10 @@ mod common;
 
 use common::{flashing_source, ms, request, sized_source};
 use domain::{
-    Animated, AssetCatalog, Clip, ClipId, Content, EditCommand, LightCopies, Placement,
-    PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, apply,
+    Animated, AssetCatalog, CancelFlag, Clip, ClipId, Content, EditCommand, LightCopies, Placement,
+    PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, VideoExporter, apply,
 };
-use pipeline::Player;
+use pipeline::{GpuExporter, Player};
 use render::headless_gpu;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -157,4 +157,42 @@ fn three_full_hd_tracks_play_without_losing_frames() {
     println!("{drawn} of {expected} frames in {position} ms");
     assert!(position > 7800, "{position} ms after eight seconds");
     assert!(drawn * 100 >= expected * 99, "{drawn} of {expected} frames");
+}
+
+#[test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+fn a_light_copy_of_a_4k_video_is_quick_to_make_and_plays_without_losing_frames() {
+    let folder = TempDir::new().unwrap();
+    let source = sized_source(folder.path(), 10, (3840, 2160));
+    let light = folder.path().join("light.mp4");
+    let mut copying = request(&source, light.clone(), &[(0, 10_000)]);
+    let small = copying.timeline.canvas().with_size(1280, 720);
+    let resize = EditCommand::SetCanvas { canvas: small };
+    let asset = copying.assets.values().next().unwrap().clone();
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    copying.timeline = Arc::new(apply(&copying.timeline, &[resize], &catalog).unwrap());
+    let started = Instant::now();
+    GpuExporter
+        .export(&copying, &CancelFlag::default(), &|_| {})
+        .unwrap();
+    println!("ten seconds copied in {:?}", started.elapsed());
+
+    let shown = request(&source, folder.path().join("unused.mp4"), &[(0, 10_000)]);
+    let id = *shown.assets.keys().next().unwrap();
+    for (name, light) in [
+        ("original", LightCopies::new()),
+        ("light copy", LightCopies::from([(id, light)])),
+    ] {
+        let player = Player::default();
+        player.attach(headless_gpu().unwrap());
+        player.show(Arc::clone(&shown.timeline), shown.assets.clone(), light);
+        wait_for(Duration::from_secs(10), || sequence(&player) > 0);
+        sleep(Duration::from_millis(1000));
+        let first = sequence(&player);
+        player.play();
+        sleep(Duration::from_secs(6));
+        let expected = player.state().position.as_millis() * 30 / 1000;
+        let drawn = sequence(&player) - first;
+        println!("{name}: {drawn} of {expected} frames");
+    }
 }

@@ -22,6 +22,8 @@ La aplicación es nativa de Windows y no necesita WSL. WSL solo es el entorno de
 - `development` recibe todo el trabajo.
 - Las versiones siguen SemVer y se guardan en `version`, en `[workspace.package]` de `Cargo.toml`.
 
+En macOS la publicación añade un `.dmg` para Apple Silicon, también sin firmar.
+
 Para publicar: subir la versión en `development`, abrir una PR a `master` y fusionarla. La PR falla si la versión no es nueva. Al fusionar, `.github/workflows/release.yml` compila en un Windows limpio, crea la etiqueta `vX.Y.Z` y publica un instalador y un zip listo para usar. El instalador no pide permisos de administrador y lleva todas las DLL; aún no está firmado, así que Windows avisa al abrirlo. Si falla, las líneas del error salen como anotaciones en la página de la ejecución. Para probar esa compilación desde `development` sin publicar, el mensaje del commit lleva `[build]`.
 
 ## Configuración
@@ -68,6 +70,20 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | M, D | marcador, activar o desactivar clip |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
 
+Estos son los atajos habituales. Se cambian en la pestaña **Atajos** de la pantalla inicial.
+
 **Dictar:** el botón **Dictar** escribe lo que dices en la petición, para revisarlo antes de enviarlo. Se transcribe en tu equipo.
 
-**Con el ratón:** **Ver** abre un medio en el visor de origen. Las separaciones entre paneles se arrastran. El clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. Arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.
+**Con el ratón:** **Ver** abre un medio en el visor de origen. Las separaciones entre paneles se arrastran. El clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. Arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo; con Alt+Mayús se desliza entre sus vecinos. Ctrl al soltar inserta en vez de sobrescribir.
+
+## Exportar
+Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está.
+
+## Color
+El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y medidores de luz y color. Una capa de ajuste (clic derecho en la línea de tiempo) aplica todo eso a lo que tiene debajo. Los LUT se leen desde donde estén: si el archivo se mueve, el clip se ve sin él.
+
+## Vídeos grandes
+Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.
+
+## Red
+Con la IA local no sale nada del equipo. Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**.

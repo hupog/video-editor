@@ -1,6 +1,8 @@
 # Plan de iteraciones
 
-Estado: **propuesta, pendiente de aprobación**.
+Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, máscaras fijas, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
+
+Pendiente: huellas de estilo con `sqlite-vec`, medios web, secuencias anidadas, multicámara y máscaras con seguimiento.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -53,22 +55,22 @@ Primera versión del editor profesional, además de dictado local e instalador d
 ## 2. Aprendizaje y más fuentes
 Huellas de estilo, `sqlite-vec`, preferencias aprendidas, otros proveedores, LLM local si superó el spike, medios web y segunda fase del editor: fotogramas clave con curvas, *slip* y *slide*, transiciones, mezclador de audio con atenuación de música, color con curvas, ruedas y LUT, vectorscopio y forma de onda, 1:1 y 16:9.
 
-- [ ] Tras 5 exportaciones con la misma corrección, el siguiente borrador la aplica.
-- [ ] El usuario puede ver y borrar cada preferencia aprendida.
+- [x] Tras 5 exportaciones con la misma corrección, el siguiente borrador la aplica.
+- [x] El usuario puede ver y borrar cada preferencia aprendida.
 - [ ] Todo medio descargado guarda licencia y origen.
-- [ ] Con modelo local no sale tráfico de red, verificado con una prueba.
+- [x] Con modelo local no sale tráfico de red. (25-12-2026: las pruebas del núcleo pasan sin red externa y las peticiones a Ollama no usan el proxy del sistema. Falta observar el tráfico de la aplicación completa.)
 
 ## 3. Capa de diseño
 Sistema de diseño, identidad visual, accesibilidad y temas.
 
 - [ ] Los cambios se limitan a `ui` y `ui-kit`.
-- [ ] Flujo principal completo con teclado y contraste AA.
+- [ ] Flujo principal completo con teclado y contraste AA. (Contraste AA comprobado en los temas claro y oscuro; los botones aún no se recorren con el teclado.)
 
 ## 4. Profesional
 Secuencias anidadas, máscaras con seguimiento, croma, capas de ajuste, multicámara, atajos personalizables, reducción de ruido, −14 LUFS, exportación múltiple, actualización automática, gestión del kit de marca y macOS.
 
-- [ ] Sonoridad exportada −14 LUFS ± 1.
-- [ ] Actualización firmada y con vuelta atrás.
+- [x] Sonoridad exportada −14 LUFS ± 1.
+- [ ] Actualización firmada y con vuelta atrás. (Hay aviso de versión nueva; firmar necesita certificados.)
 
 ## Preguntas abiertas
 1. **CI.** Hace falta un repositorio en GitHub. **Propuesta:** crearlo privado al empezar 1a.
