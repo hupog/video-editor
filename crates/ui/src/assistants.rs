@@ -69,16 +69,16 @@ const fn hint(connection: AiConnectionDto, language: Language) -> &'static str {
             "Uses Ollama. Nothing leaves your computer.",
         ),
         AiConnectionDto::ClaudePlan => language.pick(
-            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos y tu petición.",
-            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos and your request to Anthropic.",
+            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
         AiConnectionDto::ChatGptPlan => language.pick(
-            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos y tu petición.",
-            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos and your request to OpenAI.",
+            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to OpenAI.",
         ),
         AiConnectionDto::ClaudeKey => language.pick(
-            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos y tu petición.",
-            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos and your request to Anthropic.",
+            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
     }
 }
@@ -298,8 +298,8 @@ impl Assistants {
                 control(
                     checkbox(self.consent)
                         .label(pick(
-                            "Permitir enviar textos y miniaturas a la IA en la nube",
-                            "Allow sending text and thumbnails to the cloud assistant",
+                            "Permitir enviar textos y números a la IA en la nube. Nunca imágenes, vídeos ni sonido",
+                            "Allow sending text and numbers to the cloud assistant. Never pictures, videos or sound",
                         ))
                         .on_toggle(Message::ConsentChanged)
                         .size(16)

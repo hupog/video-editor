@@ -23,7 +23,7 @@ pub(crate) fn explain(error: &ServiceError) -> String {
             format!("versión {found} no compatible, se esperaba {expected}")
         }
         ServiceError::ConsentRequired => {
-            "hace falta tu permiso para enviar texto y miniaturas a la nube: ejecuta «consent true»"
+            "hace falta tu permiso para enviar textos y números a la nube; con «preview» ves cuáles. Para darlo, ejecuta «consent true»"
                 .into()
         }
         ServiceError::Unauthorized => "el proveedor de IA ha rechazado las credenciales".into(),

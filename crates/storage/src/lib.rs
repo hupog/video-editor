@@ -1,7 +1,8 @@
 use domain::{
-    AiChoices, Analysis, Asset, AssetId, Credit, Delta, DraftRecord, EditorialProfile,
-    HistoryChange, Origin, Preference, Project, ProjectId, ProjectRepository, Revision,
-    SettingsRepository, StorageError, StoredProject, TextStyle, Timeline, VoiceScript,
+    AiChoices, Analysis, Asset, AssetId, Brief, Credit, Delta, DraftRecord, EditorialProfile,
+    Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference, Project, ProjectId,
+    ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject, TextStyle,
+    Timeline, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -13,7 +14,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const MIGRATIONS: &[&str] = &[include_str!("schema.sql")];
+const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("examples.sql")];
 const DOCUMENT_VERSION: u32 = 1;
 const BUSY_LIMIT: Duration = Duration::from_secs(5);
 const BUSY_PAUSE: Duration = Duration::from_millis(5);
@@ -449,6 +450,52 @@ impl ProjectRepository for SqliteRepository {
                 "INSERT INTO ai_draft (project_id, record) VALUES (?1, ?2)",
                 params![project.to_string(), encode(draft)?],
             )
+            .map_err(failed)?;
+        require_row(changed)
+    }
+
+    fn last_brief(&self, project: ProjectId) -> Result<Option<Brief>> {
+        let stored: Option<String> = self
+            .connection()
+            .query_row(
+                "SELECT record FROM ai_draft WHERE project_id = ?1 ORDER BY id DESC LIMIT 1",
+                [project.to_string()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)?;
+        let draft: Option<DraftRecord> = stored.as_deref().map(decode).transpose()?;
+        Ok(draft.map(|draft| draft.brief))
+    }
+}
+
+impl ExampleRepository for SqliteRepository {
+    fn examples(&self) -> Result<Vec<Example>> {
+        let connection = self.connection();
+        let mut statement = connection
+            .prepare("SELECT record FROM example ORDER BY created_at DESC, id DESC")
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(failed)?;
+        rows.map(|row| decode(&row.map_err(failed)?)).collect()
+    }
+
+    fn save_example(&self, example: &Example) -> Result<()> {
+        self.connection()
+            .execute(
+                "INSERT INTO example (id, record) VALUES (?1, ?2)
+                 ON CONFLICT (id) DO UPDATE SET record = excluded.record, created_at = excluded.created_at",
+                params![example.id.to_string(), encode(example)?],
+            )
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    fn forget_example(&self, id: ExampleId) -> Result<()> {
+        let changed = self
+            .connection()
+            .execute("DELETE FROM example WHERE id = ?1", [id.to_string()])
             .map_err(failed)?;
         require_row(changed)
     }

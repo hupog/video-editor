@@ -1,8 +1,8 @@
 # Plan de iteraciones
 
-Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
+Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K, huellas de estilo con vídeos de ejemplo y compilación para macOS.
 
-Pendiente: huellas de estilo con `sqlite-vec` y secuencias anidadas.
+Pendiente: secuencias anidadas.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -53,10 +53,11 @@ Primera versión del editor profesional, además de dictado local e instalador d
 - [x] El instalador incluye las licencias de terceros.
 
 ## 2. Aprendizaje y más fuentes
-Huellas de estilo, `sqlite-vec`, preferencias aprendidas, otros proveedores, LLM local si superó el spike, medios web y segunda fase del editor: fotogramas clave con curvas, *slip* y *slide*, transiciones, mezclador de audio con atenuación de música, color con curvas, ruedas y LUT, vectorscopio y forma de onda, 1:1 y 16:9.
+Huellas de estilo, preferencias aprendidas, otros proveedores, LLM local si superó el spike, medios web y segunda fase del editor: fotogramas clave con curvas, *slip* y *slide*, transiciones, mezclador de audio con atenuación de música, color con curvas, ruedas y LUT, vectorscopio y forma de onda, 1:1 y 16:9.
 
 - [x] Tras 5 exportaciones con la misma corrección, el siguiente borrador la aplica.
 - [x] El usuario puede ver y borrar cada preferencia aprendida.
+- [x] Un borrador recibe el estilo de los trabajos más parecidos, o el del ejemplo elegido, y cada ejemplo se puede ver y borrar.
 - [x] Todo medio descargado guarda licencia y origen.
 - [x] Con modelo local no sale tráfico de red. (25-12-2026: las pruebas del núcleo pasan sin red externa y las peticiones a Ollama no usan el proxy del sistema. Falta observar el tráfico de la aplicación completa.)
 

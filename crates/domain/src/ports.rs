@@ -1,10 +1,11 @@
+use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
-use crate::ids::{AssetId, ProjectId};
+use crate::ids::{AssetId, ExampleId, ProjectId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{
-    AiChoices, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice, Project,
-    StoredProject, VoiceScript,
+    AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
+    Project, StoredProject, VoiceScript,
 };
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
@@ -83,6 +84,13 @@ pub trait ProjectRepository: Send + Sync {
     fn save_analysis(&self, asset: AssetId, analysis: &Analysis) -> Result<(), StorageError>;
     fn analysis(&self, asset: AssetId) -> Result<Option<Analysis>, StorageError>;
     fn record_draft(&self, project: ProjectId, draft: &DraftRecord) -> Result<(), StorageError>;
+    fn last_brief(&self, project: ProjectId) -> Result<Option<Brief>, StorageError>;
+}
+
+pub trait ExampleRepository: Send + Sync {
+    fn examples(&self) -> Result<Vec<Example>, StorageError>;
+    fn save_example(&self, example: &Example) -> Result<(), StorageError>;
+    fn forget_example(&self, id: ExampleId) -> Result<(), StorageError>;
 }
 
 #[derive(Debug, Error)]

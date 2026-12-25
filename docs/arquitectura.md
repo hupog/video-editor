@@ -12,7 +12,7 @@ Requisitos de origen: `../video-editor-prompt.md`. Plan: `plan-iteraciones.md`. 
 | macOS | Iteración 4. Hasta entonces, solo Windows |
 | IA en portátiles | Principalmente en la nube |
 | LLM local | Se evalúa en el sobremesa y se descarta si no cumple los criterios de `plan-spike.md` |
-| Datos a la nube | Texto y miniaturas, con aviso antes del primer envío. Nunca vídeo ni audio completos |
+| Datos a la nube | Solo texto y números, con aviso antes del primer envío. Nunca vídeo ni audio completos |
 | Claves | Una por usuario, en el llavero del sistema |
 | Objetivo de 60 s | Desde "Generar", con el análisis terminado |
 | Exportación sin GPU compatible | H.264 de Media Foundation. Sin x264 |
@@ -44,7 +44,9 @@ Vista previa, exportación y CLI comparten el mismo motor y los mismos shaders. 
 `contracts` debe poder viajar por red, así que no puede contener tipos de `wgpu`. `video-surface` los aísla. `ui` puede depender de `contracts`, `ui-kit` y `video-surface`.
 
 ### 2.5 `rusqlite` en lugar de `sqlx`
-SQLite es síncrono y `sqlite-vec` se registra por FFI. `rusqlite` en un hilo dedicado es más directo.
+SQLite es síncrono. `rusqlite` en un hilo dedicado es más directo.
+
+Los vídeos de ejemplo se comparan en Rust, sin `sqlite-vec`: son decenas o cientos de filas y se comparan palabras y perfil, no vectores de un modelo. Se evita una dependencia nativa en C en Windows y macOS. Si algún día hay un modelo de *embeddings* y miles de filas, el cambio queda detrás de `ExampleRepository`.
 
 ### 2.6 SDK oficial de Claude
 Existe un SDK oficial de Rust, `anthropic`, en beta (0.1.x). Se usa con versión fijada, detrás de `AiProvider`. `reqwest` queda para proveedores compatibles con OpenAI y medios web.
@@ -130,7 +132,7 @@ Traits con `async-trait`, `Send + Sync`, usables como `Arc<dyn …>`.
 | `WebMediaService` | `search`, `download -> JobId` (iteración 2) |
 | `EventStream` | `subscribe(filter)` |
 
-`preview_outbound` devuelve el texto y las miniaturas exactas que se enviarían. Alimenta el aviso de privacidad.
+`preview_outbound` devuelve el texto exacto que se enviaría. Alimenta el aviso de privacidad.
 
 **Reglas**
 - `apply` es atómico: se aplican todos los comandos o ninguno. Si `expected_revision` no es la actual, devuelve `Conflict`.
@@ -323,12 +325,12 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 - **Caras:** `ort` con DirectML o CoreML. Solo detección, sin identificar personas. El modelo debe permitir uso comercial.
 - **Silencios y escenas:** implementación propia en Rust.
 - Los modelos se descargan bajo demanda y se verifica su hash.
-- Los embeddings pasan a la iteración 2, donde se usan por primera vez.
 
 ## 13. Datos y almacenamiento
 
 | Tabla | Contenido |
 |---|---|
+| `example` | huella de estilo de cada proyecto exportado o vídeo de ejemplo, con su petición, su perfil y lo que se dice |
 | `setting` | perfil editorial y permiso de nube |
 | `project` | nombre, fechas, revisión actual |
 | `asset` | ruta, hash, tipo, metadatos, licencia, origen |
@@ -339,7 +341,7 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 | `ai_draft` | brief, modelo, revisión inicial, tokens, coste, latencia |
 | `export` | revisión, preset, ruta, valoración |
 
-Iteración 2: `style_fingerprint`, `preference`, `embedding`.
+Las preferencias aprendidas se guardan en `setting`.
 
 Cada edición es una transacción. Guarda el timeline completo y el paso de deshacer, así que tras un cierre inesperado se abre la última edición confirmada, con su historial. La diferencia entre `ai_draft` y `export` es la señal de aprendizaje, y se guarda desde el primer día.
 
@@ -353,7 +355,7 @@ Cada edición es una transacción. Guarda el timeline completo y el paso de desh
 Los originales no se copian: se guarda ruta y hash, y se avisa si desaparecen. Se copian solo los medios descargados.
 
 ## 14. Seguridad y privacidad
-- Primer envío a la nube bloqueado con `ConsentRequired` hasta aceptar el aviso. Miniaturas desactivables.
+- Primer envío a la nube bloqueado con `ConsentRequired` hasta aceptar el aviso.
 - Con un modelo local seleccionado, el proveedor de nube ni se construye. Una prueba lo comprueba.
 - Cada fichero importado se valida por contenido, tamaño y duración. FFmpeg procesa datos no confiables, así que se mantiene actualizado.
 - Los registros no contienen claves, transcripciones ni briefs.
@@ -376,7 +378,7 @@ Los originales no se copian: se guarda ruta y hash, y se avisa si desaparecen. S
 | Iced no rinde o su dispositivo limita el compositor | Spike antes de construir la interfaz |
 | Iced 0.14 tiene un año y fija `wgpu` 27 | `wgpu` solo aparece en `render`, `video-surface` y `ui` |
 | No hay Mac para probar | macOS se aborda en la iteración 4 |
-| `ort` en versión candidata, `sqlite-vec` y SDK de Claude por debajo de 1.0 | Versiones fijadas y detrás de puertos |
+| `ort` en versión candidata y SDK de Claude por debajo de 1.0 | Versiones fijadas y detrás de puertos |
 | Alcance del editor: Premiere y DaVinci llevan décadas de desarrollo | Se construye por fases, empezando por las operaciones de uso diario |
 | Varias pistas de vídeo simultáneas saturan la decodificación | Prueba A8 del spike; decodificación por hardware y proxies |
 | Calidad de los borradores | Conjunto fijo de briefs y material para comparar cambios |
