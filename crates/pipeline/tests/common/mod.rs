@@ -13,21 +13,29 @@ pub(crate) fn ms(value: i64) -> TimeCode {
 }
 
 pub(crate) fn flashing_source(folder: &Path, seconds: usize) -> PathBuf {
-    let path = folder.join("source.mp4");
+    sized_source(folder, seconds, (640, 360))
+}
+
+pub(crate) fn sized_source(
+    folder: &Path,
+    seconds: usize,
+    (width, height): (usize, usize),
+) -> PathBuf {
+    let path = folder.join(format!("source-{width}.mp4"));
     let format = VideoFormat {
-        width: 640,
-        height: 360,
+        width: u32::try_from(width).unwrap(),
+        height: u32::try_from(height).unwrap(),
         frame_rate: FrameRate::FPS_30,
     };
     let mut writer = Mp4Writer::create(&path, format).unwrap();
-    let chroma = vec![128_u8; 640 * 180];
+    let chroma = vec![128_u8; width * height / 2];
     for frame in 0..seconds * 30 {
         let on = frame % 30 < 3;
         writer
             .write_video(&Nv12 {
-                luma: &vec![if on { 235 } else { 16 }; 640 * 360],
+                luma: &vec![if on { 235 } else { 16 }; width * height],
                 chroma: &chroma,
-                stride: 640,
+                stride: width,
             })
             .unwrap();
         let beep: Vec<[f32; 2]> = (0..1600)
