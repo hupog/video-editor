@@ -1,13 +1,16 @@
 use crate::editor::Message;
+use crate::grading::{self, Tone};
+use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
     CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
-    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TrackType, TransitionDto,
-    TransitionStyle, VolumeDto,
+    LutDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TrackType,
+    TransitionDto, TransitionStyle, VolumeDto,
 };
 use iced::widget::{Column, button, column, row, scrollable, slider, text, text_input};
 use iced::{Center, Element, Fill};
+use std::path::Path;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +33,7 @@ pub(crate) enum Property {
     Highlights,
     Vignette,
     KeyStrength,
+    LutStrength,
     TextSize,
     CaptionHeight,
 }
@@ -45,6 +49,7 @@ pub(crate) struct Inspected {
     pub(crate) text: Option<String>,
     look: LookDto,
     color: ColorDto,
+    lut: Option<LutDto>,
     volume: VolumeDto,
     speed: f32,
     transition: Option<TransitionDto>,
@@ -93,6 +98,7 @@ impl Inspected {
             },
             look: clip.look,
             color: clip.color,
+            lut: clip.lut.clone(),
             volume: clip.volume,
             speed: clip.speed_percent,
             transition: clip.transition,
@@ -159,6 +165,11 @@ impl Inspected {
             Property::TextSize => self.text_style.size = value / 100.0,
             Property::CaptionHeight => self.text_style.caption_height = 1.0 - value / 100.0,
             Property::KeyStrength => self.color.key_strength = value / 100.0,
+            Property::LutStrength => {
+                if let Some(lut) = &mut self.lut {
+                    lut.strength = value / 100.0;
+                }
+            }
         }
     }
 
@@ -198,14 +209,88 @@ impl Inspected {
             | Property::Shadows
             | Property::Highlights
             | Property::Vignette
-            | Property::KeyStrength => TimelineCommandDto::SetColor {
+            | Property::KeyStrength => self.color_command(self.color),
+            Property::LutStrength => TimelineCommandDto::SetLut {
                 clip,
-                color: self.color,
+                lut: self.lut.clone(),
             },
         })
     }
 
-    pub(crate) fn view(&self, language: Language, playhead: i64) -> Element<'_, Message> {
+    pub(crate) const fn set_color(&mut self, color: ColorDto) {
+        self.color = color;
+    }
+
+    pub(crate) const fn chosen_color(&self) -> TimelineCommandDto {
+        self.color_command(self.color)
+    }
+
+    const fn color_command(&self, color: ColorDto) -> TimelineCommandDto {
+        TimelineCommandDto::SetColor {
+            clip: self.clip,
+            color,
+        }
+    }
+
+    fn shaping(&self, language: Language) -> Element<'_, Message> {
+        let wheel = |label, tone| {
+            column![grading::wheel(tone, self.color), text(label).size(11)]
+                .spacing(4)
+                .align_x(Center)
+        };
+        let mut content = column![
+            heading(language.pick("Tinte por zonas", "Tint by tone")),
+            row![
+                wheel(language.pick("Sombras", "Shadows"), Tone::Shadows),
+                wheel(language.pick("Medios", "Midtones"), Tone::Midtones),
+                wheel(language.pick("Luces", "Highlights"), Tone::Highlights),
+            ]
+            .spacing(8),
+            heading(language.pick("Curva", "Curve")),
+            grading::curve(self.color),
+            text(language.pick(
+                "Arrastra los puntos. Con clic derecho vuelven a su sitio.",
+                "Drag the points. Right click puts them back.",
+            ))
+            .size(11)
+            .style(style::muted),
+            heading(language.pick("LUT (.cube)", "LUT (.cube)")),
+        ]
+        .spacing(6);
+        let open = button(text(language.pick("Elegir LUT…", "Choose LUT…")).size(12))
+            .padding([4, 8])
+            .style(style::quiet)
+            .on_press(Message::LutOpened);
+        let Some(lut) = &self.lut else {
+            return content.push(open).into();
+        };
+        let name = Path::new(&lut.path).file_stem().unwrap_or_default();
+        let remove = button(text(language.pick("Quitar", "Remove")).size(12))
+            .padding([4, 8])
+            .style(style::quiet)
+            .on_press(Message::Edit(TimelineCommandDto::SetLut {
+                clip: self.clip,
+                lut: None,
+            }));
+        content = content
+            .push(text(name.to_string_lossy().into_owned()).size(12))
+            .push(row![open, remove].spacing(6))
+            .push(control(
+                language.pick("Intensidad", "Strength"),
+                Property::LutStrength,
+                0.0..=100.0,
+                lut.strength * 100.0,
+                1.0,
+            ));
+        content.into()
+    }
+
+    pub(crate) fn view<'a>(
+        &'a self,
+        language: Language,
+        playhead: i64,
+        scopes: Option<&'a Scopes>,
+    ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = &self.text {
             content = content.push(heading(language.pick("Texto", "Text"))).push(
@@ -234,7 +319,15 @@ impl Inspected {
                 .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
         }
         if self.is_media && self.track == TrackType::Video {
-            content = content.push(self.color(language));
+            let toggle = button(text(language.pick("Medidores", "Scopes")).size(12))
+                .padding([4, 8])
+                .style(style::toggle(scopes.is_some()))
+                .on_press(Message::ScopesToggled);
+            content = content.push(self.color(language)).push(toggle);
+            if let Some(scopes) = scopes {
+                content = content.push(scopes.view(language));
+            }
+            content = content.push(self.shaping(language));
         }
         if self.track == TrackType::Video {
             content = content.push(self.transition(language));
@@ -735,6 +828,7 @@ mod tests {
             color: ColorDto::default(),
             volume: VolumeDto::default(),
             transition: None,
+            lut: None,
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
         };
         let timeline = TimelineDto {
@@ -754,7 +848,7 @@ mod tests {
     }
 
     fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {
-        let mut screen = simulator(inspected.view(Language::Spanish, playhead));
+        let mut screen = simulator(inspected.view(Language::Spanish, playhead, None));
         screen.click(label).unwrap();
         screen.into_messages().collect()
     }

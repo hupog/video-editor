@@ -1,11 +1,13 @@
 mod app;
 mod assistants;
 mod editor;
+mod grading;
 mod inspector;
 mod keys;
 mod menu;
 mod monitor;
 mod profile;
+mod scopes;
 mod setup;
 mod shortcuts;
 mod source;

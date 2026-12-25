@@ -1,6 +1,6 @@
 use domain::{
-    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, StyleId, TimeCode, Timeline, Title, Track,
-    TrackKind, TransitionKind, Word,
+    AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, StyleId, TimeCode, Timeline, Title,
+    Track, TrackKind, TransitionKind, Word,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,6 +28,7 @@ pub struct Layer<'a> {
     pub rotation_degrees: f32,
     pub opacity: f32,
     pub color: ColorAdjust,
+    pub lut: Option<&'a Lut>,
 }
 
 pub fn layers_at(timeline: &Timeline, time: TimeCode) -> Vec<Layer<'_>> {
@@ -113,6 +114,7 @@ fn layer(clip: &Clip, time: TimeCode) -> Layer<'_> {
         rotation_degrees: transform.rotation.sample(elapsed),
         opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
         color: clip.color,
+        lut: clip.lut.as_ref(),
     }
 }
 

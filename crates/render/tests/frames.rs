@@ -1,6 +1,6 @@
-use domain::{ClipId, ColorAdjust, Fit, KeyScreen};
+use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen};
 use render::{
-    Compositor, Drawing, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
+    Compositor, Drawing, Grading, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
     headless_gpu,
 };
 
@@ -70,6 +70,7 @@ impl Source {
             rotation_degrees: 0.0,
             opacity: 1.0,
             color: ColorAdjust::default(),
+            grading: None,
         }
     }
 }
@@ -174,4 +175,46 @@ fn shadows_highlights_and_vignette_change_only_their_part() {
     assert!(close(lowered.0, dark) && lowered.1 + 15 < bright);
     let shaded = drawn(|color| color.vignette = 0.8);
     assert!(close(shaded.1, bright) && shaded.2 + 60 < bright);
+}
+
+#[test]
+fn tints_curves_and_color_files_reach_their_tones() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let halves = Source::eight(|x, _| if x < 32 { 45 } else { 215 }, 128, 128);
+    let mut drawn = |change: fn(&mut ColorAdjust)| {
+        let mut drawing = halves.drawing(TransferCurve::Sdr, 0);
+        change(&mut drawing.color);
+        let frame = compositor.render(&[drawing]).unwrap();
+        let red = |x: usize| frame.chroma[32 * frame.stride + x + 1];
+        (luma(&frame, 16, 64), luma(&frame, 48, 64), red(16), red(48))
+    };
+    let (dark, bright, gray, _) = drawn(|_| {});
+    let warm = drawn(|color| color.highlight_tint = [0.15, 0.0, -0.15]);
+    assert!(close(warm.2, gray) && warm.3 > gray + 5);
+    let cold = drawn(|color| color.shadow_tint = [-0.1, 0.0, 0.1]);
+    assert!(cold.2 + 5 < gray && close(cold.3, gray));
+    let raised = drawn(|color| color.curve = [0.1, 0.1, 0.0, 0.0, 0.0]);
+    assert!(raised.0 > dark + 10 && close(raised.1, bright));
+
+    let negative: Vec<_> = (0..8_u8)
+        .map(|index| [0, 1, 2].map(|axis| 1.0 - f32::from(index >> axis & 1)))
+        .collect();
+    let cube = Cube {
+        size: 2,
+        colors: negative,
+    };
+    for (strength, expected) in [(1.0, 251 - dark), (0.0, dark)] {
+        let mut drawing = halves.drawing(TransferCurve::Sdr, 0);
+        drawing.grading = Some(Grading {
+            name: "negative",
+            cube: &cube,
+            strength,
+        });
+        let frame = compositor.render(&[drawing]).unwrap();
+        assert!(close(luma(&frame, 16, 64), expected));
+    }
+    let sample = compositor.sample().unwrap();
+    assert_eq!(sample.len(), 128 * 128 * 4);
+    let middle = 64 * 128 * 4;
+    assert!(sample[middle + 32 * 4] < sample[middle + 96 * 4]);
 }

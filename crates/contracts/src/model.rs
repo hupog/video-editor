@@ -145,6 +145,12 @@ pub enum ClipKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LutDto {
+    pub path: String,
+    pub strength: f32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClipDto {
     pub id: Uuid,
     pub start_ticks: i64,
@@ -155,6 +161,7 @@ pub struct ClipDto {
     pub speed_percent: f32,
     pub look: LookDto,
     pub color: ColorDto,
+    pub lut: Option<LutDto>,
     pub volume: VolumeDto,
     pub transition: Option<TransitionDto>,
     pub keyframes: Vec<KeyframeDto>,
@@ -313,6 +320,10 @@ pub struct ColorDto {
     pub vignette: f32,
     pub key: KeyDto,
     pub key_strength: f32,
+    pub shadow_tint: [f32; 3],
+    pub midtone_tint: [f32; 3],
+    pub highlight_tint: [f32; 3],
+    pub curve: [f32; 5],
 }
 
 impl Default for ColorDto {
@@ -327,6 +338,10 @@ impl Default for ColorDto {
             vignette: 0.0,
             key: KeyDto::None,
             key_strength: 0.5,
+            shadow_tint: [0.0; 3],
+            midtone_tint: [0.0; 3],
+            highlight_tint: [0.0; 3],
+            curve: [0.0; 5],
         }
     }
 }
@@ -514,6 +529,10 @@ pub enum TimelineCommandDto {
     SetColor {
         clip: Uuid,
         color: ColorDto,
+    },
+    SetLut {
+        clip: Uuid,
+        lut: Option<LutDto>,
     },
     SetVolume {
         clip: Uuid,

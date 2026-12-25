@@ -15,6 +15,11 @@ struct Layer {
     padding: vec2<f32>,
     tone: vec4<f32>,
     key: vec4<f32>,
+    shadow_tint: vec4<f32>,
+    midtone_tint: vec4<f32>,
+    highlight_tint: vec4<f32>,
+    curve: vec4<f32>,
+    shape: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -23,6 +28,7 @@ struct Layer {
 @group(1) @binding(1) var second: texture_2d<f32>;
 @group(1) @binding(2) var third: texture_2d<f32>;
 @group(1) @binding(3) var transparency: texture_2d<f32>;
+@group(2) @binding(0) var cube: texture_3d<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
@@ -94,6 +100,43 @@ fn graded(color: vec3<f32>) -> vec3<f32> {
     return max(mix(vec3<f32>(gray), toned, layer.grade.z), vec3<f32>(0.0));
 }
 
+fn curve_at(level: f32) -> f32 {
+    let position = clamp(level, 0.0, 1.0) * 4.0;
+    let step = smoothstep(0.0, 1.0, fract(position));
+    if (position < 1.0) {
+        return mix(layer.curve.x, layer.curve.y, step);
+    }
+    if (position < 2.0) {
+        return mix(layer.curve.y, layer.curve.z, step);
+    }
+    if (position < 3.0) {
+        return mix(layer.curve.z, layer.curve.w, step);
+    }
+    if (position < 4.0) {
+        return mix(layer.curve.w, layer.shape.x, step);
+    }
+    return layer.shape.x;
+}
+
+fn shaped(color: vec3<f32>) -> vec3<f32> {
+    if (layer.shape.y < 0.5) {
+        return color;
+    }
+    var signal = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let level = dot(signal, vec3<f32>(0.2126, 0.7152, 0.0722));
+    signal += layer.shadow_tint.rgb * (1.0 - smoothstep(0.0, 0.6, level));
+    signal += layer.midtone_tint.rgb * (1.0 - abs(2.0 * level - 1.0));
+    signal += layer.highlight_tint.rgb * smoothstep(0.4, 1.0, level);
+    signal += vec3<f32>(curve_at(signal.r), curve_at(signal.g), curve_at(signal.b));
+    signal = clamp(signal, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (layer.shape.z > 0.0) {
+        let size = f32(textureDimensions(cube).x);
+        let looked = textureSampleLevel(cube, linear_sampler, (signal * (size - 1.0) + 0.5) / size, 0.0).rgb;
+        signal = mix(signal, clamp(looked, vec3<f32>(0.0), vec3<f32>(1.0)), layer.shape.z);
+    }
+    return srgb_to_linear(signal);
+}
+
 fn screen_amount(signal: vec3<f32>) -> f32 {
     let y = dot(signal, vec3<f32>(0.2126, 0.7152, 0.0722));
     let chroma = vec2<f32>((signal.b - y) / 1.8556, (signal.r - y) / 1.5748);
@@ -156,7 +199,7 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
         color = roll_off(color);
     }
     let edge = smoothstep(0.4, 1.0, distance(in.uv, vec2<f32>(0.5)) * 1.4142);
-    let shaded = graded(color) * (1.0 - layer.tone.z * edge);
+    let shaded = shaped(graded(color)) * (1.0 - layer.tone.z * edge);
     return vec4<f32>(shaded * opacity, opacity);
 }
 
@@ -181,6 +224,11 @@ fn screen(@builtin(vertex_index) index: u32) -> Varying {
 fn encoded(uv: vec2<f32>) -> vec3<f32> {
     let color = textureSample(composed, composed_sampler, uv).rgb;
     return linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+@fragment
+fn sample(in: Varying) -> @location(0) vec4<f32> {
+    return vec4<f32>(encoded(in.uv), 1.0);
 }
 
 @fragment

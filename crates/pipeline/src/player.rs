@@ -8,11 +8,12 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use video_surface::{GpuHandle, SurfaceFrame, VideoSurface};
+use video_surface::{GpuHandle, SurfaceFrame, SurfaceSample, VideoSurface};
 
 const DISPLAY_DELAY_NS: i64 = 16_000_000;
 const PREPARE_AHEAD: TimeCode = TimeCode::from_millis(1000);
 const TICK: Duration = Duration::from_millis(2);
+const SAMPLE_PAUSE: Duration = Duration::from_millis(100);
 const IDLE: Duration = Duration::from_millis(200);
 
 type Assets = HashMap<AssetId, Asset>;
@@ -24,12 +25,14 @@ enum Command {
     Play,
     Pause,
     Seek(TimeCode),
+    WatchColors(bool),
 }
 
 #[derive(Default)]
 struct Status {
     state: PlaybackState,
     frame: Option<SurfaceFrame>,
+    sample: Option<Arc<SurfaceSample>>,
 }
 
 pub struct Player {
@@ -94,6 +97,14 @@ impl VideoSurface for Player {
     fn latest_frame(&self) -> Option<SurfaceFrame> {
         lock(&self.status).frame.clone()
     }
+
+    fn watch_colors(&self, watching: bool) {
+        self.send(Command::WatchColors(watching));
+    }
+
+    fn latest_sample(&self) -> Option<Arc<SurfaceSample>> {
+        lock(&self.status).sample.clone()
+    }
 }
 
 struct Engine {
@@ -106,6 +117,8 @@ struct Engine {
     playing: bool,
     drawn: Option<TimeCode>,
     sequence: u64,
+    watching: bool,
+    sampled: Option<Instant>,
 }
 
 type Request = (u64, Arc<Timeline>, Arc<Assets>);
@@ -157,6 +170,8 @@ impl Engine {
             playing: false,
             drawn: None,
             sequence: 0,
+            watching: false,
+            sampled: None,
         }
     }
 
@@ -197,6 +212,11 @@ impl Engine {
                 if generation == self.mixing.1 {
                     self.output.set_mix(mix);
                 }
+            }
+            Command::WatchColors(watching) => {
+                self.watching = watching;
+                self.sampled = None;
+                self.drawn = None;
             }
             Command::Play => {
                 let ended = self.scene.as_ref().is_some_and(|(timeline, _)| {
@@ -273,6 +293,18 @@ impl Engine {
         self.sequence += 1;
         let surface = painter.surface(self.sequence);
         lock(&self.status).frame = Some(surface);
+        let recent = |at: Instant| self.playing && at.elapsed() < SAMPLE_PAUSE;
+        if !self.watching || self.sampled.is_some_and(recent) {
+            return;
+        }
+        self.sampled = Some(Instant::now());
+        match painter.sample() {
+            Ok(rgba) => {
+                let sequence = self.sequence;
+                lock(&self.status).sample = Some(Arc::new(SurfaceSample { rgba, sequence }));
+            }
+            Err(error) => tracing::warn!(%error, "the colors could not be measured"),
+        }
     }
 
     fn report(&self, position: TimeCode) {

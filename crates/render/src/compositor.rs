@@ -1,11 +1,11 @@
 use crate::gpu::RenderError;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
-use domain::{ClipId, ColorAdjust, Fit, KeyScreen};
+use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
-use video_surface::GpuHandle;
+use video_surface::{GpuHandle, SAMPLE_SIDE};
 
 const MAX_LAYERS: usize = 64;
 const UNIFORM_STRIDE: usize = 256;
@@ -62,6 +62,14 @@ pub struct Drawing<'a> {
     pub rotation_degrees: f32,
     pub opacity: f32,
     pub color: ColorAdjust,
+    pub grading: Option<Grading<'a>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Grading<'a> {
+    pub name: &'a str,
+    pub cube: &'a Cube,
+    pub strength: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +98,11 @@ struct Uniforms {
     padding: [f32; 2],
     tone: [f32; 4],
     key: [f32; 4],
+    shadow_tint: [f32; 4],
+    midtone_tint: [f32; 4],
+    highlight_tint: [f32; 4],
+    curve: [f32; 4],
+    shape: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,11 +127,16 @@ pub struct Compositor {
     luma: wgpu::RenderPipeline,
     chroma: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
+    cube_layout: wgpu::BindGroupLayout,
+    no_cube: wgpu::BindGroup,
+    cubes: HashMap<String, wgpu::BindGroup>,
     uniforms: wgpu::Buffer,
     uniform_group: wgpu::BindGroup,
     composed: wgpu::TextureView,
     luma_group: wgpu::BindGroup,
     chroma_group: wgpu::BindGroup,
+    sampler: (wgpu::RenderPipeline, wgpu::BindGroup),
+    sample: (wgpu::Texture, wgpu::Buffer),
     planes: [wgpu::Texture; 2],
     readback: wgpu::Buffer,
     stride: u32,
@@ -131,8 +149,9 @@ impl Compositor {
         let shader = device.create_shader_module(wgpu::include_wgsl!("compositor.wgsl"));
         let uniform_layout = uniform_layout(device);
         let texture_layout = texture_layout(device);
+        let cube_layout = cube_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            bind_group_layouts: &[&uniform_layout, &texture_layout],
+            bind_group_layouts: &[&uniform_layout, &texture_layout, &cube_layout],
             ..wgpu::PipelineLayoutDescriptor::default()
         });
         let pass = |vertex, fragment, format, layout| {
@@ -142,6 +161,7 @@ impl Compositor {
         let text = pass("quad", "pixels", COMPOSED, Some(&layout));
         let luma = pass("screen", "luma", wgpu::TextureFormat::R8Unorm, None);
         let chroma = pass("screen", "chroma", wgpu::TextureFormat::Rg8Unorm, None);
+        let sampling = pass("screen", "sample", wgpu::TextureFormat::Rgba8Unorm, None);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -205,12 +225,17 @@ impl Compositor {
         Self {
             luma_group: screen_group(&luma),
             chroma_group: screen_group(&chroma),
+            sample: sample_target(device),
+            sampler: (sampling.clone(), screen_group(&sampling)),
             size,
             video,
             text,
             luma,
             chroma,
+            no_cube: cube_group(&gpu, &cube_layout, &NEUTRAL),
             texture_layout,
+            cube_layout,
+            cubes: HashMap::new(),
             uniforms,
             uniform_group,
             composed,
@@ -230,6 +255,34 @@ impl Compositor {
         let mut encoder = self.encoder();
         self.draw(&mut encoder, drawings);
         self.gpu.queue.submit([encoder.finish()]);
+    }
+
+    pub fn sample(&self) -> Result<Vec<u8>, RenderError> {
+        let (texture, buffer) = &self.sample;
+        let mut encoder = self.encoder();
+        let target = view(texture);
+        let mut pass = begin(&mut encoder, &target);
+        pass.set_pipeline(&self.sampler.0);
+        pass.set_bind_group(0, &self.sampler.1, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(SAMPLE_SIDE * 4),
+                    rows_per_image: None,
+                },
+            },
+            texture.size(),
+        );
+        self.gpu.queue.submit([encoder.finish()]);
+        self.wait_for(buffer)?;
+        let content = buffer.slice(..).get_mapped_range().to_vec();
+        buffer.unmap();
+        Ok(content)
     }
 
     pub fn render(&mut self, drawings: &[Drawing<'_>]) -> Result<Nv12Frame, RenderError> {
@@ -264,9 +317,9 @@ impl Compositor {
         self.read(luma_bytes)
     }
 
-    fn read(&self, luma_bytes: u64) -> Result<Nv12Frame, RenderError> {
+    fn wait_for(&self, buffer: &wgpu::Buffer) -> Result<(), RenderError> {
         let (sender, receiver) = std::sync::mpsc::channel();
-        self.readback
+        buffer
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
                 if sender.send(result).is_err() {
@@ -277,6 +330,11 @@ impl Compositor {
         if let Ok(result) = receiver.recv() {
             result?;
         }
+        Ok(())
+    }
+
+    fn read(&self, luma_bytes: u64) -> Result<Nv12Frame, RenderError> {
+        self.wait_for(&self.readback)?;
         let frame = Nv12Frame {
             luma: self
                 .readback
@@ -306,6 +364,12 @@ impl Compositor {
             .retain(|clip, _| drawings.iter().any(|drawing| drawing.clip == *clip));
         for (index, drawing) in drawings.iter().enumerate() {
             self.upload(drawing);
+            if let Some(grading) = drawing.grading
+                && !self.cubes.contains_key(grading.name)
+            {
+                let group = cube_group(&self.gpu, &self.cube_layout, grading.cube);
+                self.cubes.insert(grading.name.to_owned(), group);
+            }
             self.gpu.queue.write_buffer(
                 &self.uniforms,
                 (index * UNIFORM_STRIDE) as u64,
@@ -323,6 +387,10 @@ impl Compositor {
             });
             pass.set_bind_group(0, &self.uniform_group, &[offset]);
             pass.set_bind_group(1, &uploaded.group, &[]);
+            let cube = drawing
+                .grading
+                .and_then(|grading| self.cubes.get(grading.name));
+            pass.set_bind_group(2, cube.unwrap_or(&self.no_cube), &[]);
             pass.draw(0..4, 0..1);
         }
     }
@@ -477,6 +545,22 @@ fn pipeline(
     })
 }
 
+fn sample_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::Buffer) {
+    let shape = Shape {
+        size: (SAMPLE_SIDE, SAMPLE_SIDE),
+        transparent: false,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+    };
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("sample"),
+        size: u64::from(SAMPLE_SIDE) * u64::from(SAMPLE_SIDE) * 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    (texture(device, shape, usage), buffer)
+}
+
 fn uniform_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -524,6 +608,71 @@ fn uniform_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 count: None,
             },
         ],
+    })
+}
+
+static NEUTRAL: Cube = Cube {
+    size: 0,
+    colors: Vec::new(),
+};
+
+fn cube_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D3,
+                multisampled: false,
+            },
+            count: None,
+        }],
+    })
+}
+
+fn cube_group(gpu: &GpuHandle, layout: &wgpu::BindGroupLayout, cube: &Cube) -> wgpu::BindGroup {
+    let side = u32::try_from(cube.size).unwrap_or(0).max(1);
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("cube"),
+        size: wgpu::Extent3d {
+            width: side,
+            height: side,
+            depth_or_array_layers: side,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D3,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    if cube.size > 0 {
+        let data: Vec<u8> = cube
+            .colors
+            .iter()
+            .flat_map(|[red, green, blue]| [*red, *green, *blue, 1.0])
+            .flat_map(|value| f16::from_f32(value).to_ne_bytes())
+            .collect();
+        gpu.queue.write_texture(
+            texture.as_image_copy(),
+            &data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(side * 8),
+                rows_per_image: Some(side),
+            },
+            texture.size(),
+        );
+    }
+    gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None,
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(&view(&texture)),
+        }],
     })
 }
 
@@ -616,6 +765,10 @@ fn ten_bit(data: &[u8]) -> Vec<u8> {
 )]
 fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
     let canvas = [canvas.0 as f32, canvas.1 as f32];
+    let tint = |[red, green, blue]: [f32; 3]| [red, green, blue, 0.0];
+    let [first, second, third, fourth, last] = drawing.color.curve;
+    let strength = drawing.grading.map_or(0.0, |grading| grading.strength);
+    let is_shaped = drawing.color.is_shaped() || strength > 0.0;
     let mut result = Uniforms {
         uv_x: [1.0, 0.0],
         uv_y: [0.0, 1.0],
@@ -642,6 +795,11 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
             0.0,
             0.0,
         ],
+        shadow_tint: tint(drawing.color.shadow_tint),
+        midtone_tint: tint(drawing.color.midtone_tint),
+        highlight_tint: tint(drawing.color.highlight_tint),
+        curve: [first, second, third, fourth],
+        shape: [last, f32::from(u8::from(is_shaped)), strength, 0.0],
         ..Uniforms::zeroed()
     };
     let (size, center) = match drawing.pixels {

@@ -1,8 +1,8 @@
-use domain::{Asset, AssetId, ClipId, MediaError, MediaKind, TimeCode, Timeline};
+use domain::{Asset, AssetId, ClipId, Cube, MediaError, MediaKind, TimeCode, Timeline};
 use media_io::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
 use render::{
-    Compositor, Drawing, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes, RenderError,
-    SampleDepth, TextEngine, TextImage, TransferCurve, layers_at,
+    Compositor, Drawing, Grading, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes,
+    RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, layers_at,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -31,6 +31,7 @@ pub(crate) struct Painter {
     size: (u32, u32),
     compositor: Compositor,
     text: TextEngine,
+    cubes: HashMap<String, Option<Cube>>,
     readers: HashMap<ClipId, Opened>,
     warming: HashSet<ClipId>,
     ready: Sender<Prepared>,
@@ -44,6 +45,7 @@ impl Painter {
             size,
             compositor: Compositor::new(gpu, size),
             text: TextEngine::default(),
+            cubes: HashMap::new(),
             readers: HashMap::new(),
             warming: HashSet::new(),
             ready,
@@ -61,6 +63,10 @@ impl Painter {
             size: self.size,
             sequence,
         }
+    }
+
+    pub(crate) fn sample(&self) -> Result<Vec<u8>, MediaError> {
+        self.compositor.sample().map_err(graphics)
     }
 
     pub(crate) fn render(
@@ -140,6 +146,11 @@ impl Painter {
                 self.advance(layer.clip, asset, time)?;
             }
         }
+        for path in layers.iter().filter_map(|layer| Some(&layer.lut?.path)) {
+            if !self.cubes.contains_key(path) {
+                self.cubes.insert(path.clone(), cube(path));
+            }
+        }
         let texts: Vec<Option<Arc<TextImage>>> = layers
             .iter()
             .map(|layer| match layer.source {
@@ -167,7 +178,17 @@ impl Painter {
                     let reader = &self.readers.get(&layer.clip)?.reader;
                     Pixels::Video(planes(reader.current()?, reader.rotation()))
                 };
-                Some(drawing(layer, pixels))
+                let grading = layer.lut.and_then(|lut| {
+                    Some(Grading {
+                        name: &lut.path,
+                        cube: self.cubes.get(&lut.path)?.as_ref()?,
+                        strength: lut.strength,
+                    })
+                });
+                Some(Drawing {
+                    grading,
+                    ..drawing(layer, pixels)
+                })
             })
             .collect();
         finish(&mut self.compositor, &drawings)
@@ -191,6 +212,16 @@ impl Painter {
         opened.reader.picture_at(moment(is_still(asset), time))?;
         Ok(())
     }
+}
+
+fn cube(path: &str) -> Option<Cube> {
+    let found = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|content| Cube::parse(&content));
+    if found.is_none() {
+        tracing::warn!("a color file is missing or not valid");
+    }
+    found
 }
 
 fn is_still(asset: &Asset) -> bool {
@@ -226,6 +257,7 @@ fn drawing<'a>(layer: &Layer<'_>, pixels: Pixels<'a>) -> Drawing<'a> {
         rotation_degrees: layer.rotation_degrees,
         opacity: layer.opacity,
         color: layer.color,
+        grading: None,
     }
 }
 

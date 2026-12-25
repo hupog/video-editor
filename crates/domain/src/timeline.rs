@@ -122,6 +122,10 @@ pub struct ColorAdjust {
     pub vignette: f32,
     pub key: KeyScreen,
     pub key_strength: f32,
+    pub shadow_tint: [f32; 3],
+    pub midtone_tint: [f32; 3],
+    pub highlight_tint: [f32; 3],
+    pub curve: [f32; 5],
 }
 
 impl Default for ColorAdjust {
@@ -136,8 +140,31 @@ impl Default for ColorAdjust {
             vignette: 0.0,
             key: KeyScreen::None,
             key_strength: 0.5,
+            shadow_tint: [0.0; 3],
+            midtone_tint: [0.0; 3],
+            highlight_tint: [0.0; 3],
+            curve: [0.0; 5],
         }
     }
+}
+
+impl ColorAdjust {
+    pub fn is_shaped(&self) -> bool {
+        self.shaping().any(|value| value != 0.0)
+    }
+
+    fn shaping(&self) -> impl Iterator<Item = f32> {
+        [self.shadow_tint, self.midtone_tint, self.highlight_tint]
+            .into_iter()
+            .flatten()
+            .chain(self.curve)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Lut {
+    pub path: String,
+    pub strength: f32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -232,6 +259,8 @@ pub struct Clip {
     #[serde(default)]
     pub color: ColorAdjust,
     #[serde(default)]
+    pub lut: Option<Lut>,
+    #[serde(default)]
     pub sound: Sound,
     #[serde(default)]
     pub transition_in: Option<Transition>,
@@ -248,6 +277,7 @@ impl Clip {
             disabled: false,
             transform: Transform::default(),
             color: ColorAdjust::default(),
+            lut: None,
             sound: Sound::default(),
             transition_in: None,
         }
@@ -322,7 +352,12 @@ impl Clip {
                 color.key_strength,
             ]
             .into_iter()
+            .chain(color.shaping())
             .all(f32::is_finite)
+            && self
+                .lut
+                .as_ref()
+                .is_none_or(|lut| (0.0..=1.0).contains(&lut.strength))
             && (0.0..=MAX_DUCK_DB).contains(&self.sound.duck_db)
             && !self.sound.fade_in.is_negative()
             && !self.sound.fade_out.is_negative()

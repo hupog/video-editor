@@ -4,15 +4,16 @@ use crate::inspector::{Inspected, Property, heading};
 use crate::keys::{Keys, Shortcut};
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
+use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, Curve, ExportDto, FormatDto,
-    JobId, JobOutcome, JobState, JobStatusDto, PlaceMode, ProjectSummary, Result, ServiceError,
-    TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
-    TrimStyle,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, Curve, ExportDto,
+    FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode, ProjectSummary,
+    Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto,
+    TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -45,6 +46,12 @@ pub(crate) enum Message {
     Edit(TimelineCommandDto),
     Adjusting(Property, f32),
     Adjusted(Property),
+    ColorMoved(ColorDto),
+    ColorChosen(ColorDto),
+    ColorAccepted,
+    LutOpened,
+    LutChosen(Option<PathBuf>),
+    ScopesToggled,
     CurveChosen(Curve),
     FollowFace(Uuid),
     SaveBrand,
@@ -200,6 +207,7 @@ pub(crate) struct Editor {
     changes: VecDeque<Change>,
     applying: bool,
     inspected: Option<Inspected>,
+    scopes: Option<Scopes>,
     playhead: i64,
     playing: bool,
     zoom: f32,
@@ -322,6 +330,7 @@ impl Editor {
             changes: VecDeque::new(),
             applying: false,
             inspected: None,
+            scopes: None,
             playhead: 0,
             playing: false,
             zoom: 60.0,
@@ -359,6 +368,11 @@ impl Editor {
     }
 
     pub(crate) fn frame(&mut self) {
+        if let Some(scopes) = &mut self.scopes
+            && let Some(sample) = self.surface.latest_sample()
+        {
+            scopes.update(&sample);
+        }
         let state = self.services.state();
         self.playing = state.playing;
         if self.watching_source() {
@@ -648,6 +662,11 @@ impl Editor {
         self.notice = Some(language.error(error));
     }
 
+    fn accept_color(&mut self) -> Task<Message> {
+        let command = self.inspected.as_ref().map(Inspected::chosen_color);
+        command.map_or_else(Task::none, |command| self.apply(vec![command]))
+    }
+
     fn inspecting(&mut self, message: &Message, language: Language) -> Task<Message> {
         match message {
             Message::Adjusting(property, value) => {
@@ -664,6 +683,36 @@ impl Editor {
                     return self.apply(vec![command]);
                 }
                 self.inspect();
+            }
+            Message::ColorMoved(color) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.set_color(*color);
+                }
+            }
+            Message::ColorChosen(color) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.set_color(*color);
+                }
+                return self.accept_color();
+            }
+            Message::ColorAccepted => return self.accept_color(),
+            Message::LutOpened => return Task::perform(choose_lut(), Message::LutChosen),
+            Message::LutChosen(path) => {
+                if let (Some(path), Some(inspected)) = (path, &self.inspected) {
+                    let command = TimelineCommandDto::SetLut {
+                        clip: inspected.clip,
+                        lut: Some(LutDto {
+                            path: path.to_string_lossy().into_owned(),
+                            strength: 1.0,
+                        }),
+                    };
+                    return self.apply(vec![command]);
+                }
+            }
+            Message::ScopesToggled => {
+                let watching = self.scopes.is_none();
+                self.scopes = watching.then(Scopes::default);
+                self.surface.watch_colors(watching);
             }
             Message::CurveChosen(curve) => {
                 let commands = self
@@ -737,6 +786,12 @@ impl Editor {
             Message::Edit(command) => return self.apply(vec![command]),
             Message::Adjusting(..)
             | Message::Adjusted(_)
+            | Message::ColorMoved(_)
+            | Message::ColorChosen(_)
+            | Message::ColorAccepted
+            | Message::LutOpened
+            | Message::LutChosen(_)
+            | Message::ScopesToggled
             | Message::CurveChosen(_)
             | Message::FollowFace(_)
             | Message::SaveBrand
@@ -800,6 +855,7 @@ impl Editor {
     }
 
     pub(crate) fn stop_listening(&mut self) -> Task<Message> {
+        self.surface.watch_colors(false);
         if self.dictating.take().is_none() {
             return Task::none();
         }
@@ -1678,7 +1734,7 @@ impl Editor {
 
     fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
         let content = match &self.inspected {
-            Some(inspected) => inspected.view(language, self.playhead),
+            Some(inspected) => inspected.view(language, self.playhead, self.scopes.as_ref()),
             None => self.assistant(language, assistants),
         };
         container(content)
@@ -1938,6 +1994,11 @@ async fn choose_files() -> Vec<PathBuf> {
         .iter()
         .map(|file| file.path().to_owned())
         .collect()
+}
+
+async fn choose_lut() -> Option<PathBuf> {
+    let dialog = rfd::AsyncFileDialog::new().add_filter("LUT", &["cube"]);
+    dialog.pick_file().await.map(|file| file.path().to_owned())
 }
 
 async fn choose_output(name: String) -> Option<PathBuf> {

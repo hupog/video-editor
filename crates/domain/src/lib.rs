@@ -1,4 +1,5 @@
 mod animated;
+mod cube;
 mod edit;
 mod habits;
 mod history;
@@ -10,6 +11,7 @@ mod time;
 mod timeline;
 
 pub use animated::{Animated, Easing, Keyframe};
+pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
@@ -29,7 +31,7 @@ pub use project::{
 };
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
-    AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Marker, Sound,
-    TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform, Transition,
+    AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Lut, Marker,
+    Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform, Transition,
     TransitionKind, Violation, Word,
 };

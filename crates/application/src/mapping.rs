@@ -1,7 +1,7 @@
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
-    MarkerDto, PreferenceDto, ServiceError, TextStyleDto, TimelineDto, TrackDto, TrackType,
+    LutDto, MarkerDto, PreferenceDto, ServiceError, TextStyleDto, TimelineDto, TrackDto, TrackType,
     TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
@@ -267,7 +267,15 @@ fn clip(clip: &Clip) -> ClipDto {
                 KeyScreen::Blue => KeyDto::Blue,
             },
             key_strength: clip.color.key_strength,
+            shadow_tint: clip.color.shadow_tint,
+            midtone_tint: clip.color.midtone_tint,
+            highlight_tint: clip.color.highlight_tint,
+            curve: clip.color.curve,
         },
+        lut: clip.lut.as_ref().map(|lut| LutDto {
+            path: lut.path.clone(),
+            strength: lut.strength,
+        }),
         volume: VolumeDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),

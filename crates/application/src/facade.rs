@@ -15,7 +15,7 @@ use contracts::{
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    ClipId, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
+    ClipId, Cube, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
     HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
     Preference, Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository,
     TimeCode, Timeline, Transform, VideoExporter,
@@ -961,6 +961,7 @@ impl TimelineService for Core {
                 current_revision: current.0,
             });
         }
+        check_luts(&commands)?;
         let commands = self.shared.plan(id, commands)?;
         self.shared.edit(id, current, &commands, Origin::User)
     }
@@ -985,6 +986,21 @@ impl TimelineService for Core {
         self.shared
             .step(ProjectId::from_uuid(project), History::redo)
     }
+}
+
+fn check_luts(commands: &[TimelineCommandDto]) -> Result<()> {
+    for command in commands {
+        let TimelineCommandDto::SetLut { lut: Some(lut), .. } = command else {
+            continue;
+        };
+        let content = std::fs::read_to_string(&lut.path).unwrap_or_default();
+        if Cube::parse(&content).is_none() {
+            return Err(ServiceError::Invalid {
+                reason: "the color file is not a valid .cube".into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 #[async_trait]

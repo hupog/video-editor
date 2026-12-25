@@ -6,7 +6,12 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 30] = [
+const REASONS: [(&str, &str, &str); 31] = [
+    (
+        "valid .cube",
+        "Ese archivo no es una LUT 3D .cube válida.",
+        "That file is not a valid 3D .cube LUT.",
+    ),
     (
         "no face was found",
         "No he encontrado ninguna cara en este clip.",

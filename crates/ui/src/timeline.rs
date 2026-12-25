@@ -1017,6 +1017,7 @@ mod tests {
                     color: ColorDto::default(),
                     volume: VolumeDto::default(),
                     transition: None,
+                    lut: None,
                     keyframes: Vec::new(),
                 })
                 .collect(),

@@ -1,8 +1,8 @@
 use crate::ids::{ClipId, LinkId, MarkerId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
-    AssetCatalog, Canvas, Clip, ColorAdjust, Content, Marker, Sound, TextStyle, Timeline, Title,
-    Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
+    AssetCatalog, Canvas, Clip, ColorAdjust, Content, Lut, Marker, Sound, TextStyle, Timeline,
+    Title, Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -103,6 +103,10 @@ pub enum EditCommand {
     SetColor {
         clip: ClipId,
         color: ColorAdjust,
+    },
+    SetLut {
+        clip: ClipId,
+        lut: Option<Lut>,
     },
     SetSound {
         clip: ClipId,
@@ -274,6 +278,7 @@ impl Timeline {
                 self.clip_mut(*clip)?.transform = transform.clone();
             }
             EditCommand::SetColor { clip, color } => self.clip_mut(*clip)?.color = *color,
+            EditCommand::SetLut { clip, lut } => self.clip_mut(*clip)?.lut.clone_from(lut),
             EditCommand::SetSound { clip, sound } => self.clip_mut(*clip)?.sound = sound.clone(),
             EditCommand::SetTransition { clip, transition } => {
                 self.clip_mut(*clip)?.transition_in = *transition;

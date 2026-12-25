@@ -7,7 +7,7 @@ use contracts::{
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
-    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Marker,
+    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
     MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
     TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
@@ -217,6 +217,13 @@ fn property(request: TimelineCommandDto) -> EditCommand {
         TimelineCommandDto::SetColor { clip, color } => EditCommand::SetColor {
             clip: ClipId::from_uuid(clip),
             color: adjust(color),
+        },
+        TimelineCommandDto::SetLut { clip, lut } => EditCommand::SetLut {
+            clip: ClipId::from_uuid(clip),
+            lut: lut.map(|lut| Lut {
+                path: lut.path,
+                strength: lut.strength,
+            }),
         },
         TimelineCommandDto::SetVolume { clip, volume } => EditCommand::SetSound {
             clip: ClipId::from_uuid(clip),
@@ -771,6 +778,10 @@ fn adjust(color: ColorDto) -> ColorAdjust {
             KeyDto::Blue => KeyScreen::Blue,
         },
         key_strength: color.key_strength,
+        shadow_tint: color.shadow_tint,
+        midtone_tint: color.midtone_tint,
+        highlight_tint: color.highlight_tint,
+        curve: color.curve,
     }
 }
 
