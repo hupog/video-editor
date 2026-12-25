@@ -627,6 +627,16 @@ impl PlaybackService for Core {
         })
     }
 
+    fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()> {
+        let asset = self.shared.asset(project, asset)?;
+        let timeline = manual::source_timeline(&asset)?;
+        *self.shared.shown() = None;
+        if let Some(player) = &self.shared.ports.player {
+            player.show(Arc::new(timeline), HashMap::from([(asset.id, asset)]));
+        }
+        Ok(())
+    }
+
     fn play(&self) {
         if let Some(player) = &self.shared.ports.player {
             player.play();

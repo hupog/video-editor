@@ -5,18 +5,20 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
     BriefDto, ClipDto, ClipEdge, ClipKind, EventStream, ExportService, IntegrationEvent, JobId,
-    JobOutcome, JobService, JobState, LookDto, MediaLibraryService, PlaceMode, ProjectService,
-    ServiceError, SettingsService, TimelineCommandDto, TimelineDto, TimelineService, TrackType,
-    TrimStyle,
+    JobOutcome, JobService, JobState, LookDto, MediaLibraryService, PlaceMode, PlaybackService,
+    ProjectService, ServiceError, SettingsService, TimelineCommandDto, TimelineDto,
+    TimelineService, TrackType, TrimStyle,
 };
 use domain::{
-    AiConnections, AiError, AiProvider, Analysis, Asset, AssistantTurn, CancelFlag, ChatMessage,
-    ChatRequest, Connection, ExportRequest, MediaAnalyzer, MediaError, MediaInfo, MediaKind,
-    MediaPreview, MediaProbe, ModelChoice, Thumbnail, TimeCode, TimeRange, ToolCall, Transcript,
-    TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+    AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
+    ChatMessage, ChatRequest, Connection, ExportRequest, MediaAnalyzer, MediaError, MediaInfo,
+    MediaKind, MediaPreview, MediaProbe, ModelChoice, PlaybackEngine, PlaybackState, Thumbnail,
+    TimeCode, TimeRange, Timeline, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage,
+    VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -177,7 +179,36 @@ struct Setup {
     folder: TempDir,
 }
 
+#[derive(Default)]
+struct FakePlayer(Mutex<Vec<(u32, u32, usize)>>);
+
+impl PlaybackEngine for FakePlayer {
+    fn show(&self, timeline: Arc<Timeline>, _: HashMap<AssetId, Asset>) {
+        let canvas = timeline.canvas();
+        let shown = (canvas.width, canvas.height, timeline.clips().count());
+        self.0.lock().unwrap().push(shown);
+    }
+
+    fn play(&self) {}
+
+    fn pause(&self) {}
+
+    fn seek(&self, _: TimeCode) {}
+
+    fn state(&self) -> PlaybackState {
+        PlaybackState::default()
+    }
+}
+
 fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
+    core_with(folder, assistant, None)
+}
+
+fn core_with(
+    folder: &TempDir,
+    assistant: Arc<Script>,
+    player: Option<Arc<dyn PlaybackEngine>>,
+) -> Core {
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
     Core::new(Ports {
         projects: storage.clone(),
@@ -187,7 +218,7 @@ fn core_at(folder: &TempDir, assistant: Arc<Script>) -> Core {
         exporter: Arc::new(FakeMedia),
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
-        player: None,
+        player,
     })
 }
 
@@ -675,4 +706,32 @@ async fn each_task_uses_the_assistant_chosen_for_it() {
         setup.core.test_ai(unsafe_model).await,
         Err(ServiceError::Invalid { .. })
     ));
+}
+
+#[tokio::test]
+async fn watching_a_source_is_not_interrupted_by_edits() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let player = Arc::new(FakePlayer::default());
+    let script = Script::new(false, Vec::new());
+    let core = core_with(&setup.folder, script, Some(player.clone()));
+    let asset = core.assets(setup.project).await.unwrap()[0].id;
+    core.open(setup.project).unwrap();
+    core.open_source(setup.project, asset).unwrap();
+    let revision = core.snapshot(setup.project).await.unwrap().revision;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: 0,
+        duration_ticks: contracts::TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    core.apply(setup.project, revision, vec![place])
+        .await
+        .unwrap();
+    core.open(setup.project).unwrap();
+    assert_eq!(
+        *player.0.lock().unwrap(),
+        [(1080, 1920, 0), (1920, 1080, 2), (1080, 1920, 2)]
+    );
 }

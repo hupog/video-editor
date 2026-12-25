@@ -63,7 +63,9 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | Ctrl+Z, Ctrl+Mayús+Z | deshacer, rehacer |
 | Ctrl+C, Ctrl+X, Ctrl+V | copiar, cortar, pegar en el cabezal |
 | Ctrl+D, Ctrl+A, Esc | duplicar, seleccionar todo, quitar la selección |
+| I, O | entrada y salida en el visor de origen |
+| , . | insertar o sobrescribir en el cabezal el tramo del visor de origen |
 | M, D | marcador, activar o desactivar clip |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
 
-**Con el ratón:** el clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.
+**Con el ratón:** **Ver** abre un medio en el visor de origen. Las separaciones entre paneles se arrastran. El clic derecho abre opciones sobre un clip, un hueco, la cabecera de una pista o la regla. Arrastrar un borde recorta; con Alt cierra el hueco y con Ctrl mueve el corte entre dos clips. Alt y arrastrar un clip cambia el contenido sin moverlo. Ctrl al soltar inserta en vez de sobrescribir.

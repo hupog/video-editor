@@ -29,6 +29,7 @@ pub trait MediaLibraryService: Send + Sync {
 
 pub trait PlaybackService: Send + Sync {
     fn open(&self, project: Uuid) -> Result<()>;
+    fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()>;
     fn play(&self);
     fn pause(&self);
     fn seek(&self, ticks: i64);

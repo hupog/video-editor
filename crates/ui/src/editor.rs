@@ -4,6 +4,7 @@ use crate::inspector::{Inspected, Property, heading};
 use crate::keys::Shortcut;
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
+use crate::source::{Mark, Source};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
@@ -14,9 +15,10 @@ use contracts::{
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
+use iced::widget::pane_grid::{self, ResizeEvent};
 use iced::widget::{
-    Column, Space, button, column, container, progress_bar, row, scrollable, shader, slider, stack,
-    text, text_input,
+    Column, Space, button, column, container, mouse_area, progress_bar, responsive, row,
+    scrollable, shader, slider, stack, text, text_input,
 };
 use iced::{Center, Element, Fill, Point, Size, Task};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -47,6 +49,12 @@ pub(crate) enum Message {
     ChooseFiles,
     FilesChosen(Vec<PathBuf>),
     Place(Uuid, PlaceMode),
+    SourceOpened(Uuid),
+    ViewChosen(bool),
+    SourceScrubbed(f64),
+    Marked(Mark),
+    PlaceSource(PlaceMode),
+    PanelResized(ResizeEvent),
     AddTitle,
     AddTrack(TrackType),
     ToolChosen(Tool),
@@ -111,6 +119,10 @@ pub(crate) struct Editor {
     selection: HashSet<Uuid>,
     clipboard: Option<String>,
     menu: Option<Menu>,
+    source: Option<Source>,
+    viewer: Viewer,
+    next_playhead: Option<i64>,
+    panels: pane_grid::State<Panel>,
     lanes_offset: f32,
     changes: VecDeque<Change>,
     applying: bool,
@@ -131,6 +143,57 @@ pub(crate) struct Editor {
     asked: Option<AiRequestDto>,
     jobs: Vec<JobStatusDto>,
     notice: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Viewer {
+    Program,
+    Source,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Panel {
+    Media,
+    Monitor,
+    Side,
+    Timeline,
+}
+
+fn panels() -> pane_grid::State<Panel> {
+    use pane_grid::{Axis, Configuration};
+    let split = |axis, ratio, a, b| Configuration::Split {
+        axis,
+        ratio,
+        a: Box::new(a),
+        b: Box::new(b),
+    };
+    let right = split(
+        Axis::Vertical,
+        0.75,
+        Configuration::Pane(Panel::Monitor),
+        Configuration::Pane(Panel::Side),
+    );
+    let top = split(
+        Axis::Vertical,
+        0.2,
+        Configuration::Pane(Panel::Media),
+        right,
+    );
+    pane_grid::State::with_configuration(split(
+        Axis::Horizontal,
+        0.65,
+        top,
+        Configuration::Pane(Panel::Timeline),
+    ))
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "media lengths stay far below the limit"
+)]
+fn to_ticks(seconds: f64) -> i64 {
+    (seconds * TICKS_PER_SECOND as f64) as i64
 }
 
 impl Editor {
@@ -158,6 +221,10 @@ impl Editor {
             selection: HashSet::new(),
             clipboard: None,
             menu: None,
+            source: None,
+            viewer: Viewer::Program,
+            next_playhead: None,
+            panels: panels(),
             lanes_offset: 0.0,
             changes: VecDeque::new(),
             applying: false,
@@ -193,6 +260,12 @@ impl Editor {
     pub(crate) fn frame(&mut self) {
         let state = self.services.state();
         self.playing = state.playing;
+        if self.watching_source() {
+            if let Some(source) = &mut self.source {
+                source.position = state.position_ticks;
+            }
+            return;
+        }
         if self.playhead == state.position_ticks {
             return;
         }
@@ -264,9 +337,13 @@ impl Editor {
         match result {
             Ok(timeline) => {
                 let shown = self.show(timeline);
+                if let Some(at) = self.next_playhead.take() {
+                    self.seek_program(at);
+                }
                 Task::batch([shown, self.next_change()])
             }
             Err(error) => {
+                self.next_playhead = None;
                 self.changes.clear();
                 self.inspect();
                 self.fail(&error, language);
@@ -386,7 +463,11 @@ impl Editor {
     }
 
     fn show(&mut self, timeline: Arc<TimelineDto>) -> Task<Message> {
+        let end = timeline.duration_ticks;
         self.timeline = Some(timeline);
+        if self.next_playhead.is_none() && self.playhead > end {
+            self.seek_program(end);
+        }
         let known: HashSet<_> = self.clips().map(|(_, clip)| clip.id).collect();
         self.selection.retain(|id| known.contains(id));
         self.inspect();
@@ -490,7 +571,7 @@ impl Editor {
                 self.waveforms.insert(asset, peaks);
                 self.cache.clear();
             }
-            Message::Gesture(gesture) => return self.gesture(gesture),
+            Message::Gesture(gesture) => return self.gesture(gesture, language),
             Message::Shortcut(shortcut) => return self.shortcut(shortcut),
             Message::Edit(command) => return self.apply(vec![command]),
             Message::Adjusting(property, value) => {
@@ -529,6 +610,31 @@ impl Editor {
         Task::none()
     }
 
+    fn source_changed(&mut self, message: &Message, language: Language) -> Task<Message> {
+        match message {
+            Message::SourceOpened(asset) => {
+                let found = self.assets.iter().find(|found| found.id == *asset);
+                if let Some(asset) = found {
+                    self.source = Some(Source::new(asset, STILL_SECONDS * TICKS_PER_SECOND));
+                    self.watch_source(true, language);
+                }
+            }
+            Message::ViewChosen(source) => self.watch_source(*source, language),
+            Message::SourceScrubbed(at) => {
+                self.services.pause();
+                self.seek(to_ticks(*at));
+            }
+            Message::Marked(mark) => {
+                if let Some(source) = &mut self.source {
+                    source.mark(*mark);
+                }
+            }
+            Message::PlaceSource(mode) => return self.place_source(*mode),
+            _ => {}
+        }
+        Task::none()
+    }
+
     fn work(&mut self, message: Message, language: Language) -> Task<Message> {
         match message {
             Message::ChooseFiles => {
@@ -536,6 +642,7 @@ impl Editor {
             }
             Message::FilesChosen(files) => return self.import(&files),
             Message::Place(asset, mode) => return self.place(asset, mode),
+            Message::PanelResized(event) => self.panels.resize(event.split, event.ratio),
             Message::AddTitle => {
                 return self.add_title(self.playhead, language);
             }
@@ -614,7 +721,7 @@ impl Editor {
                     Message::Ignored
                 });
             }
-            _ => {}
+            other => return self.source_changed(&other, language),
         }
         Task::none()
     }
@@ -708,25 +815,77 @@ impl Editor {
         let Some(asset) = self.assets.iter().find(|found| found.id == asset) else {
             return Task::none();
         };
-        self.apply(vec![TimelineCommandDto::PlaceAsset {
-            asset: asset.id,
-            source_start_ticks: 0,
-            duration_ticks: asset
-                .duration_ticks
-                .unwrap_or(STILL_SECONDS * TICKS_PER_SECOND),
-            track: None,
-            at_ticks: self.playhead,
-            mode,
-        }])
+        let whole = Source::new(asset, STILL_SECONDS * TICKS_PER_SECOND);
+        self.place_range(&whole, mode)
+    }
+
+    fn place_source(&mut self, mode: PlaceMode) -> Task<Message> {
+        self.source
+            .clone()
+            .filter(|_| self.watching_source())
+            .map_or_else(Task::none, |source| self.place_range(&source, mode))
+    }
+
+    fn place_range(&mut self, source: &Source, mode: PlaceMode) -> Task<Message> {
+        let at = self.next_playhead.unwrap_or(self.playhead);
+        self.next_playhead = Some(at + source.range().1);
+        self.apply(vec![source.place(at, mode)])
+    }
+
+    fn watch_source(&mut self, source: bool, language: Language) {
+        self.services.pause();
+        let project = self.project.id;
+        let (opened, position) = match &self.source {
+            Some(chosen) if source => (
+                self.services.open_source(project, chosen.asset),
+                chosen.position,
+            ),
+            _ => (self.services.open(project), self.playhead),
+        };
+        match opened {
+            Ok(()) => {
+                self.viewer = if source && self.source.is_some() {
+                    Viewer::Source
+                } else {
+                    Viewer::Program
+                };
+                self.services.seek(position);
+            }
+            Err(error) => self.fail(&error, language),
+        }
+    }
+
+    const fn watching_source(&self) -> bool {
+        matches!(self.viewer, Viewer::Source)
+    }
+
+    const fn position(&self) -> i64 {
+        match &self.source {
+            Some(source) if self.watching_source() => source.position,
+            _ => self.playhead,
+        }
     }
 
     fn seek(&mut self, to: i64) {
+        let watching = self.watching_source();
+        match &mut self.source {
+            Some(source) if watching => {
+                source.position = to.clamp(0, source.duration);
+                self.services.seek(source.position);
+            }
+            _ => self.seek_program(to),
+        }
+    }
+
+    fn seek_program(&mut self, to: i64) {
         let end = self
             .timeline
             .as_ref()
             .map_or(0, |timeline| timeline.duration_ticks);
         self.playhead = to.clamp(0, end);
-        self.services.seek(self.playhead);
+        if !self.watching_source() {
+            self.services.seek(self.playhead);
+        }
     }
 
     fn transport(&mut self, transport: Transport) -> Task<Message> {
@@ -746,9 +905,14 @@ impl Editor {
         self.cache.clear();
     }
 
-    fn gesture(&mut self, gesture: Gesture) -> Task<Message> {
+    fn gesture(&mut self, gesture: Gesture, language: Language) -> Task<Message> {
         match gesture {
-            Gesture::Scrub(at) => self.seek(at),
+            Gesture::Scrub(at) => {
+                if self.watching_source() {
+                    self.watch_source(false, language);
+                }
+                self.seek_program(at);
+            }
             Gesture::Choose(clips) => {
                 self.selection = clips.into_iter().collect();
                 self.inspect();
@@ -838,18 +1002,18 @@ impl Editor {
             Shortcut::PlayPause if self.playing => self.services.pause(),
             Shortcut::PlayPause | Shortcut::Play => self.services.play(),
             Shortcut::Pause => self.services.pause(),
-            Shortcut::Back => self.seek(self.playhead - TICKS_PER_SECOND),
+            Shortcut::Back => self.seek(self.position() - TICKS_PER_SECOND),
             Shortcut::Frames(count) => {
                 self.services.pause();
-                self.seek(self.playhead + count * frame);
+                self.seek(self.position() + count * frame);
             }
             Shortcut::PreviousEdit => {
                 let at = self.edits().filter(|edit| *edit < self.playhead).max();
-                self.seek(at.unwrap_or(0));
+                self.seek_program(at.unwrap_or(0));
             }
             Shortcut::NextEdit => {
                 let at = self.edits().filter(|edit| *edit > self.playhead).min();
-                self.seek(at.unwrap_or(i64::MAX));
+                self.seek_program(at.unwrap_or(i64::MAX));
             }
             Shortcut::Start => self.seek(0),
             Shortcut::End => self.seek(i64::MAX),
@@ -885,6 +1049,12 @@ impl Editor {
                 self.inspect();
                 self.cache.clear();
             }
+            Shortcut::Mark(mark) if self.watching_source() => {
+                if let Some(source) = &mut self.source {
+                    source.mark(mark);
+                }
+            }
+            Shortcut::Place(mode) => return self.place_source(mode),
             Shortcut::Undo => return self.change(Change::Undo),
             Shortcut::Redo => return self.change(Change::Redo),
             other => return self.edit_shortcut(other),
@@ -978,13 +1148,19 @@ impl Editor {
     }
 
     pub(crate) fn view(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
-        let top = row![
-            self.media(language),
-            self.program(language),
-            self.side(language, assistants),
-        ]
+        let panels = pane_grid::PaneGrid::new(&self.panels, |_, panel, _| {
+            pane_grid::Content::new(match panel {
+                Panel::Media => self.media(language),
+                Panel::Monitor => self.program(language),
+                Panel::Side => self.side(language, assistants),
+                Panel::Timeline => self.timeline_view(language),
+            })
+        })
+        .width(Fill)
+        .height(Fill)
         .spacing(8)
-        .height(Fill);
+        .min_size(170)
+        .on_resize(8, Message::PanelResized);
         let mut page = Column::new().spacing(8).padding(8);
         page = page.push(self.bar(language));
         if let Some(notice) = &self.notice {
@@ -1002,7 +1178,7 @@ impl Editor {
                 .style(style::notice),
             );
         }
-        let page = page.push(top).push(self.timeline_view(language)).into();
+        let page = page.push(panels).into();
         match (self.menu, &self.timeline) {
             (Some(menu), Some(timeline)) => menu.over(
                 page,
@@ -1066,7 +1242,7 @@ impl Editor {
             let length = asset.duration_ticks.map_or(String::new(), clock);
             list = list.push(
                 row![
-                    picture,
+                    mouse_area(picture).on_press(Message::SourceOpened(asset.id)),
                     column![
                         text(name).size(12),
                         text(format!("{length}  {state}"))
@@ -1077,6 +1253,10 @@ impl Editor {
                                 style::PLAYHEAD
                             }),
                         row![
+                            small(
+                                language.pick("Ver", "View"),
+                                Message::SourceOpened(asset.id)
+                            ),
                             small(
                                 language.pick("Insertar", "Insert"),
                                 Message::Place(asset.id, PlaceMode::Insert)
@@ -1118,51 +1298,83 @@ impl Editor {
             .spacing(10)
             .padding(12),
         )
-        .width(290)
+        .width(Fill)
         .height(Fill)
         .style(style::panel)
         .into()
     }
 
     fn program(&self, language: Language) -> Element<'_, Message> {
-        let total = self
-            .timeline
-            .as_ref()
-            .map_or(0, |timeline| timeline.duration_ticks);
+        let source = self.source.as_ref().filter(|_| self.watching_source());
+        let total = source.map_or_else(
+            || {
+                self.timeline
+                    .as_ref()
+                    .map_or(0, |timeline| timeline.duration_ticks)
+            },
+            |source| source.duration,
+        );
         let jump = |label, transport| small(label, Message::Transport(transport));
         let play = if self.playing {
             language.pick("Pausa", "Pause")
         } else {
             language.pick("Reproducir", "Play")
         };
-        container(
-            column![
-                shader(Monitor(Arc::clone(&self.surface)))
-                    .width(Fill)
-                    .height(Fill),
-                row![
-                    text(clock(self.playhead)).size(13).width(80),
-                    Space::new().width(Fill),
-                    jump("|<", Transport::Start),
-                    jump("<", Transport::PreviousFrame),
-                    button(text(play).size(12))
-                        .style(style::chosen)
-                        .on_press(Message::Transport(Transport::PlayPause)),
-                    jump(">", Transport::NextFrame),
-                    jump(">|", Transport::End),
-                    Space::new().width(Fill),
-                    text(clock(total)).size(13).color(style::MUTED).width(80),
-                ]
-                .spacing(6)
-                .align_y(Center),
-            ]
-            .spacing(8)
-            .padding(8),
-        )
-        .width(Fill)
-        .height(Fill)
-        .style(style::panel)
-        .into()
+        let view = |label, active, message: Option<Message>| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(style::toggle(active))
+                .on_press_maybe(message)
+        };
+        let name = source
+            .and_then(|source| self.names.get(&source.asset))
+            .map_or("", String::as_str);
+        let views = row![
+            view(
+                language.pick("Origen", "Source"),
+                source.is_some(),
+                self.source.is_some().then_some(Message::ViewChosen(true))
+            ),
+            view(
+                language.pick("Programa", "Program"),
+                source.is_none(),
+                Some(Message::ViewChosen(false))
+            ),
+            text(name).size(12).color(style::MUTED),
+        ]
+        .spacing(6)
+        .align_y(Center);
+        let transport = row![
+            text(clock(self.position())).size(13).width(80),
+            Space::new().width(Fill),
+            jump("|<", Transport::Start),
+            jump("<", Transport::PreviousFrame),
+            button(text(play).size(12))
+                .style(style::chosen)
+                .on_press(Message::Transport(Transport::PlayPause)),
+            jump(">", Transport::NextFrame),
+            jump(">|", Transport::End),
+            Space::new().width(Fill),
+            text(clock(total)).size(13).color(style::MUTED).width(80),
+        ]
+        .spacing(6)
+        .align_y(Center);
+        let mut content = column![
+            views,
+            shader(Monitor(Arc::clone(&self.surface)))
+                .width(Fill)
+                .height(Fill),
+        ]
+        .spacing(8)
+        .padding(8);
+        if let Some(source) = source {
+            content = content.push(source.controls(language));
+        }
+        container(content.push(transport))
+            .width(Fill)
+            .height(Fill)
+            .style(style::panel)
+            .into()
     }
 
     fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
@@ -1171,7 +1383,7 @@ impl Editor {
             None => self.assistant(language, assistants),
         };
         container(content)
-            .width(300)
+            .width(Fill)
             .height(Fill)
             .style(style::panel)
             .into()
@@ -1305,7 +1517,7 @@ impl Editor {
         .spacing(6)
         .align_y(Center);
         let body: Element<'_, Message> = match &self.timeline {
-            Some(timeline) => {
+            Some(timeline) => responsive(move |room| {
                 let scene = Scene {
                     timeline,
                     names: &self.names,
@@ -1319,17 +1531,20 @@ impl Editor {
                     snapping: self.snapping,
                     cache: &self.cache,
                 };
-                let height = content_height(timeline).max(246.0);
+                let height = content_height(timeline).max(room.height);
                 let canvas: Element<'_, Gesture> =
                     canvas::Canvas::new(scene).width(Fill).height(height).into();
                 scrollable(canvas.map(Message::Gesture))
                     .on_scroll(|viewport| Message::TimelineScrolled(viewport.absolute_offset().y))
-                    .height(250)
+                    .height(Fill)
                     .into()
-            }
-            None => Space::new().height(250).into(),
+            })
+            .into(),
+            None => Space::new().height(Fill).into(),
         };
         container(column![tools, body].spacing(8).padding(8))
+            .width(Fill)
+            .height(Fill)
             .style(style::panel)
             .into()
     }

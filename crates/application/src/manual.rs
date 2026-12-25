@@ -4,15 +4,17 @@ use contracts::{
     TransitionStyle, TrimStyle, VolumeDto,
 };
 use domain::{
-    Animated, Asset, AssetId, Clip, ClipId, ColorAdjust, Content, Edge, EditCommand, EditError,
-    LinkId, Marker, MarkerId, Placement, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transform, Transition, TransitionKind, TrimMode, Word,
+    Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Edge,
+    EditCommand, EditError, LinkId, Marker, MarkerId, Placement, SequenceId, Sound, Speed, StyleId,
+    TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transform, Transition,
+    TransitionKind, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 const PERCENT: u32 = 100;
+const STILL: TimeCode = TimeCode::from_millis(5000);
 
 fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
     clips.into_iter().map(ClipId::from_uuid).collect()
@@ -235,6 +237,44 @@ fn first_track(timeline: &Timeline, kind: TrackKind) -> Option<TrackId> {
         .iter()
         .find(|track| track.kind == kind && !track.state.locked)
         .map(|track| track.id)
+}
+
+pub(crate) fn source_timeline(asset: &Asset) -> Result<Timeline> {
+    let vertical = Canvas::VERTICAL;
+    let quarter = asset.info.rotation_degrees.rem_euclid(180) != 0;
+    let (width, height) = if quarter {
+        (asset.info.height, asset.info.width)
+    } else {
+        (asset.info.width, asset.info.height)
+    };
+    let longest = u64::from(width.max(height).max(1));
+    let limit = u64::from(vertical.height).min(longest);
+    let scaled = |side: u32| {
+        let side = u64::from(side) * limit / longest;
+        u32::try_from(side / 2 * 2).unwrap_or(2).max(2)
+    };
+    let canvas = if width == 0 || height == 0 {
+        vertical
+    } else {
+        Canvas {
+            width: scaled(width),
+            height: scaled(height),
+            frame_rate: asset.info.frame_rate.unwrap_or(vertical.frame_rate),
+        }
+    };
+    let empty = Timeline::new(SequenceId::generate(), canvas)
+        .map_err(|error| invalid(error.to_string()))?;
+    let duration = asset.info.duration.unwrap_or(STILL);
+    let commands = place_asset(
+        &empty,
+        asset,
+        (TimeCode::ZERO, duration),
+        None,
+        TimeCode::ZERO,
+        Placement::Strict,
+    );
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    domain::apply(&empty, &commands, &catalog).map_err(|error| edit(&error))
 }
 
 fn place_asset(
