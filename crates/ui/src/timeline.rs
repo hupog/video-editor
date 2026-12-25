@@ -1,4 +1,6 @@
+use crate::nested;
 use crate::style::{self, Colors};
+use crate::texts::Language;
 use contracts::{
     ClipDto, ClipEdge, ClipKind, TICKS_PER_SECOND, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
@@ -7,6 +9,7 @@ use iced::widget::canvas::{self, Action, Cache, Event, Frame, Geometry, Path, St
 use iced::widget::image::Handle;
 use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub(crate) const HEADER: f32 = 132.0;
@@ -15,6 +18,7 @@ const GAP: f32 = 2.0;
 const EDGE: f32 = 7.0;
 const SNAP: f32 = 9.0;
 const SWITCH: f32 = 22.0;
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -64,6 +68,7 @@ pub(crate) enum Gesture {
     },
     Scroll(f32),
     Toggle(Uuid, Switch),
+    Open(Uuid),
     Menu(Spot, Point),
 }
 
@@ -77,6 +82,7 @@ pub(crate) enum Spot {
 
 pub(crate) struct Scene<'a> {
     pub(crate) timeline: &'a TimelineDto,
+    pub(crate) language: Language,
     pub(crate) names: &'a HashMap<Uuid, String>,
     pub(crate) waveforms: &'a HashMap<Uuid, Vec<u8>>,
     pub(crate) thumbnails: &'a HashMap<(Uuid, i64), Handle>,
@@ -94,6 +100,7 @@ pub(crate) struct Pointer {
     drag: Option<Drag>,
     last: Option<Point>,
     modifiers: Modifiers,
+    pressed: Option<(Uuid, Instant)>,
 }
 
 #[derive(Clone, Debug)]
@@ -306,6 +313,14 @@ impl Scene<'_> {
         };
         if track.locked {
             return None;
+        }
+        let before = pointer.pressed.replace((clip.id, Instant::now()));
+        let is_double = before.is_some_and(|(id, at)| id == clip.id && at.elapsed() < DOUBLE_CLICK);
+        let is_plain = self.tool == Tool::Select && pointer.modifiers.is_empty();
+        let is_nested = nested::sequence_of(clip).is_some();
+        if is_nested && is_plain && is_double {
+            pointer.pressed = None;
+            return Some(Gesture::Open(clip.id));
         }
         if self.tool == Tool::Blade {
             return Some(Gesture::Cut {
@@ -562,6 +577,7 @@ impl Scene<'_> {
         let color = match (&clip.kind, track.kind) {
             (ClipKind::Title { .. } | ClipKind::Adjustment, _) => colors.title,
             (ClipKind::Caption { .. }, _) => colors.caption,
+            (ClipKind::Nested { .. }, TrackType::Video) => colors.accent,
             (_, TrackType::Audio) => colors.audio,
             _ => colors.video,
         };
@@ -645,6 +661,9 @@ impl Scene<'_> {
             }
             ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
             ClipKind::Adjustment => "FX".into(),
+            ClipKind::Nested { sequence, .. } => {
+                nested::name(self.timeline, *sequence, self.language)
+            }
         };
         if (clip.speed_percent - 100.0).abs() > 0.5 {
             format!("{name} · {:.0} %", clip.speed_percent)
@@ -990,7 +1009,6 @@ mod tests {
     use contracts::{ColorDto, LookDto, TextStyleDto, VolumeDto};
     use iced::Fill;
     use iced_test::simulator;
-    use std::time::Instant;
 
     fn long_track(kind: TrackType, asset_id: Uuid) -> TrackDto {
         let second = contracts::TICKS_PER_SECOND;
@@ -1043,6 +1061,7 @@ mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            nested: Vec::new(),
         }
     }
 
@@ -1052,6 +1071,7 @@ mod tests {
         let chosen = timeline.tracks[0].clips[2].id;
         let scene = Scene {
             timeline: &timeline,
+            language: Language::Spanish,
             names: &HashMap::new(),
             waveforms: &HashMap::new(),
             thumbnails: &HashMap::new(),
@@ -1085,6 +1105,34 @@ mod tests {
     }
 
     #[test]
+    fn a_double_click_opens_a_nested_clip() {
+        let timeline = crate::nested::tests::nested_timeline();
+        let scene = Scene {
+            timeline: &timeline,
+            language: Language::Spanish,
+            names: &HashMap::new(),
+            waveforms: &HashMap::new(),
+            thumbnails: &HashMap::new(),
+            selection: &HashSet::new(),
+            playhead: 0,
+            zoom: 20.0,
+            scroll: 0.0,
+            tool: Tool::Select,
+            snapping: true,
+            cache: &Cache::default(),
+        };
+        let holder = timeline.tracks[0].clips[0].id;
+        let at = Point::new(HEADER + 240.0, RULER + 20.0);
+        let mut pointer = Pointer::default();
+        let first = scene.press(&mut pointer, at);
+        assert!(matches!(first, Some(Gesture::Choose(_))));
+        scene.release(&mut pointer, at);
+        let second = scene.press(&mut pointer, at);
+        assert!(matches!(second, Some(Gesture::Open(clip)) if clip == holder));
+        assert!(pointer.drag.is_none());
+    }
+
+    #[test]
     #[ignore = "measures time; run it with --release --ignored --nocapture"]
     fn five_hundred_clips_are_drawn_within_a_frame_while_dragging() {
         let asset = Uuid::now_v7();
@@ -1095,6 +1143,7 @@ mod tests {
             let cache = Cache::default();
             let scene = Scene {
                 timeline: &timeline,
+                language: Language::Spanish,
                 names: &names,
                 waveforms: &waveforms,
                 thumbnails: &HashMap::new(),

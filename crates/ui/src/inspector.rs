@@ -104,9 +104,9 @@ impl Inspected {
             dragged: None,
             clip: clip.id,
             track,
-            is_media: matches!(clip.kind, ClipKind::Asset { .. }),
+            is_media: matches!(clip.kind, ClipKind::Asset { .. } | ClipKind::Nested { .. }),
             text: match &clip.kind {
-                ClipKind::Asset { .. } | ClipKind::Adjustment => None,
+                ClipKind::Asset { .. } | ClipKind::Adjustment | ClipKind::Nested { .. } => None,
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => Some(text.clone()),
             },
             look: clip.look,
@@ -314,7 +314,8 @@ impl Inspected {
                 ),
             ]
             .spacing(6),
-            self.face_mask(language, playhead),
+            (!matches!(self.source.kind, ClipKind::Nested { .. }))
+                .then(|| self.face_mask(language, playhead)),
         ]
         .spacing(6);
         let Some(mask) = self.mask else {
@@ -587,7 +588,7 @@ impl Inspected {
         ];
         let (rows, current) = self.animated_rows(rows, playhead);
         let mut content = column![heading(language.pick("Imagen", "Picture")), rows].spacing(6);
-        if self.is_media {
+        if matches!(self.source.kind, ClipKind::Asset { .. }) {
             content = content.push(
                 row![
                     button(text(language.pick("Seguir la cara", "Follow the face")).size(12))
@@ -1062,6 +1063,7 @@ mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            nested: Vec::new(),
         };
         Inspected::new(TrackType::Video, &clip, &timeline)
     }
