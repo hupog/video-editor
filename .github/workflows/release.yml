@@ -46,6 +46,9 @@ jobs:
           if ($process.ExitCode -ne 0) { throw "The Vulkan SDK installer failed with code $($process.ExitCode)" }
           "VULKAN_SDK=$sdk" >> $env:GITHUB_ENV
           "$sdk\Bin" >> $env:GITHUB_PATH
+          $loader = "$env:SystemRoot\System32\vulkan-1.dll"
+          if (-not (Test-Path $loader)) { Start-Process "$sdk\Helpers\VulkanRT.exe" -Wait -ArgumentList '/S' }
+          if (-not (Test-Path $loader)) { throw 'The Vulkan loader was not installed' }
       - name: Get FFmpeg
         shell: pwsh
         run: |
@@ -65,8 +68,15 @@ jobs:
           for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
           set CC=cl
           set CXX=cl
-          cargo build --locked --release -p app-desktop -p app-cli || exit /b 1
-          cargo test --locked --release -p bootstrap || exit /b 1
+          echo VC_RUNTIME=%VCToolsRedistDir%x64\Microsoft.VC143.CRT>> "%GITHUB_ENV%"
+          cargo build --locked --release -p app-desktop -p app-cli
+      - name: Test
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          set CC=cl
+          set CXX=cl
+          cargo test --locked --release -p bootstrap
       - name: Package
         id: package
         env:
@@ -76,8 +86,10 @@ jobs:
           $name = "video-editor-$env:TAG-windows-x64"
           New-Item -ItemType Directory "$name\licenses" | Out-Null
           Copy-Item target\release\video-editor-desktop.exe, target\release\video-editor.exe, "$env:FFMPEG_DIR\bin\*.dll" $name
+          Copy-Item "$env:VC_RUNTIME\msvcp140*.dll", "$env:VC_RUNTIME\vcruntime140*.dll", "$env:SystemRoot\System32\vulkan-1.dll" $name
           Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" "$name\licenses\FFmpeg.txt"
           Copy-Item crates\render\fonts\OFL.txt "$name\licenses\Poppins.txt"
+          Copy-Item "$env:VULKAN_SDK\Licenses\LICENSE.txt" "$name\licenses\Vulkan.txt"
           cmd /c "cargo xtask licenses > $name\licenses\Rust.txt"
           if ($LASTEXITCODE -ne 0) { throw 'The licenses could not be collected' }
           & "$name\video-editor.exe" --version
