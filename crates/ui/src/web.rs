@@ -14,6 +14,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 const PICTURE_WIDTH: u32 = 84;
+const PICTURE_HEIGHT: u32 = 56;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Event {
@@ -309,8 +310,12 @@ fn result<'a>(
     let picture: Element<'_, Event> = match picture {
         Some(handle) => iced::widget::image(handle.clone())
             .width(PICTURE_WIDTH)
+            .height(PICTURE_HEIGHT)
             .into(),
-        None => Space::new().width(PICTURE_WIDTH).height(48).into(),
+        None => Space::new()
+            .width(PICTURE_WIDTH)
+            .height(PICTURE_HEIGHT)
+            .into(),
     };
     let add = if is_added {
         language.pick("Ya está en Medios", "Already in Media")
