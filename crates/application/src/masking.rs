@@ -1,11 +1,13 @@
+use crate::framing;
 use crate::manual::{find, updated, upright};
 use crate::mapping::{edit, invalid, media};
 use crate::tracking::{Area, Point, keyframes, runs};
 use contracts::{LookProperty, MaskDto, MaskShapeDto, Result};
 use domain::{
     Animated, Asset, CancelFlag, Clip, Content, Easing, EditCommand, EditError, Face, FaceFinder,
-    Fit, Mask, MaskShape, MediaKind, TimeCode, Timeline, TrackKind, Transform,
+    Fit, Keyframe, Mask, MaskShape, MediaKind, TimeCode, Timeline, Track, TrackKind, Transform,
 };
+use std::ops::RangeInclusive;
 use uuid::Uuid;
 
 const STEP: TimeCode = TimeCode::from_millis(66);
@@ -120,6 +122,15 @@ fn around(face: &Face, picture: (u32, u32)) -> Area {
     }
 }
 
+fn fitted(picture: (u32, u32), canvas: (u32, u32), fit: Fit) -> f32 {
+    let (picture, canvas) = (sides(picture), sides(canvas));
+    let ratios = [canvas[0] / picture[0], canvas[1] / picture[1]];
+    match fit {
+        Fit::Cover => ratios[0].max(ratios[1]),
+        Fit::Contain => ratios[0].min(ratios[1]),
+    }
+}
+
 fn on_canvas(
     area: Area,
     picture: (u32, u32),
@@ -127,12 +138,8 @@ fn on_canvas(
     transform: &Transform,
     at: TimeCode,
 ) -> Area {
+    let factor = fitted(picture, canvas, transform.fit);
     let (picture, canvas) = (sides(picture), sides(canvas));
-    let ratios = [canvas[0] / picture[0], canvas[1] / picture[1]];
-    let factor = match transform.fit {
-        Fit::Cover => ratios[0].max(ratios[1]),
-        Fit::Contain => ratios[0].min(ratios[1]),
-    };
     let shown = picture.map(|side| side * factor * transform.scale.sample(at));
     let (sin, cos) = transform.rotation.sample(at).to_radians().sin_cos();
     let across = (area.x - 0.5) * shown[0];
@@ -147,9 +154,8 @@ fn on_canvas(
 }
 
 fn allowed(area: Area) -> Area {
-    let within = |value: f32, range: &std::ops::RangeInclusive<f32>| {
-        value.clamp(*range.start(), *range.end())
-    };
+    let within =
+        |value: f32, range: &RangeInclusive<f32>| value.clamp(*range.start(), *range.end());
     Area {
         x: within(area.x, &Mask::PLACES),
         y: within(area.y, &Mask::PLACES),
@@ -174,6 +180,141 @@ fn jumps(transform: &Transform) -> Vec<TimeCode> {
     .filter(|pair| pair[0].easing == Easing::Hold)
     .map(|pair| pair[1].at)
     .collect()
+}
+
+struct Below<'a> {
+    clip: &'a Clip,
+    growth: [f32; 2],
+    transform: Transform,
+}
+
+struct Reframing<'a> {
+    timeline: &'a Timeline,
+    assets: &'a [Asset],
+    layer: &'a Clip,
+    tracks: &'a [Track],
+    to: (u32, u32),
+}
+
+impl Reframing<'_> {
+    fn below(&self, at: TimeCode) -> Option<Below<'_>> {
+        let last = self.layer.duration - TimeCode::from_ticks(1);
+        let time = self.layer.start + at.clamp(TimeCode::ZERO, last);
+        let shown = |track: &&Track| track.kind == TrackKind::Video && !track.state.hidden;
+        let mut tracks = self.tracks.iter().rev().filter(shown);
+        let (clip, asset) = tracks.find_map(|track| {
+            let clip = track.clip_at(time).filter(|clip| !clip.disabled)?;
+            let Content::Asset { asset_id, .. } = &clip.content else {
+                return None;
+            };
+            let asset = self.assets.iter().find(|asset| asset.id == *asset_id)?;
+            Some((clip, asset))
+        })?;
+        let canvas = self.timeline.canvas();
+        let (from, picture) = ((canvas.width, canvas.height), upright(asset));
+        let fit = clip.transform.fit;
+        let growth = fitted(picture, self.to, fit) / fitted(picture, from, fit);
+        let (old, new) = (sides(from), sides(self.to));
+        Some(Below {
+            clip,
+            growth: [growth * old[0] / new[0], growth * old[1] / new[1]],
+            transform: framing::reframed(&clip.transform, picture, from, self.to)
+                .unwrap_or_else(|| clip.transform.clone()),
+        })
+    }
+
+    fn property(
+        &self,
+        property: &Animated,
+        range: &RangeInclusive<f32>,
+        change: fn(&Below<'_>, TimeCode, f32) -> f32,
+    ) -> Animated {
+        let changed = |at: TimeCode, value: f32| {
+            let moved = |below: Below<'_>| {
+                let elapsed = self.layer.start + at - below.clip.start;
+                change(&below, elapsed, value)
+            };
+            let value = self.below(at).map_or(value, moved);
+            value.clamp(*range.start(), *range.end())
+        };
+        let Animated::Keyframes(frames) = property else {
+            return Animated::Fixed(changed(TimeCode::ZERO, property.sample(TimeCode::ZERO)));
+        };
+        let mut frames = frames.clone();
+        for at in self.moves() {
+            let next = frames.partition_point(|frame| frame.at < at);
+            let is_new = frames.get(next).is_none_or(|frame| frame.at != at);
+            if let Some(before) = next.checked_sub(1).filter(|_| is_new) {
+                let (value, easing) = (property.sample(at), frames[before].easing);
+                frames.insert(next, Keyframe { at, value, easing });
+            }
+        }
+        for frame in &mut frames {
+            frame.value = changed(frame.at, frame.value);
+        }
+        Animated::Keyframes(frames)
+    }
+
+    fn moves(&self) -> Vec<TimeCode> {
+        let clips = self.tracks.iter().flat_map(|track| &track.clips);
+        clips
+            .flat_map(|clip| {
+                [&clip.transform.x, &clip.transform.y]
+                    .into_iter()
+                    .filter_map(|property| match property {
+                        Animated::Fixed(_) => None,
+                        Animated::Keyframes(frames) => Some(frames),
+                    })
+                    .flatten()
+                    .map(|frame| clip.start + frame.at)
+                    .filter(|at| (clip.start..clip.end()).contains(at))
+            })
+            .filter(|at| (self.layer.start..self.layer.end()).contains(at))
+            .map(|at| at - self.layer.start)
+            .collect()
+    }
+}
+
+pub(crate) fn reframed(timeline: &Timeline, assets: &[Asset], to: (u32, u32)) -> Vec<EditCommand> {
+    if (timeline.canvas().width, timeline.canvas().height) == to {
+        return Vec::new();
+    }
+    let tracks = timeline.tracks();
+    let layers = tracks
+        .iter()
+        .enumerate()
+        .flat_map(|(index, track)| track.clips.iter().map(move |clip| (index, clip)));
+    layers
+        .filter(|(_, clip)| clip.content == Content::Adjustment)
+        .filter_map(|(index, layer)| {
+            let mask = layer.mask.clone()?;
+            let reframing = Reframing {
+                timeline,
+                assets,
+                layer,
+                tracks: &tracks[..index],
+                to,
+            };
+            let changed = Mask {
+                x: reframing.property(&mask.x, &Mask::PLACES, |below, at, value| {
+                    let away = value - 0.5 - below.clip.transform.x.sample(at);
+                    0.5 + below.transform.x.sample(at) + away * below.growth[0]
+                }),
+                y: reframing.property(&mask.y, &Mask::PLACES, |below, at, value| {
+                    let away = value - 0.5 - below.clip.transform.y.sample(at);
+                    0.5 + below.transform.y.sample(at) + away * below.growth[1]
+                }),
+                width: reframing.property(&mask.width, &Mask::SIZES, |below, _, value| {
+                    value * below.growth[0]
+                }),
+                height: reframing.property(&mask.height, &Mask::SIZES, |below, _, value| {
+                    value * below.growth[1]
+                }),
+                ..mask
+            };
+            Some(command(layer, changed))
+        })
+        .collect()
 }
 
 struct Search<'a> {

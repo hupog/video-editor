@@ -656,6 +656,7 @@ pub(crate) fn change_format(
         canvas: canvas.with_size(to.0, to.1),
     })
     .chain(changed)
+    .chain(masking::reframed(timeline, assets, to))
     .collect()
 }
 

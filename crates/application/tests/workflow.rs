@@ -1447,3 +1447,71 @@ async fn an_adjustment_layer_masks_the_face_of_the_video_below() {
     let undone = core.undo(project).await.unwrap();
     assert_eq!(undone.tracks, turned.tracks);
 }
+
+#[tokio::test]
+async fn a_mask_over_a_face_stays_on_it_when_the_format_changes() {
+    let Setup {
+        project, folder, ..
+    } = setup(Script::new(true, vec![])).await;
+    let script = Script::new(true, vec![]);
+    let (writer, walker) = (Arc::new(FakeMedia), Arc::new(Walker));
+    let core = core_seeing(&folder, script, None, writer, walker);
+    let second = contracts::TICKS_PER_SECOND;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: core.assets(project).await.unwrap()[0].id,
+        source_start_ticks: 0,
+        duration_ticks: 4 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let adjust = TimelineCommandDto::PlaceAdjustment {
+        at_ticks: 0,
+        duration_ticks: 4 * second,
+    };
+    let placed = core.apply(project, 0, vec![place, adjust]).await.unwrap();
+    let video = clips(&placed, TrackType::Video);
+    let is_layer = |clip: &&&ClipDto| clip.kind == ClipKind::Adjustment;
+    let layer = video.iter().find(is_layer).unwrap().id;
+    let below = video.iter().find(|clip| clip.id != layer).unwrap().id;
+    let pan = [(0, 0.3), (3, -0.4)].map(|(at, value)| TimelineCommandDto::SetKeyframe {
+        clip: below,
+        keyframe: KeyframeDto {
+            property: LookProperty::X,
+            at_ticks: at * second,
+            value,
+            curve: Curve::Linear,
+        },
+    });
+    core.apply(project, placed.revision, pan.to_vec())
+        .await
+        .unwrap();
+    core.mask_face(project, layer).await.unwrap();
+    for format in [
+        FormatDto::Square,
+        FormatDto::Horizontal,
+        FormatDto::Vertical,
+    ] {
+        let change = TimelineCommandDto::SetFormat { format };
+        let revision = core.snapshot(project).await.unwrap().revision;
+        let changed = core.apply(project, revision, vec![change]);
+        let changed = changed.await.unwrap();
+        let expected = core.mask_face(project, layer).await.unwrap();
+        for tenth in 0..40 {
+            for property in [
+                LookProperty::MaskX,
+                LookProperty::MaskY,
+                LookProperty::MaskWidth,
+                LookProperty::MaskHeight,
+            ] {
+                let at = tenth * second / 10;
+                let value = |timeline| by_id(timeline, layer).value_at(property, at);
+                let (shown, face) = (value(&changed), value(&expected));
+                assert!(
+                    (shown - face).abs() < 0.02,
+                    "{format:?} {property:?} {shown} {face}"
+                );
+            }
+        }
+    }
+}
