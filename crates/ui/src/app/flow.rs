@@ -297,7 +297,7 @@ fn a_click_on_a_button_leaves_space_to_the_player() {
 fn a_shortcut_can_be_changed_to_space_with_the_keyboard() {
     let mut person = Person::new();
     person.tab_to("Tu perfil");
-    for tab in ["Ajustes de IA", "Atajos"] {
+    for tab in ["Ejemplos", "Ajustes de IA", "Atajos"] {
         person.press(Key::Named(Named::ArrowRight));
         assert_eq!(person.look().label(), tab);
     }
@@ -349,4 +349,28 @@ impl Person {
         self.screen.operate(self.app.view(), &mut lanes);
         lanes.0.unwrap()
     }
+}
+
+#[test]
+fn a_nested_clip_is_left_with_the_keyboard_and_escape_keeps_it_open() {
+    let mut person = Person::new();
+    person.tab_to("Demo");
+    person.press(ENTER);
+    let whole = Arc::new(crate::nested::tests::nested_timeline());
+    let holder = whole.tracks[0].clips[0].id;
+    let loaded = editor::Message::Loaded(Ok(whole));
+    person.tell(Message::Editor(loaded));
+    let open = editor::Message::Chosen(crate::menu::Choice::Open(holder));
+    person.tell(Message::Editor(open));
+    assert!(person.look().shows("Dentro de Anidado 1"));
+    person.hold(Key::Character("a".into()), Modifiers::COMMAND);
+    person.press(ESCAPE);
+    person.press(ESCAPE);
+    assert!(person.look().shows("Dentro de Anidado 1"));
+    person.tab_to("← Volver");
+    person.press(ENTER);
+    assert!(!person.look().shows("Dentro de Anidado 1"));
+    assert_eq!(person.clips(), 1);
+    person.press(SPACE);
+    assert_eq!(person.clips(), 1);
 }
