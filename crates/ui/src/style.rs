@@ -193,6 +193,11 @@ pub(crate) fn chosen(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+pub(crate) fn ring(theme: &Theme) -> [Color; 2] {
+    let colors = colors(theme);
+    [colors.text, colors.background]
+}
+
 pub(crate) fn toggle(active: bool) -> fn(&Theme, button::Status) -> button::Style {
     if active { chosen } else { quiet }
 }
@@ -258,6 +263,25 @@ mod tests {
             ];
             for behind in filled {
                 assert!(contrast(Color::WHITE, behind) >= 4.5, "{behind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_focus_ring_stands_out_on_every_background() {
+        for theme in [ThemeDto::Dark, ThemeDto::Light].map(theme) {
+            let colors = colors(&theme);
+            let [outer, inner] = ring(&theme);
+            assert!(contrast(outer, inner) >= 3.0);
+            for behind in [colors.panel, colors.background, colors.raised, colors.line] {
+                assert!(contrast(outer, behind) >= 3.0, "{behind:?}");
+            }
+            let filled = [colors.accent, colors.video, colors.audio, colors.alert];
+            let swatches = [[255; 3], [0; 3], [255, 220, 60], [90, 200, 250]]
+                .map(|[red, green, blue]| Color::from_rgb8(red, green, blue));
+            for behind in filled.into_iter().chain(swatches) {
+                let best = contrast(outer, behind).max(contrast(inner, behind));
+                assert!(best >= 3.0, "{behind:?}");
             }
         }
     }

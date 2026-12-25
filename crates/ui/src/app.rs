@@ -1,6 +1,7 @@
 use crate::SharedServices;
 use crate::assistants::{self, Assistants};
 use crate::editor::{self, Editor};
+use crate::focus::{self, button, choices};
 use crate::keys::{Keys, Shortcut};
 use crate::profile::{self, Profile};
 use crate::setup::{self, Form, SharedSetup};
@@ -9,9 +10,7 @@ use crate::style;
 use crate::texts::Language;
 use contracts::{EditorialProfileDto, ProjectSummary, Result, SetupDto, ThemeDto};
 use iced::keyboard;
-use iced::widget::{
-    Column, button, column, container, opaque, row, scrollable, stack, text, text_input,
-};
+use iced::widget::{Column, column, container, opaque, row, scrollable, stack, text, text_input};
 use iced::{Center, Element, Event, Fill, Size, Subscription, Task, event, window};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -407,13 +406,14 @@ impl App {
                 let page = editor
                     .view(self.language, &self.assistants, &self.shortcuts.keys)
                     .map(Message::Editor);
-                if self.choosing_ai {
-                    stack![page, self.assistants_window()].into()
+                let page = if self.choosing_ai {
+                    stack![page, self.assistants_window()]
                 } else {
-                    stack![page].into()
-                }
+                    stack![page]
+                };
+                focus::scope("editor", page)
             }
-            None => self.start(),
+            None => focus::scope("start", self.start()),
         }
     }
 
@@ -429,6 +429,7 @@ impl App {
         ]
         .spacing(12);
         let window = container(window)
+            .id(focus::DIALOG)
             .padding(20)
             .width(620)
             .height(680)
@@ -466,7 +467,7 @@ impl App {
             Tab::Shortcuts => self.shortcuts.view(self.language).map(Message::Shortcuts),
             Tab::Setup => self.form.view().map(Message::Setup),
         };
-        container(column![tabs, content].spacing(16))
+        container(column![choices(tabs), content].spacing(16))
             .padding(16)
             .width(480)
             .height(Fill)
@@ -550,3 +551,6 @@ impl App {
         page.into()
     }
 }
+
+#[cfg(test)]
+mod flow;

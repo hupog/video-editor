@@ -10,11 +10,12 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 pub(crate) const HEADER: f32 = 132.0;
-const RULER: f32 = 24.0;
-const GAP: f32 = 2.0;
+pub(crate) const RULER: f32 = 24.0;
+pub(crate) const GAP: f32 = 2.0;
 const EDGE: f32 = 7.0;
 const SNAP: f32 = 9.0;
-const SWITCH: f32 = 22.0;
+pub(crate) const SWITCH: f32 = 22.0;
+pub(crate) const SWITCH_GAP: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -139,7 +140,7 @@ pub(crate) fn ticks(seconds: f32) -> i64 {
     (f64::from(seconds) * 705_600_000.0) as i64
 }
 
-fn row_height(kind: TrackType) -> f32 {
+pub(crate) fn row_height(kind: TrackType) -> f32 {
     match kind {
         TrackType::Video => 58.0,
         TrackType::Audio => 46.0,
@@ -811,7 +812,7 @@ pub(crate) fn clock(at: i64) -> String {
     )
 }
 
-fn switches(track: &TrackDto) -> &'static [Switch] {
+pub(crate) fn switches(track: &TrackDto) -> &'static [Switch] {
     match track.kind {
         TrackType::Audio => &[Switch::Mute, Switch::Solo, Switch::Lock],
         _ => &[Switch::Hide, Switch::Lock],
@@ -823,7 +824,7 @@ fn switches(track: &TrackDto) -> &'static [Switch] {
     reason = "there are at most three switches"
 )]
 fn switch_x(index: usize) -> f32 {
-    HEADER - (index as f32 + 1.0) * (SWITCH + 2.0) - 4.0
+    HEADER - (index as f32 + 1.0) * (SWITCH + SWITCH_GAP) - 4.0
 }
 
 fn paint_header((frame, colors): (&mut Frame, &Colors), track: &TrackDto, top: f32) {

@@ -1,7 +1,9 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
+use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{Inspected, Property, heading};
 use crate::keys::{Keys, Shortcut};
+use crate::lanes::{self, Step};
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::multicam;
@@ -9,7 +11,9 @@ use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
 use crate::texts::Language;
-use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
+use crate::timeline::{
+    Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, row_height, seconds,
+};
 use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
@@ -22,10 +26,10 @@ use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
 use iced::widget::pane_grid::{self, ResizeEvent};
 use iced::widget::{
-    Column, Space, button, column, container, mouse_area, progress_bar, responsive, row,
-    scrollable, shader, slider, stack, text, text_input,
+    Column, Space, column, container, mouse_area, progress_bar, responsive, row, scrollable,
+    shader, stack, text, text_input,
 };
-use iced::{Center, Element, Fill, Point, Size, Task};
+use iced::{Center, Element, Fill, Point, Rectangle, Size, Task};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -111,6 +115,7 @@ pub(crate) enum Message {
     TimelineScrolled(f32),
     Web(web::Event),
     Voice(voice::Message),
+    MenuAsked(Rectangle),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -596,6 +601,45 @@ impl Editor {
         self.menu = Some(Menu { spot, at });
     }
 
+    fn ask_menu(&mut self, area: Rectangle) {
+        let Some(timeline) = &self.timeline else {
+            return;
+        };
+        let view = lanes::View {
+            area,
+            zoom: self.zoom,
+            scroll: self.scroll,
+            offset: self.lanes_offset,
+        };
+        let (spot, at) = lanes::menu(timeline, &self.selection, self.playhead, &view);
+        self.open_menu(spot, at);
+    }
+
+    fn step_to_clip(&mut self, step: Step) -> Task<Message> {
+        let Some(timeline) = self.timeline.clone() else {
+            return Task::none();
+        };
+        let found = lanes::step(&timeline, &self.selection, self.playhead, step)
+            .and_then(|id| lanes::place(&timeline, id));
+        let Some((top, track, clip)) = found else {
+            return Task::none();
+        };
+        self.selection = HashSet::from([clip.id]);
+        let visible = self.visible_seconds();
+        let start = seconds(clip.start_ticks);
+        if start < self.scroll || start > self.scroll + visible * 0.9 {
+            self.scroll = (start - visible * 0.1).max(0.0);
+        }
+        self.inspect();
+        self.cache.clear();
+        focus::reveal(lanes::SCROLL, top, row_height(track.kind))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clip_count(&self) -> usize {
+        self.clips().count()
+    }
+
     fn clips(&self) -> impl Iterator<Item = (&TrackDto, &ClipDto)> {
         self.timeline
             .iter()
@@ -789,6 +833,7 @@ impl Editor {
             }
             Message::Copied(afterwards, Ok(content)) => return self.copied(afterwards, content),
             Message::MenuClosed => self.menu = None,
+            Message::MenuAsked(area) => self.ask_menu(area),
             Message::Chosen(choice) => return self.chosen(choice, language),
             Message::TimelineScrolled(offset) => self.lanes_offset = offset,
             Message::AssetsLoaded(Ok(assets)) => {
@@ -1573,6 +1618,8 @@ impl Editor {
                 self.zoom_to((self.size.width - HEADER - 60.0) / length, 0.0);
             }
             Shortcut::Dismiss if self.menu.is_some() => self.menu = None,
+            Shortcut::Dismiss if self.exporting.is_some() => self.exporting = None,
+            Shortcut::Dismiss if self.outbound.is_some() => self.outbound = None,
             Shortcut::Dismiss => {
                 self.selection.clear();
                 self.inspect();
@@ -1599,6 +1646,7 @@ impl Editor {
             Shortcut::Place(mode) => return self.place_source(mode),
             Shortcut::Undo => return self.change(Change::Undo),
             Shortcut::Redo => return self.change(Change::Redo),
+            Shortcut::Clip(step) => return self.step_to_clip(step),
             other => return self.edit_shortcut(other),
         }
         Task::none()
@@ -1778,8 +1826,11 @@ impl Editor {
                 .on_press_maybe(ready.then(|| Message::ShowExport(self.exporting.is_none()))),
         );
         match &self.exporting {
-            Some(exporting) => column![bar, exporting.view(language)].spacing(8).into(),
-            None => bar.into(),
+            Some(exporting) => {
+                let options = container(exporting.view(language)).id(focus::DIALOG);
+                column![bar, options].spacing(8).into()
+            }
+            None => column![bar].into(),
         }
     }
 
@@ -1800,6 +1851,7 @@ impl Editor {
         .spacing(4)
         .wrap()
         .vertical_spacing(4);
+        let places = choices(places);
         let content = if self.web.shown {
             self.web.view(&self.assets, language).map(Message::Web)
         } else {
@@ -2152,11 +2204,15 @@ impl Editor {
                     cache: &self.cache,
                 };
                 let height = content_height(timeline).max(room.height);
-                let canvas: Element<'_, Gesture> =
-                    canvas::Canvas::new(scene).width(Fill).height(height).into();
-                scrollable(canvas.map(Message::Gesture))
+                let canvas = canvas::Canvas::new(scene).width(Fill).height(height);
+                let lanes = lanes::with_switches(canvas, timeline);
+                let lanes = scrollable(lanes.map(Message::Gesture))
+                    .id(lanes::SCROLL)
                     .on_scroll(|viewport| Message::TimelineScrolled(viewport.absolute_offset().y))
-                    .height(Fill)
+                    .height(Fill);
+                control(lanes)
+                    .menu(Message::MenuAsked)
+                    .menu_everywhere()
                     .into()
             })
             .into(),

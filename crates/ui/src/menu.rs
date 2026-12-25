@@ -1,4 +1,5 @@
 use crate::editor::Message;
+use crate::focus::{self, button};
 use crate::keys::{Keys, Shortcut};
 use crate::style;
 use crate::texts::Language;
@@ -7,9 +8,7 @@ use contracts::{
     ClipDto, ClipEdge, ClipKind, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
     TrackDto, TrackType, TransitionDto, TransitionStyle, TrimStyle,
 };
-use iced::widget::{
-    Column, button, container, mouse_area, opaque, pin, row, rule, space, stack, text,
-};
+use iced::widget::{Column, container, mouse_area, opaque, pin, row, rule, space, stack, text};
 use iced::{Element, Fill, Point, Size};
 use std::collections::HashSet;
 use uuid::Uuid;
@@ -70,6 +69,7 @@ impl Menu {
             .into_iter()
             .fold(Column::new(), |list, entry| list.push(entry.view()));
         let panel = container(list)
+            .id(focus::MENU)
             .width(WIDTH)
             .padding(PADDING)
             .style(style::menu);

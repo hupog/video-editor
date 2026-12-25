@@ -17,6 +17,7 @@ video-surface.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+contract-tests.workspace = true
 iced_test = "0.14"
 
 [lints]

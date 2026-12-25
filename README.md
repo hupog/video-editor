@@ -70,8 +70,22 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | M, D | marcador, activar o desactivar clip |
 | 1 a 9 | cámara que se ve desde el cabezal, en una multicámara |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
+| Intro | elegir el clip del cabezal; otra vez, el de la pista siguiente |
+| Alt+← →, Alt+↑ ↓ | clip anterior o siguiente, clip de la pista de arriba o de abajo |
 
 Estos son los atajos habituales. Se cambian en la pestaña **Atajos** de la pantalla inicial.
+
+**Sin ratón:** la aplicación entera se recorre con el teclado, y un marco indica dónde estás.
+
+| Tecla | Acción |
+|---|---|
+| Tab, Mayús+Tab | ir al control siguiente o al anterior |
+| Intro o Espacio | pulsar el botón del marco |
+| Flechas | cambiar el control deslizante (con Mayús, 10 pasos) o la opción de un grupo; moverse por un menú |
+| Tecla Menú o Mayús+F10 | abrir en la línea de tiempo las opciones del clip elegido o, si no hay ninguno, las del cabezal; sobre los botones de una pista, las de la pista |
+| Esc | cerrar el menú o la ventana y volver a donde estabas |
+
+Espacio reproduce salvo si el marco está en un botón o escribes en un campo de texto. Al pulsar un botón con el ratón, Espacio sigue reproduciendo. Mientras escribes no funciona ningún atajo. Sin ratón, los clips se mueven cortando y pegando en el cabezal; el tamaño de los paneles solo se cambia con el ratón.
 
 **Dictar:** el botón **Dictar** escribe lo que dices en la petición, para revisarlo antes de enviarlo. Se transcribe en tu equipo.
 

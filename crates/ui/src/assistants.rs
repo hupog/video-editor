@@ -1,10 +1,9 @@
 use crate::SharedServices;
+use crate::focus::{button, choices, control};
 use crate::style;
 use crate::texts::Language;
 use contracts::{AiConnectionDto, AiModelDto, AiSettingsDto, Result, ServiceError};
-use iced::widget::{
-    Column, Row, button, checkbox, column, container, row, scrollable, text, text_input,
-};
+use iced::widget::{Column, Row, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill, Task};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -296,14 +295,17 @@ impl Assistants {
                 ),
             ))
             .push(
-                checkbox(self.consent)
-                    .label(pick(
-                        "Permitir enviar textos y miniaturas a la IA en la nube",
-                        "Allow sending text and thumbnails to the cloud assistant",
-                    ))
-                    .on_toggle(Message::ConsentChanged)
-                    .size(16)
-                    .text_size(12),
+                control(
+                    checkbox(self.consent)
+                        .label(pick(
+                            "Permitir enviar textos y miniaturas a la IA en la nube",
+                            "Allow sending text and thumbnails to the cloud assistant",
+                        ))
+                        .on_toggle(Message::ConsentChanged)
+                        .size(16)
+                        .text_size(12),
+                )
+                .press(Some(Message::ConsentChanged(!self.consent))),
             );
         scrollable(content.padding([0, 12])).height(Fill).into()
     }
@@ -327,7 +329,7 @@ impl Assistants {
         let view = Column::new()
             .spacing(8)
             .push(text(title).size(14))
-            .push(connections.push(off).wrap().vertical_spacing(6));
+            .push(choices(connections.push(off).wrap().vertical_spacing(6)));
         let Some(connection) = connection else {
             return view.into();
         };
