@@ -12,6 +12,9 @@ use std::sync::Arc;
 use storage::SqliteRepository;
 use thiserror::Error;
 use video_surface::VideoSurface;
+use web_media::Library;
+
+const WEB_AGENT: &str = concat!("video-editor/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Error)]
 pub enum StartError {
@@ -47,5 +50,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         faces: Arc::new(LocalFaces::default()),
         player,
         light_copies: config.data_dir.join("light-copies"),
+        web: Arc::new(Library::new(WEB_AGENT)),
+        web_folder: config.data_dir.join("web-media"),
     }))
 }

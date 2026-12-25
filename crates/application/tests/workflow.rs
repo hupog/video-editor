@@ -1,5 +1,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[path = "workflow/web.rs"]
+mod web;
+
 use application::{Core, Ports};
 use async_trait::async_trait;
 use contracts::{
@@ -33,6 +36,9 @@ struct FakeMedia;
 
 impl MediaProbe for FakeMedia {
     fn probe(&self, path: &Path) -> Result<MediaInfo, MediaError> {
+        if path.to_string_lossy().ends_with("broken.webm") {
+            return Err(MediaError::Unsupported("broken".into()));
+        }
         let is_large = path.ends_with("large.mp4");
         let (width, height) = if is_large { (3840, 2160) } else { (1920, 1080) };
         Ok(MediaInfo {
@@ -256,6 +262,8 @@ fn core_with(
         player,
         dictation: Arc::new(FakeMedia),
         light_copies: folder.path().join("light-copies"),
+        web: Arc::new(web::FakeLibrary),
+        web_folder: folder.path().join("web-media"),
     })
 }
 

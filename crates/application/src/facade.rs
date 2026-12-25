@@ -1,3 +1,5 @@
+mod web;
+
 use crate::assistant;
 use crate::drafting::{Drafting, Source};
 use crate::jobs::{JobHandle, Jobs, Lane};
@@ -18,7 +20,7 @@ use domain::{
     ClipId, Cube, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
     HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, Origin,
     PlaybackEngine, PlaybackState, Preference, Project, ProjectId, ProjectRepository, Revision,
-    SequenceId, SettingsRepository, TimeCode, Timeline, Transform, VideoExporter,
+    SequenceId, SettingsRepository, TimeCode, Timeline, Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -46,6 +48,8 @@ pub struct Ports {
     pub player: Option<Arc<dyn PlaybackEngine>>,
     pub dictation: Arc<dyn Dictation>,
     pub light_copies: PathBuf,
+    pub web: Arc<dyn WebLibrary>,
+    pub web_folder: PathBuf,
 }
 
 pub(crate) struct Events {
@@ -803,7 +807,8 @@ impl MediaLibraryService for Core {
                     .projects
                     .analysis(asset.id)
                     .map_err(mapping::storage("asset"))?;
-                Ok(mapping::asset(asset, analysis.is_some()))
+                let credit = self.shared.credit(asset)?;
+                Ok(mapping::asset(asset, analysis.is_some(), credit.as_ref()))
             })
             .collect()
     }

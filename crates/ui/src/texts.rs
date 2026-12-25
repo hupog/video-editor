@@ -6,7 +6,7 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 31] = [
+const REASONS: [(&str, &str, &str); 33] = [
     (
         "valid .cube",
         "Ese archivo no es una LUT 3D .cube válida.",
@@ -162,6 +162,16 @@ const REASONS: [(&str, &str, &str); 31] = [
         "Este tipo de archivo no se puede usar.",
         "This kind of file cannot be used.",
     ),
+    (
+        "search is empty",
+        "Escribe qué quieres buscar.",
+        "Write what you want to search for.",
+    ),
+    (
+        "web file is too large",
+        "Ese archivo es demasiado grande. Elige otro.",
+        "That file is too large. Choose another one.",
+    ),
 ];
 
 impl From<LanguageDto> for Language {
@@ -204,6 +214,7 @@ impl Language {
             JobKind::Draft => self.pick("Generando borrador", "Generating draft"),
             JobKind::Refinement => self.pick("Aplicando cambios", "Applying changes"),
             JobKind::Export => self.pick("Exportando", "Exporting"),
+            JobKind::Download => self.pick("Descargando", "Downloading"),
             JobKind::Preview => {
                 self.pick("Preparando vista previa ligera", "Preparing light preview")
             }
@@ -246,6 +257,24 @@ impl Language {
                 .pick(
                     "No encuentro ningún micrófono. Conéctalo o revisa los permisos de Windows.",
                     "No microphone was found. Connect one or check the Windows permissions.",
+                )
+                .into(),
+            ServiceError::Unavailable { service, .. } if service == "web" => self
+                .pick(
+                    "No hay conexión a internet. Compruébala y busca otra vez; el resto del editor funciona.",
+                    "There is no internet connection. Check it and search again; the rest of the editor works.",
+                )
+                .into(),
+            ServiceError::Unavailable { service, .. } if service == "web-busy" => self
+                .pick(
+                    "Esa web no admite más peticiones por ahora. Espera un rato o prueba con la otra.",
+                    "That site accepts no more requests for now. Wait a while or try the other one.",
+                )
+                .into(),
+            ServiceError::Unavailable { service, .. } if service == "web-source" => self
+                .pick(
+                    "Esa web no ha contestado bien. Prueba con otro resultado o con la otra web.",
+                    "That site did not answer properly. Try another result or the other site.",
                 )
                 .into(),
             ServiceError::Unavailable { .. } => self

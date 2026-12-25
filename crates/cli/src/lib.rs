@@ -1,11 +1,12 @@
 mod messages;
+mod web;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService,
     JobState, MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService,
+    TimelineCommandDto, TimelineDto, TimelineService, WebMediaService,
 };
 use futures_util::StreamExt;
 use std::io::Write;
@@ -22,6 +23,7 @@ pub trait Services:
     + ExportService
     + JobService
     + SettingsService
+    + WebMediaService
 {
 }
 
@@ -34,6 +36,7 @@ impl<T> Services for T where
         + ExportService
         + JobService
         + SettingsService
+        + WebMediaService
 {
 }
 
@@ -185,6 +188,17 @@ pub enum Command {
         #[arg(long, help = "Deja el volumen como está en el montaje")]
         keep_loudness: bool,
     },
+    #[command(about = "Busca material libre en internet")]
+    WebSearch(web::Search),
+    #[command(about = "Repite una búsqueda y añade al proyecto el resultado con ese número")]
+    WebAdd {
+        project: Uuid,
+        number: usize,
+        #[command(flatten)]
+        search: web::Search,
+    },
+    #[command(about = "Muestra los créditos del material de internet que usa el vídeo")]
+    Credits { project: Uuid },
     #[command(about = "Guarda el perfil editorial")]
     Profile {
         #[arg(long)]
@@ -279,16 +293,8 @@ pub async fn run<S: Services>(
             formats,
             keep_loudness,
         } => {
-            let chosen = FormatDto::ALL
-                .into_iter()
-                .filter(|format| formats.iter().any(|name| name == format.file_suffix()));
-            let options = ExportDto {
-                output,
-                formats: chosen.collect(),
-                social_loudness: !keep_loudness,
-            };
-            let job = services.export(project, options).await?;
-            finish(services, job, "Exportación", out).await?;
+            let options = export_options(output, &formats, !keep_loudness);
+            export(services, project, options, out).await?;
         }
         Command::Profile {
             content,
@@ -308,10 +314,39 @@ pub async fn run<S: Services>(
             };
             services.save_profile(profile).await?;
         }
+        Command::WebSearch(search) => web::search(services, search, out).await?,
+        Command::WebAdd {
+            project,
+            number,
+            search,
+        } => web::add(services, project, number, search, out).await?,
+        Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())
+}
+
+fn export_options(output: String, formats: &[String], social_loudness: bool) -> ExportDto {
+    let chosen = FormatDto::ALL
+        .into_iter()
+        .filter(|format| formats.iter().any(|name| name == format.file_suffix()));
+    ExportDto {
+        output,
+        formats: chosen.collect(),
+        social_loudness,
+    }
+}
+
+async fn export<S: Services>(
+    services: &S,
+    project: Uuid,
+    options: ExportDto,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let job = services.export(project, options).await?;
+    finish(services, job, "Exportación", out).await?;
+    web::remind(services, project, out).await
 }
 
 async fn ai<S: Services>(
@@ -385,9 +420,7 @@ async fn make<S: Services>(
         formats: Vec::new(),
         social_loudness: true,
     };
-    let job = services.export(project, options).await?;
-    finish(services, job, "Exportación", out).await?;
-    Ok(())
+    export(services, project, options, out).await
 }
 
 async fn import<S: Services>(

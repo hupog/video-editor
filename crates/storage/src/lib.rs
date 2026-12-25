@@ -1,7 +1,7 @@
 use domain::{
-    AiChoices, Analysis, Asset, AssetId, Delta, DraftRecord, EditorialProfile, HistoryChange,
-    Origin, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
-    StorageError, StoredProject, TextStyle, Timeline,
+    AiChoices, Analysis, Asset, AssetId, Credit, Delta, DraftRecord, EditorialProfile,
+    HistoryChange, Origin, Preference, Project, ProjectId, ProjectRepository, Revision,
+    SettingsRepository, StorageError, StoredProject, TextStyle, Timeline,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -194,6 +194,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<()> {
         self.write_setting(&format!("last_draft/{project}"), draft)
+    }
+
+    fn credit(&self, content_hash: &str) -> Result<Option<Credit>> {
+        self.read_setting(&format!("credit/{content_hash}"))
+    }
+
+    fn save_credit(&self, content_hash: &str, credit: &Credit) -> Result<()> {
+        self.write_setting(&format!("credit/{content_hash}"), credit)
     }
 }
 

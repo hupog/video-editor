@@ -1,3 +1,5 @@
+pub(crate) mod web;
+
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
@@ -5,10 +7,10 @@ use contracts::{
     TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
 };
 use domain::{
-    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, EXPORTS_TO_LEARN,
-    Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape, MediaError,
-    MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle, TimeCode,
-    TimeRange, Track, TrackKind, Transform, TransitionKind,
+    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
+    EXPORTS_TO_LEARN, Easing, EditError, EditorialProfile, Habit, History, KeyScreen, MaskShape,
+    MediaError, MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId, TextStyle,
+    TimeCode, TimeRange, Track, TrackKind, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -111,7 +113,7 @@ pub(crate) fn profile_to(profile: EditorialProfile) -> EditorialProfileDto {
     }
 }
 
-pub(crate) fn asset(asset: &Asset, analyzed: bool) -> AssetDto {
+pub(crate) fn asset(asset: &Asset, analyzed: bool, credit: Option<&Credit>) -> AssetDto {
     AssetDto {
         id: *asset.id.as_uuid(),
         path: asset.path.to_string_lossy().into_owned(),
@@ -122,6 +124,7 @@ pub(crate) fn asset(asset: &Asset, analyzed: bool) -> AssetDto {
         has_audio: asset.info.has_audio,
         analyzed,
         available: asset.path.is_file(),
+        credit: credit.map(web::credit),
     }
 }
 

@@ -1,9 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
 use domain::{
-    Analysis, Asset, AssetCatalog, AssetId, Canvas, EditCommand, History, HistoryChange, MediaInfo,
-    MediaKind, Origin, Project, ProjectId, ProjectRepository, Revision, SequenceId, StorageError,
-    TimeCode, Timeline, TrackId, TrackKind,
+    Analysis, Asset, AssetCatalog, AssetId, Canvas, Credit, EditCommand, History, HistoryChange,
+    LicenseTerms, MediaInfo, MediaKind, Origin, Project, ProjectId, ProjectRepository, Revision,
+    SequenceId, SettingsRepository, StorageError, TimeCode, Timeline, TrackId, TrackKind,
 };
 use storage::SqliteRepository;
 
@@ -169,4 +169,24 @@ fn several_programs_can_open_a_new_database_at_once() {
             assert!(opening.join().unwrap());
         }
     });
+}
+
+#[test]
+fn the_credit_of_a_file_survives_and_files_without_one_have_none() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let path = folder.path().join("projects.sqlite");
+    let credit = Credit {
+        title: "Olas".into(),
+        author: "Ana".into(),
+        license: "CC BY 4.0".into(),
+        license_url: "https://creativecommons.org/licenses/by/4.0".into(),
+        origin_url: "https://example.org/olas".into(),
+        terms: LicenseTerms::Attribution,
+    };
+    let first = SqliteRepository::open(&path).unwrap();
+    first.save_credit("abc", &credit).unwrap();
+    drop(first);
+    let second = SqliteRepository::open(&path).unwrap();
+    assert_eq!(second.credit("abc").unwrap(), Some(credit));
+    assert_eq!(second.credit("other").unwrap(), None);
 }

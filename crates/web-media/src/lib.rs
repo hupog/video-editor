@@ -1,3 +1,10 @@
+mod commons;
+mod format;
+mod library;
+mod openverse;
+
+pub use library::Library;
+
 use reqwest::Client;
 use reqwest::header::LOCATION;
 use reqwest::redirect::Policy;
@@ -33,7 +40,7 @@ pub enum DownloadError {
     Cancelled,
 }
 
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text

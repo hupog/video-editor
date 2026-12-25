@@ -8,6 +8,12 @@ pub(crate) fn explain(error: &ServiceError) -> String {
             format!("el proyecto ha cambiado; va por la revisión {current_revision}")
         }
         ServiceError::Cancelled => "cancelado".into(),
+        ServiceError::Unavailable { service, .. } if service == "web" => {
+            "no hay conexión a internet".into()
+        }
+        ServiceError::Unavailable { service, .. } if service == "web-busy" => {
+            "esa web no admite más peticiones por ahora; espera o prueba con la otra".into()
+        }
         ServiceError::Unavailable { service, .. } => format!("no disponible: {service}"),
         ServiceError::AssistantOff => {
             "no hay ninguna IA elegida para esta tarea: usa «ai set»".into()

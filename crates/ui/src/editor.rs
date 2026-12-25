@@ -9,11 +9,12 @@ use crate::source::{Mark, Source};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
+use crate::web;
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, Curve, ExportDto,
-    FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode, ProjectSummary,
-    Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto,
-    TrackDto, TrackType, TrimStyle,
+    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, CreditDto, Curve,
+    ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode,
+    ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto,
+    TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -101,6 +102,7 @@ pub(crate) enum Message {
     Chosen(Choice),
     Copied(Afterwards, Result<String>),
     TimelineScrolled(f32),
+    Web(web::Event),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +230,8 @@ pub(crate) struct Editor {
     jobs: Vec<JobStatusDto>,
     notice: Option<String>,
     exporting: Option<Exporting>,
+    web: web::Search,
+    duty: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -352,6 +356,8 @@ impl Editor {
             jobs: Vec::new(),
             notice,
             exporting: None,
+            web: web::Search::default(),
+            duty: None,
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -823,9 +829,58 @@ impl Editor {
             Message::ZoomChosen(zoom) => self.zoom_to(zoom, seconds(self.playhead)),
             Message::Transport(transport) => return self.transport(transport),
             Message::NoticeClosed => self.notice = None,
+            Message::Web(event) => return self.web_event(event, language),
             other => return self.work(other, language),
         }
         Task::none()
+    }
+
+    fn web_event(&mut self, event: web::Event, language: Language) -> Task<Message> {
+        match event {
+            web::Event::Adding(started) => return Task::done(Message::JobStarted(started)),
+            web::Event::CopyCredits => return self.credits(web::Event::CreditsReady),
+            web::Event::CreditsReady(Ok(credits)) => {
+                let written = web::credits_text(&credits, language);
+                let told = if written.is_some() {
+                    language.pick(
+                        "Créditos copiados. Pégalos en el texto de la publicación.",
+                        "Credits copied. Paste them in the text of your post.",
+                    )
+                } else {
+                    language.pick(
+                        "En la línea de tiempo no hay material de internet.",
+                        "There is no material from the internet in the timeline.",
+                    )
+                };
+                self.notice = Some(told.into());
+                return written.map_or_else(Task::none, iced::clipboard::write);
+            }
+            web::Event::Exported(Ok(credits)) => {
+                if let Some(duty) = web::export_duty(&credits, language) {
+                    let done = self.notice.take().unwrap_or_default();
+                    self.notice = Some(format!("{done}. {duty}"));
+                    self.duty = Some(duty);
+                }
+            }
+            web::Event::CreditsReady(Err(error)) | web::Event::Exported(Err(error)) => {
+                self.fail(&error, language);
+            }
+            other => {
+                let updated = self
+                    .web
+                    .update(other, &self.services, self.project.id, language);
+                return updated.map(Message::Web);
+            }
+        }
+        Task::none()
+    }
+
+    fn credits(&self, then: fn(Result<Vec<CreditDto>>) -> web::Event) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        let id = self.project.id;
+        Task::perform(async move { services.credits(id).await }, move |found| {
+            Message::Web(then(found))
+        })
     }
 
     fn dictate(&mut self, target: Prompt) -> Task<Message> {
@@ -1164,7 +1219,7 @@ impl Editor {
             JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
                 self.notice = Some(format!("{label} {}", paths.join(" · ")));
-                Task::none()
+                self.credits(web::Event::Exported)
             }
         }
     }
@@ -1538,10 +1593,14 @@ impl Editor {
                 container(
                     row![
                         text(notice).size(13).width(Fill),
+                        self.duty
+                            .is_some_and(|duty| notice.ends_with(duty))
+                            .then(|| copy_credits(language)),
                         button(text("✕").size(13))
                             .style(style::quiet)
                             .on_press(Message::NoticeClosed),
                     ]
+                    .spacing(8)
                     .align_y(Center),
                 )
                 .padding([4, 10])
@@ -1599,6 +1658,35 @@ impl Editor {
     }
 
     fn media(&self, language: Language) -> Element<'_, Message> {
+        let place = |label, web| {
+            button(text(label).size(12))
+                .padding([4, 10])
+                .style(style::toggle(self.web.shown == web))
+                .on_press(Message::Web(web::Event::Shown(web)))
+        };
+        let places = row![
+            place(language.pick("Medios", "Media"), false),
+            place(
+                language.pick("Buscar en internet", "Search the internet"),
+                true
+            ),
+        ]
+        .spacing(4)
+        .wrap()
+        .vertical_spacing(4);
+        let content = if self.web.shown {
+            self.web.view(&self.assets, language).map(Message::Web)
+        } else {
+            self.own_media(language)
+        };
+        container(column![places, content].spacing(10).padding(12))
+            .width(Fill)
+            .height(Fill)
+            .style(style::panel)
+            .into()
+    }
+
+    fn own_media(&self, language: Language) -> Element<'_, Message> {
         let mut list = Column::new().spacing(10);
         for asset in &self.assets {
             let name = self.names.get(&asset.id).map_or("", String::as_str);
@@ -1626,6 +1714,9 @@ impl Editor {
                             } else {
                                 text::danger
                             }),
+                        asset.credit.as_ref().map(|credit| {
+                            text(web::credit_line(credit)).size(11).style(style::muted)
+                        }),
                         row![
                             small(
                                 language.pick("Ver", "View"),
@@ -1657,24 +1748,20 @@ impl Editor {
                 .style(style::muted),
             );
         }
-        container(
-            column![
-                row![
-                    text(language.pick("Medios", "Media")).size(14).width(Fill),
-                    action(
-                        language.pick("Importar", "Import"),
-                        Some(Message::ChooseFiles)
-                    ),
-                ]
-                .align_y(Center),
-                scrollable(list).height(Fill),
+        let has_credits = self.assets.iter().any(|asset| asset.credit.is_some());
+        column![
+            row![
+                action(
+                    language.pick("Importar", "Import"),
+                    Some(Message::ChooseFiles)
+                ),
+                has_credits.then(|| copy_credits(language)),
             ]
-            .spacing(10)
-            .padding(12),
-        )
-        .width(Fill)
-        .height(Fill)
-        .style(style::panel)
+            .spacing(6)
+            .align_y(Center),
+            scrollable(list).height(Fill),
+        ]
+        .spacing(10)
         .into()
     }
 
@@ -1996,6 +2083,13 @@ fn small(label: &str, message: Message) -> Element<'_, Message> {
         .style(style::quiet)
         .on_press(message)
         .into()
+}
+
+fn copy_credits<'a>(language: Language) -> Element<'a, Message> {
+    small(
+        language.pick("Copiar créditos", "Copy credits"),
+        Message::Web(web::Event::CopyCredits),
+    )
 }
 
 fn file_name(path: &str) -> String {

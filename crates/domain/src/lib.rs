@@ -9,6 +9,7 @@ mod ports;
 mod project;
 mod time;
 mod timeline;
+mod web;
 
 pub use animated::{Animated, Easing, Keyframe};
 pub use cube::Cube;
@@ -35,3 +36,4 @@ pub use timeline::{
     Mask, MaskShape, Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform,
     Transition, TransitionKind, Violation, Word,
 };
+pub use web::{Credit, LicenseTerms, WebError, WebItem, WebLibrary, WebPage, WebQuery, WebSource};

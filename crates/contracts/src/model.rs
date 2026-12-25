@@ -1,4 +1,5 @@
 use crate::error::ServiceError;
+use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -26,6 +27,8 @@ pub struct AssetDto {
     pub has_audio: bool,
     pub analyzed: bool,
     pub available: bool,
+    #[serde(default)]
+    pub credit: Option<CreditDto>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -676,6 +679,7 @@ pub enum JobKind {
     Refinement,
     Export,
     Preview,
+    Download,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

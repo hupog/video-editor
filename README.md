@@ -85,5 +85,19 @@ El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.
 
+## Material de internet
+En el panel de medios, **Buscar en internet** encuentra imágenes, vídeos y audios libres y los añade al proyecto. Hay dos fuentes, ninguna pide cuenta:
+
+| Fuente | Tiene | Límite |
+|---|---|---|
+| Wikimedia Commons | imagen, vídeo y audio | si está saturada, la aplicación lo intenta cuatro veces y avisa |
+| Openverse | imagen y audio (Flickr, Freesound…) | unas 10 búsquedas al día por conexión |
+
+Solo salen licencias que permiten vender y modificar: dominio público, CC0, CC BY y CC BY-SA. Las que prohíben el uso comercial o los cambios no aparecen. Cada resultado dice en palabras sencillas a qué obliga. Con CC BY-SA, el vídeo que la use se tiene que publicar con esa misma licencia. La licencia no cubre a las personas ni las marcas que se vean.
+
+El título, el autor, la licencia y la página de origen se guardan con el archivo. **Copiar créditos** prepara el texto con lo que usa la línea de tiempo; al exportar, la aplicación avisa si es obligatorio ponerlo. Los archivos se guardan en `web-media`, dentro de la carpeta de los proyectos: no la borres, son los originales.
+
+Por línea de comandos: `web-search video olas`, `web-add <proyecto> 2 video olas`, `credits <proyecto>`. Con `--source openverse` se cambia de fuente.
+
 ## Red
-Con la IA local no sale nada del equipo. Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**.
+Con la IA local no sale nada del equipo. Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**. Al pulsar **Buscar** en «Buscar en internet», el texto escrito se envía a la fuente elegida (`commons.wikimedia.org` o `api.openverse.org`) y se piden las miniaturas a `*.wikimedia.org` o `api.openverse.org`. Al pulsar **Añadir**, el archivo se descarga de la web que lo guarda, por ejemplo Flickr o Freesound. Si no se busca, no se contacta con ninguna.

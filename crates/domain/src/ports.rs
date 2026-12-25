@@ -8,6 +8,7 @@ use crate::project::{
 };
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
+use crate::web::Credit;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -54,6 +55,8 @@ pub trait SettingsRepository: Send + Sync {
     fn save_brand(&self, brand: &TextStyle) -> Result<(), StorageError>;
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>, StorageError>;
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
+    fn credit(&self, content_hash: &str) -> Result<Option<Credit>, StorageError>;
+    fn save_credit(&self, content_hash: &str, credit: &Credit) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
