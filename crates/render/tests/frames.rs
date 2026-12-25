@@ -1,7 +1,13 @@
-use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, Mask, MaskShape};
+#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
+
+use domain::{
+    Animated, AssetCatalog, Canvas, Clip, ClipId, ColorAdjust, Content, Cube, Easing, EditCommand,
+    Fit, KeyScreen, Keyframe, Mask, MaskShape, Placement, SequenceId, TimeCode, Timeline, TrackId,
+    TrackKind,
+};
 use render::{
-    Compositor, Drawing, Grading, Matrix, Nv12Frame, Pixels, Planes, SampleDepth, TransferCurve,
-    headless_gpu,
+    Compositor, Drawing, Grading, MaskArea, Matrix, Nv12Frame, Pixels, Planes, SampleDepth,
+    TransferCurve, headless_gpu, layers_at,
 };
 
 const CANVAS: (u32, u32) = (64, 128);
@@ -226,7 +232,7 @@ fn masks_hide_the_outside_and_adjustments_change_what_is_below() {
     let behind = Source::eight(|_, _| 60, 128, 128);
     let front = Source::eight(|_, _| 200, 128, 128);
     let mask = |shape, inverted| {
-        Some(Mask {
+        Some(MaskArea {
             shape,
             x: 0.25,
             y: 0.5,
@@ -273,4 +279,90 @@ fn masks_hide_the_outside_and_adjustments_change_what_is_below() {
     assert!(luma(&frame, 16, 40) > 75);
     assert!(close(luma(&frame, 48, 40), 60));
     assert!(close(luma(&frame, 16, 120), 200));
+}
+
+fn layer_with(mask: Mask) -> Timeline {
+    let track = TrackId::generate();
+    let length = TimeCode::from_millis(1000);
+    let start = TimeCode::from_millis(500);
+    let mut clip = Clip::new(ClipId::generate(), start, length, Content::Adjustment);
+    clip.mask = Some(mask);
+    let commands = [
+        EditCommand::AddTrack {
+            id: track,
+            kind: TrackKind::Video,
+            name: "V1".into(),
+            index: 0,
+        },
+        EditCommand::AddClips {
+            clips: vec![(track, clip)],
+            placement: Placement::Strict,
+        },
+    ];
+    let empty = Timeline::new(SequenceId::generate(), Canvas::VERTICAL).unwrap();
+    domain::apply(&empty, &commands, &AssetCatalog::new()).unwrap()
+}
+
+#[test]
+fn a_moving_mask_is_drawn_where_it_is_at_each_moment() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let behind = Source::eight(|_, _| 60, 128, 128);
+    let keyframe = |millis, value| Keyframe {
+        at: TimeCode::from_millis(millis),
+        value,
+        easing: Easing::Linear,
+    };
+    let timeline = layer_with(Mask {
+        shape: MaskShape::Ellipse,
+        x: Animated::Keyframes(vec![keyframe(0, 0.25), keyframe(1000, 0.75)]),
+        y: Animated::Fixed(0.5),
+        width: Animated::Fixed(0.25),
+        height: Animated::Fixed(0.125),
+        feather: 0.0,
+        inverted: false,
+    });
+    for (millis, lit) in [(500, 16), (1000, 32), (1499, 48)] {
+        let layers = layers_at(&timeline, TimeCode::from_millis(millis));
+        let mut adjustment = behind.drawing(TransferCurve::Sdr, 0);
+        adjustment.pixels = Pixels::Below;
+        adjustment.color.exposure = 1.0;
+        adjustment.mask = layers[0].mask;
+        let below = behind.drawing(TransferCurve::Sdr, 0);
+        let frame = compositor.render(&[below, adjustment]).unwrap();
+        for x in [16, 32, 48] {
+            let shown = luma(&frame, x, 64);
+            assert_eq!(shown > 75, x == lit, "{shown} at {x}, {millis} ms");
+        }
+    }
+}
+
+#[test]
+fn pixelation_hides_the_detail_of_videos_and_of_what_is_below_a_mask() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let stripes = Source::eight(|x, _| if x % 4 < 2 { 60 } else { 180 }, 128, 128);
+    let detail = |frame: &Nv12Frame, from: usize| {
+        let row = (from..from + 12).map(|x| luma(frame, x, 64));
+        row.clone().max().unwrap() - row.min().unwrap()
+    };
+    let sharp = stripes.drawing(TransferCurve::Sdr, 0);
+    assert!(detail(&compositor.render(&[sharp]).unwrap(), 8) > 100);
+
+    let mut pixelated = sharp;
+    pixelated.color.pixelate = 1.0;
+    let frame = compositor.render(&[pixelated]).unwrap();
+    assert!(detail(&frame, 8) < 45, "{}", detail(&frame, 8));
+
+    pixelated.pixels = Pixels::Below;
+    pixelated.mask = Some(MaskArea {
+        shape: MaskShape::Rectangle,
+        x: 0.25,
+        y: 0.5,
+        width: 0.5,
+        height: 1.0,
+        feather: 0.0,
+        inverted: false,
+    });
+    let frame = compositor.render(&[sharp, pixelated]).unwrap();
+    assert!(detail(&frame, 8) < 45, "{}", detail(&frame, 8));
+    assert!(detail(&frame, 44) > 100);
 }

@@ -4,6 +4,7 @@ use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
 use thiserror::Error;
 
 const MAX_DUCK_DB: f32 = 60.0;
@@ -121,6 +122,7 @@ pub struct ColorAdjust {
     pub shadows: f32,
     pub highlights: f32,
     pub vignette: f32,
+    pub pixelate: f32,
     pub key: KeyScreen,
     pub key_strength: f32,
     pub shadow_tint: [f32; 3],
@@ -139,6 +141,7 @@ impl Default for ColorAdjust {
             shadows: 0.0,
             highlights: 0.0,
             vignette: 0.0,
+            pixelate: 0.0,
             key: KeyScreen::None,
             key_strength: 0.5,
             shadow_tint: [0.0; 3],
@@ -169,25 +172,33 @@ pub enum MaskShape {
     Ellipse,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Mask {
     pub shape: MaskShape,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
+    pub x: Animated,
+    pub y: Animated,
+    pub width: Animated,
+    pub height: Animated,
     pub feather: f32,
     pub inverted: bool,
 }
 
 impl Mask {
+    pub const PLACES: RangeInclusive<f32> = -1.0..=2.0;
+    pub const SIZES: RangeInclusive<f32> = 0.01..=2.0;
+
     fn is_valid(&self) -> bool {
-        let inside = |value: f32, low: f32| (low..=2.0).contains(&value);
-        inside(self.x, -1.0)
-            && inside(self.y, -1.0)
-            && inside(self.width, 0.01)
-            && inside(self.height, 0.01)
+        [&self.x, &self.y]
+            .iter()
+            .all(|place| place.stays_within(&Self::PLACES))
+            && [&self.width, &self.height]
+                .iter()
+                .all(|size| size.stays_within(&Self::SIZES))
             && (0.0..=1.0).contains(&self.feather)
+    }
+
+    const fn properties_mut(&mut self) -> [&mut Animated; 4] {
+        [&mut self.x, &mut self.y, &mut self.width, &mut self.height]
     }
 }
 
@@ -352,10 +363,46 @@ impl Clip {
                 words.retain(|word| word.end > word.start);
             }
         }
-        for property in self.transform.properties_mut() {
+        for property in self.animated_mut() {
             property.shift(-delta);
         }
-        self.sound.gain_db.shift(-delta);
+    }
+
+    fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
+        let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
+        let look = self.transform.properties_mut().into_iter().chain(masked);
+        look.chain([&mut self.sound.gain_db])
+    }
+
+    pub(crate) fn change_speed(&mut self, to: Speed) -> bool {
+        let Content::Asset { speed, .. } = &mut self.content else {
+            return false;
+        };
+        let before = self.duration;
+        self.duration = to.source_to_timeline(speed.timeline_to_source(before));
+        *speed = to;
+        let after = self.duration;
+        for property in self.animated_mut() {
+            property.rescale(after, before);
+        }
+        true
+    }
+
+    pub(crate) fn slip(&mut self, delta: TimeCode) -> bool {
+        let Content::Asset {
+            source_start,
+            speed,
+            ..
+        } = &mut self.content
+        else {
+            return false;
+        };
+        *source_start += delta;
+        let shown = speed.source_to_timeline(delta);
+        for property in self.mask.iter_mut().flat_map(Mask::properties_mut) {
+            property.shift(-shown);
+        }
+        true
     }
 
     pub(crate) fn trim_end(&mut self, delta: TimeCode) {
@@ -375,6 +422,7 @@ impl Clip {
             .into_iter()
             .chain([&self.sound.gain_db])
             .all(Animated::is_valid)
+            && (0.0..=1.0).contains(&color.pixelate)
             && [
                 color.exposure,
                 color.contrast,

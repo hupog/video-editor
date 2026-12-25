@@ -1,8 +1,8 @@
 # Plan de iteraciones
 
-Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, máscaras fijas, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
+Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K y compilación para macOS.
 
-Pendiente: huellas de estilo con `sqlite-vec`, medios web, secuencias anidadas, multicámara y máscaras con seguimiento.
+Pendiente: huellas de estilo con `sqlite-vec`, medios web, secuencias anidadas y multicámara.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 

@@ -1,19 +1,18 @@
 use crate::captions;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
+use crate::masking;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, MaskShapeDto,
-    PlaceMode, Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle,
-    VolumeDto,
+    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode,
+    Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
     Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
-    MarkerId, Mask, MaskShape, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline,
-    Title, Track, TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode,
-    Word,
+    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
+    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -133,7 +132,13 @@ pub(crate) fn commands(
             at_ticks,
         } => animate(find(timeline, clip)?.1, property, |animated| {
             animated.without_keyframe(time(at_ticks))
-        }),
+        })?,
+        TimelineCommandDto::SetMask { clip, mask } => {
+            masking::changed(find(timeline, clip)?.1, mask)
+        }
+        TimelineCommandDto::HoldMask { clip, at_ticks } => {
+            masking::held(find(timeline, clip)?.1, time(at_ticks))?
+        }
         TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
         TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
             clip: ClipId::from_uuid(clip),
@@ -227,21 +232,6 @@ fn property(request: TimelineCommandDto) -> EditCommand {
             lut: lut.map(|lut| Lut {
                 path: lut.path,
                 strength: lut.strength,
-            }),
-        },
-        TimelineCommandDto::SetMask { clip, mask } => EditCommand::SetMask {
-            clip: ClipId::from_uuid(clip),
-            mask: mask.map(|mask| Mask {
-                shape: match mask.shape {
-                    MaskShapeDto::Rectangle => MaskShape::Rectangle,
-                    MaskShapeDto::Ellipse => MaskShape::Ellipse,
-                },
-                x: mask.x,
-                y: mask.y,
-                width: mask.width,
-                height: mask.height,
-                feather: mask.feather,
-                inverted: mask.inverted,
             }),
         },
         TimelineCommandDto::SetVolume { clip, volume } => EditCommand::SetSound {
@@ -639,7 +629,7 @@ const fn track_name(kind: TrackKind) -> &'static str {
     }
 }
 
-fn updated(property: &Animated, value: f32) -> Animated {
+pub(crate) fn updated(property: &Animated, value: f32) -> Animated {
     let shown = property.sample(TimeCode::ZERO);
     if (shown - value).abs() <= f32::EPSILON {
         property.clone()
@@ -659,7 +649,7 @@ fn transform(current: &Transform, look: &LookDto) -> Transform {
     }
 }
 
-fn upright(asset: &Asset) -> (u32, u32) {
+pub(crate) fn upright(asset: &Asset) -> (u32, u32) {
     let (width, height) = (asset.info.width, asset.info.height);
     if asset.info.rotation_degrees.rem_euclid(180) == 0 {
         (width, height)
@@ -694,6 +684,7 @@ pub(crate) fn change_format(
         canvas: canvas.with_size(to.0, to.1),
     })
     .chain(changed)
+    .chain(masking::reframed(timeline, assets, to))
     .collect()
 }
 
@@ -798,18 +789,22 @@ fn set_keyframe(clip: &Clip, keyframe: KeyframeDto) -> Result<EditCommand> {
         value: keyframe.value,
         easing: easing(keyframe.curve),
     };
-    Ok(animate(clip, keyframe.property, |animated| {
+    animate(clip, keyframe.property, |animated| {
         animated.with_keyframe(added)
-    }))
+    })
 }
 
 fn animate(
     clip: &Clip,
     property: LookProperty,
     change: impl FnOnce(&Animated) -> Animated,
-) -> EditCommand {
+) -> Result<EditCommand> {
     let mut transform = clip.transform.clone();
     let animated = match property {
+        LookProperty::MaskX
+        | LookProperty::MaskY
+        | LookProperty::MaskWidth
+        | LookProperty::MaskHeight => return masking::animated(clip, property, change),
         LookProperty::X => &mut transform.x,
         LookProperty::Y => &mut transform.y,
         LookProperty::Scale => &mut transform.scale,
@@ -817,10 +812,10 @@ fn animate(
         LookProperty::Opacity => &mut transform.opacity,
     };
     *animated = change(animated);
-    EditCommand::SetTransform {
+    Ok(EditCommand::SetTransform {
         clip: clip.id,
         transform,
-    }
+    })
 }
 
 fn adjust(color: ColorDto) -> ColorAdjust {
@@ -832,6 +827,7 @@ fn adjust(color: ColorDto) -> ColorAdjust {
         shadows: color.shadows,
         highlights: color.highlights,
         vignette: color.vignette,
+        pixelate: color.pixelate,
         key: match color.key {
             KeyDto::None => KeyScreen::None,
             KeyDto::Green => KeyScreen::Green,

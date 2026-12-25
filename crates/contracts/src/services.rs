@@ -64,6 +64,7 @@ pub trait TimelineService: Send + Sync {
     ) -> Result<Arc<TimelineDto>>;
     async fn follow_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>>;
     async fn create_multicam(&self, project: Uuid, recordings: Vec<Uuid>) -> Result<JobId>;
+    async fn mask_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>>;
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String>;
     async fn undo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;
     async fn redo(&self, project: Uuid) -> Result<Arc<TimelineDto>>;

@@ -86,6 +86,10 @@ El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz,
 ## Color
 El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y medidores de luz y color. Una capa de ajuste (clic derecho en la línea de tiempo) aplica todo eso a lo que tiene debajo. Los LUT se leen desde donde estén: si el archivo se mueve, el clip se ve sin él.
 
+**Aclarar o tapar una cara:** pon una capa de ajuste encima del vídeo y pulsa **Seguir la cara con la máscara** en su inspector. Crea una elipse alrededor de la cara y la mueve con ella; aguanta pérdidas cortas. Después sube **Exposición** para aclararla o **Pixelado** para taparla. La posición y el tamaño son fotogramas clave: se corrigen con los controles de la máscara. **Dejar de seguir** la deja fija donde está. En un clip de vídeo la máscara recorta la imagen.
+
+Si la persona sale del plano, la máscara se queda en el último sitio. La máscara de un clip se adapta a los cambios de velocidad y las capas de ajuste, a los de formato. Si cambias el encuadre, la velocidad o la posición del vídeo de debajo de una capa, vuelve a pulsar el botón. Buscar la cara tarda algo menos que la duración del vídeo; en clips de más de 80 segundos mira menos fotogramas por segundo, así que para tapar una cara conviene cortarlos. Revisa el vídeo entero antes de publicar una cara tapada.
+
 ## Multicámara
 Para una escena grabada a la vez con varias cámaras o móviles y, si se quiere, una grabadora de sonido:
 

@@ -175,6 +175,21 @@ fn mask_amount(uv: vec2<f32>) -> f32 {
     return mix(inside, 1.0 - inside, layer.mask_look.z);
 }
 
+fn taken(source: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    if (layer.tone.w <= 0.0) {
+        return textureSampleLevel(source, linear_sampler, uv, 0.0);
+    }
+    let size = vec2<f32>(textureDimensions(first));
+    let block = max(layer.tone.w * 0.1 * min(size.x, size.y), 1.0) / size;
+    let corner = floor(uv / block) * block;
+    var total = vec4<f32>(0.0);
+    for (var index = 0; index < 16; index++) {
+        let place = (vec2<f32>(f32(index % 4), f32(index / 4)) + 0.5) / 4.0;
+        total += textureSampleLevel(source, linear_sampler, corner + place * block, 0.0);
+    }
+    return total / 16.0;
+}
+
 fn finished(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
     let edge = smoothstep(0.4, 1.0, distance(uv, vec2<f32>(0.5)) * 1.4142);
     return shaped(graded(color)) * (1.0 - layer.tone.z * edge);
@@ -182,7 +197,7 @@ fn finished(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn adjusted(in: Varying) -> @location(0) vec4<f32> {
-    let color = textureSample(first, linear_sampler, in.uv).rgb;
+    let color = taken(first, in.uv).rgb;
     let opacity = layer.opacity * mask_amount(in.uv);
     return vec4<f32>(finished(color, in.uv) * opacity, opacity);
 }
@@ -190,9 +205,9 @@ fn adjusted(in: Varying) -> @location(0) vec4<f32> {
 @fragment
 fn video(in: Varying) -> @location(0) vec4<f32> {
     let raw = vec3<f32>(
-        textureSample(first, linear_sampler, in.uv).r,
-        textureSample(second, linear_sampler, in.uv).r,
-        textureSample(third, linear_sampler, in.uv).r,
+        taken(first, in.uv).r,
+        taken(second, in.uv).r,
+        taken(third, in.uv).r,
     );
     let limited = vec3<f32>(
         (raw.x - 16.0 / 255.0) * (255.0 / 219.0),

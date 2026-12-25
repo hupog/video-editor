@@ -296,6 +296,16 @@ fn core_with(
     player: Option<Arc<dyn PlaybackEngine>>,
     exporter: Arc<dyn VideoExporter>,
 ) -> Core {
+    core_seeing(folder, assistant, player, exporter, Arc::new(FakeMedia))
+}
+
+fn core_seeing(
+    folder: &TempDir,
+    assistant: Arc<Script>,
+    player: Option<Arc<dyn PlaybackEngine>>,
+    exporter: Arc<dyn VideoExporter>,
+    faces: Arc<dyn FaceFinder>,
+) -> Core {
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
     Core::new(Ports {
         projects: storage.clone(),
@@ -305,7 +315,7 @@ fn core_with(
         exporter,
         ai: Arc::new(Scripted(assistant)),
         preview: Arc::new(FakeMedia),
-        faces: Arc::new(FakeMedia),
+        faces,
         sounds: Arc::new(FakeMedia),
         player,
         dictation: Arc::new(FakeMedia),
@@ -1536,4 +1546,236 @@ async fn captions_and_titles_work_over_every_angle() {
         .rfind(|track| track.kind == TrackType::Video)
         .unwrap();
     assert!(matches!(top.clips[0].kind, ClipKind::Title { .. }));
+}
+struct Walker;
+
+impl FaceFinder for Walker {
+    fn faces(
+        &self,
+        _: &Asset,
+        times: &[TimeCode],
+        _: &CancelFlag,
+    ) -> Result<Vec<Vec<Face>>, MediaError> {
+        let at = |time: &TimeCode| Face {
+            x: walked(*time),
+            y: 0.4,
+            width: 0.1,
+        };
+        Ok(times.iter().map(|time| vec![at(time)]).collect())
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a test position needs no more than f32 precision"
+)]
+fn walked(source: TimeCode) -> f32 {
+    0.3 + 0.05 * source.as_seconds() as f32
+}
+
+fn by_id(timeline: &TimelineDto, id: Uuid) -> &ClipDto {
+    let mut video = clips(timeline, TrackType::Video).into_iter();
+    video.find(|clip| clip.id == id).unwrap()
+}
+
+#[tokio::test]
+async fn a_mask_follows_the_face_of_its_clip_until_it_is_stopped() {
+    let Setup {
+        project, folder, ..
+    } = setup(Script::new(true, vec![])).await;
+    let script = Script::new(true, vec![]);
+    let (writer, walker) = (Arc::new(FakeMedia), Arc::new(Walker));
+    let core = core_seeing(&folder, script, None, writer, walker);
+    let second = contracts::TICKS_PER_SECOND;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: core.assets(project).await.unwrap()[0].id,
+        source_start_ticks: 0,
+        duration_ticks: 4 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = core.apply(project, 0, vec![place]).await.unwrap();
+    let clip = clips(&placed, TrackType::Video)[0].id;
+    let sound = clips(&placed, TrackType::Audio)[0].id;
+    assert!(core.mask_face(project, sound).await.is_err());
+
+    let followed = core.mask_face(project, clip).await.unwrap();
+    let found = by_id(&followed, clip);
+    assert_eq!(found.mask.unwrap().shape, MaskShapeDto::Ellipse);
+    for tenth in 0..40 {
+        let at = tenth * second / 10;
+        let expected = walked(TimeCode::from_ticks(at));
+        let shown = found.value_at(LookProperty::MaskX, at);
+        assert!((shown - expected).abs() < 0.006, "{shown} at {at}");
+        assert!((found.value_at(LookProperty::MaskWidth, at) - 0.16).abs() < 1e-3);
+    }
+    let split = TimelineCommandDto::Split {
+        clip,
+        at_ticks: second,
+    };
+    let revision = followed.revision;
+    let divided = core.apply(project, revision, vec![split]).await.unwrap();
+    let right = clips(&divided, TrackType::Video)[1];
+    let shown = right.value_at(LookProperty::MaskX, second);
+    assert!((shown - walked(TimeCode::from_ticks(2 * second))).abs() < 0.006);
+    core.undo(project).await.unwrap();
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, placed.tracks);
+
+    let followed = core.redo(project).await.unwrap();
+    let keep = Some(MaskDto {
+        inverted: true,
+        ..by_id(&followed, clip).mask.unwrap()
+    });
+    let inverted = TimelineCommandDto::SetMask { clip, mask: keep };
+    let held = TimelineCommandDto::HoldMask {
+        clip,
+        at_ticks: 2 * second,
+    };
+    let edited = core.apply(project, followed.revision, vec![inverted]);
+    let edited = edited.await.unwrap();
+    assert!(by_id(&edited, clip).is_animated(LookProperty::MaskX));
+    let stopped = core.apply(project, edited.revision, vec![held]);
+    let stopped = stopped.await.unwrap();
+    let still = by_id(&stopped, clip);
+    assert!(still.keyframes.is_empty() && still.mask.unwrap().inverted);
+    let expected = walked(TimeCode::from_ticks(2 * second));
+    assert!((still.mask.unwrap().x - expected).abs() < 0.006);
+}
+
+#[tokio::test]
+async fn an_adjustment_layer_masks_the_face_of_the_video_below() {
+    let Setup {
+        project, folder, ..
+    } = setup(Script::new(true, vec![])).await;
+    let script = Script::new(true, vec![]);
+    let (writer, walker) = (Arc::new(FakeMedia), Arc::new(Walker));
+    let core = core_seeing(&folder, script, None, writer, walker);
+    let second = contracts::TICKS_PER_SECOND;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: core.assets(project).await.unwrap()[0].id,
+        source_start_ticks: second,
+        duration_ticks: 6 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let adjust = TimelineCommandDto::PlaceAdjustment {
+        at_ticks: second,
+        duration_ticks: second,
+    };
+    let first = core.apply(project, 0, vec![place, adjust]).await.unwrap();
+    let video = clips(&first, TrackType::Video);
+    let is_layer = |clip: &&&ClipDto| clip.kind == ClipKind::Adjustment;
+    let layer = video.iter().find(is_layer).unwrap().id;
+    let below = video.iter().find(|clip| clip.id != layer).unwrap().id;
+    let changes = vec![
+        TimelineCommandDto::SetSpeed {
+            clip: below,
+            percent: 200.0,
+        },
+        TimelineCommandDto::SetLook {
+            clip: below,
+            look: LookDto {
+                x: 0.1,
+                scale: 0.5,
+                rotation_degrees: 90.0,
+                ..LookDto::default()
+            },
+        },
+    ];
+    let turned = core.apply(project, 1, changes).await.unwrap();
+    let followed = core.mask_face(project, layer).await.unwrap();
+    let found = by_id(&followed, layer);
+    let shown_width = 1920.0 * 1920.0 / 1080.0 * 0.5;
+    let shown_height = 1920.0 * 0.5;
+    for tenth in 0..10 {
+        let at = tenth * second / 10;
+        let face = walked(TimeCode::from_ticks(3 * second + 2 * at));
+        let close = |property, expected: f32| {
+            let value = found.value_at(property, at);
+            assert!(
+                (value - expected).abs() < 0.01,
+                "{property:?} {value} {expected}"
+            );
+        };
+        close(LookProperty::MaskX, 0.6 + 0.1 * shown_height / 1080.0);
+        close(
+            LookProperty::MaskY,
+            0.5 + (face - 0.5) * shown_width / 1920.0,
+        );
+        close(LookProperty::MaskWidth, 0.21 * shown_width / 1080.0);
+        close(LookProperty::MaskHeight, 0.16 * shown_width / 1920.0);
+    }
+    let undone = core.undo(project).await.unwrap();
+    assert_eq!(undone.tracks, turned.tracks);
+}
+
+#[tokio::test]
+async fn a_mask_over_a_face_stays_on_it_when_the_format_changes() {
+    let Setup {
+        project, folder, ..
+    } = setup(Script::new(true, vec![])).await;
+    let script = Script::new(true, vec![]);
+    let (writer, walker) = (Arc::new(FakeMedia), Arc::new(Walker));
+    let core = core_seeing(&folder, script, None, writer, walker);
+    let second = contracts::TICKS_PER_SECOND;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: core.assets(project).await.unwrap()[0].id,
+        source_start_ticks: 0,
+        duration_ticks: 4 * second,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let adjust = TimelineCommandDto::PlaceAdjustment {
+        at_ticks: 0,
+        duration_ticks: 4 * second,
+    };
+    let placed = core.apply(project, 0, vec![place, adjust]).await.unwrap();
+    let video = clips(&placed, TrackType::Video);
+    let is_layer = |clip: &&&ClipDto| clip.kind == ClipKind::Adjustment;
+    let layer = video.iter().find(is_layer).unwrap().id;
+    let below = video.iter().find(|clip| clip.id != layer).unwrap().id;
+    let pan = [(0, 0.3), (3, -0.4)].map(|(at, value)| TimelineCommandDto::SetKeyframe {
+        clip: below,
+        keyframe: KeyframeDto {
+            property: LookProperty::X,
+            at_ticks: at * second,
+            value,
+            curve: Curve::Linear,
+        },
+    });
+    core.apply(project, placed.revision, pan.to_vec())
+        .await
+        .unwrap();
+    core.mask_face(project, layer).await.unwrap();
+    for format in [
+        FormatDto::Square,
+        FormatDto::Horizontal,
+        FormatDto::Vertical,
+    ] {
+        let change = TimelineCommandDto::SetFormat { format };
+        let revision = core.snapshot(project).await.unwrap().revision;
+        let changed = core.apply(project, revision, vec![change]);
+        let changed = changed.await.unwrap();
+        let expected = core.mask_face(project, layer).await.unwrap();
+        for tenth in 0..40 {
+            for property in [
+                LookProperty::MaskX,
+                LookProperty::MaskY,
+                LookProperty::MaskWidth,
+                LookProperty::MaskHeight,
+            ] {
+                let at = tenth * second / 10;
+                let value = |timeline| by_id(timeline, layer).value_at(property, at);
+                let (shown, face) = (value(&changed), value(&expected));
+                assert!(
+                    (shown - face).abs() < 0.02,
+                    "{format:?} {property:?} {shown} {face}"
+                );
+            }
+        }
+    }
 }

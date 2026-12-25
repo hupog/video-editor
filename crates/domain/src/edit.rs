@@ -283,7 +283,7 @@ impl Timeline {
             }
             EditCommand::SetColor { clip, color } => self.clip_mut(*clip)?.color = *color,
             EditCommand::SetLut { clip, lut } => self.clip_mut(*clip)?.lut.clone_from(lut),
-            EditCommand::SetMask { clip, mask } => self.clip_mut(*clip)?.mask = *mask,
+            EditCommand::SetMask { clip, mask } => self.clip_mut(*clip)?.mask.clone_from(mask),
             EditCommand::SetSound { clip, sound } => self.clip_mut(*clip)?.sound = sound.clone(),
             EditCommand::SetTransition { clip, transition } => {
                 self.clip_mut(*clip)?.transition_in = *transition;
@@ -621,9 +621,8 @@ impl Timeline {
 
     fn slip(&mut self, id: ClipId, delta: TimeCode) -> Outcome {
         for id in self.linked(&[id])? {
-            match &mut self.clip_mut(id)?.content {
-                Content::Asset { source_start, .. } => *source_start += delta,
-                _ => return Err(EditError::NotApplicable),
+            if !self.clip_mut(id)?.slip(delta) {
+                return Err(EditError::NotApplicable);
             }
         }
         Ok(())
@@ -668,13 +667,9 @@ impl Timeline {
             (clip.start, clip.end())
         };
         for id in &ids {
-            let clip = self.clip_mut(*id)?;
-            let Content::Asset { speed: current, .. } = &mut clip.content else {
+            if !self.clip_mut(*id)?.change_speed(speed) {
                 return Err(EditError::NotApplicable);
-            };
-            let source = current.timeline_to_source(clip.duration);
-            *current = speed;
-            clip.duration = speed.source_to_timeline(source);
+            }
         }
         let after = self.locate(id)?.1.end();
         if self.speaks(&ids) {

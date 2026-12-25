@@ -1,6 +1,7 @@
 use crate::time::TimeCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +90,23 @@ impl Animated {
                     && frames.iter().all(|frame| frame.value.is_finite())
                     && frames.windows(2).all(|pair| pair[0].at < pair[1].at)
             }
+        }
+    }
+
+    pub(crate) fn stays_within(&self, range: &RangeInclusive<f32>) -> bool {
+        self.is_valid()
+            && match self {
+                Self::Fixed(value) => range.contains(value),
+                Self::Keyframes(frames) => frames.iter().all(|frame| range.contains(&frame.value)),
+            }
+    }
+
+    pub(crate) fn rescale(&mut self, new: TimeCode, old: TimeCode) {
+        if let Self::Keyframes(frames) = self {
+            for frame in frames.iter_mut() {
+                frame.at = frame.at.scaled(new.ticks(), old.ticks());
+            }
+            frames.dedup_by_key(|frame| frame.at);
         }
     }
 
