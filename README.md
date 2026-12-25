@@ -137,6 +137,7 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Duración:** no se puede estirar más allá de lo que contiene. Si dentro quitas material, ese trozo queda en negro y en silencio; si lo añades al final, alarga el clip de fuera para verlo.
 - **Sonido añadido después:** si al anidar no había sonido, el que añadas dentro no se oye fuera. Desanida y vuelve a anidar.
 - **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y la posición sí se respetan.
+- **Transiciones con el exterior:** una transición entre un clip de dentro y uno de fuera solo se conserva si el anidado se queda en la misma pista.
 - **Capas de ajuste y subtítulos de dentro:** al cambiar el color, la máscara, el tamaño o la opacidad del conjunto, dejan de actuar sobre las pistas de fuera: la capa de ajuste solo afecta a lo de dentro y los subtítulos quedan a la altura del clip.
 - **Música que baja con la voz:** con otra velocidad, o si es el propio conjunto el que baja, la música de dentro solo atiende a las voces de dentro.
 - **Ampliar:** un conjunto ampliado se ve menos nítido que ampliar cada clip.
