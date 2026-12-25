@@ -42,6 +42,25 @@ impl ClipId {
     }
 }
 
+impl ClipId {
+    #[must_use]
+    pub fn within(&self, holder: Self) -> Self {
+        Self(Uuid::new_v5(&holder.0, self.0.as_bytes()))
+    }
+}
+
+impl TrackId {
+    pub(crate) fn within(self, holder: ClipId) -> Self {
+        Self(Uuid::new_v5(&holder.0, self.0.as_bytes()))
+    }
+}
+
+impl SequenceId {
+    pub(crate) fn part(&self, name: &str) -> Uuid {
+        Uuid::new_v5(&self.0, name.as_bytes())
+    }
+}
+
 impl LinkId {
     #[must_use]
     pub fn split_at(&self, ticks: i64) -> Self {

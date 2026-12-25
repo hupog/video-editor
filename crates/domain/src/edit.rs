@@ -1,4 +1,4 @@
-use crate::ids::{ClipId, LinkId, MarkerId, StyleId, TrackId};
+use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
     AssetCatalog, Canvas, Clip, ColorAdjust, Content, Lut, Marker, Mask, Sound, TextStyle,
@@ -152,6 +152,17 @@ pub enum EditCommand {
     RemoveMarker {
         id: MarkerId,
     },
+    Nest {
+        clips: Vec<ClipId>,
+        sequence: SequenceId,
+    },
+    Unnest {
+        clip: ClipId,
+    },
+    InNested {
+        sequence: SequenceId,
+        commands: Vec<EditCommand>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -170,13 +181,15 @@ pub enum EditError {
     NoAdjacentClip,
     #[error("there is no gap at this position")]
     NoGap,
+    #[error("nested sequence {0} does not exist")]
+    UnknownSequence(SequenceId),
     #[error("this edit does not apply to this kind of clip")]
     NotApplicable,
     #[error(transparent)]
     Violation(#[from] Violation),
 }
 
-type Outcome = Result<(), EditError>;
+pub(crate) type Outcome = Result<(), EditError>;
 
 pub fn apply(
     timeline: &Timeline,
@@ -193,7 +206,7 @@ pub fn apply(
 }
 
 impl Timeline {
-    fn edit(&mut self, command: &EditCommand) -> Outcome {
+    pub(crate) fn edit(&mut self, command: &EditCommand) -> Outcome {
         match command {
             EditCommand::AddTrack {
                 id,
@@ -230,15 +243,19 @@ impl Timeline {
                 edge,
                 delta,
                 mode,
-            } => self.trim(*clip, *edge, *delta, *mode),
+            } => self.within_nested(|draft| draft.trim(*clip, *edge, *delta, *mode)),
             EditCommand::Move {
                 clips,
                 delta,
                 track,
                 placement,
             } => self.shift_clips(clips, *delta, *track, *placement),
-            EditCommand::Slip { clip, delta } => self.slip(*clip, *delta),
-            EditCommand::Slide { clip, delta } => self.slide(*clip, *delta),
+            EditCommand::Slip { clip, delta } => {
+                self.within_nested(|draft| draft.slip(*clip, *delta))
+            }
+            EditCommand::Slide { clip, delta } => {
+                self.within_nested(|draft| draft.slide(*clip, *delta))
+            }
             EditCommand::CloseGap { track, at } => self.close_gap(*track, *at),
             EditCommand::SetSpeed {
                 clip,
@@ -267,6 +284,9 @@ impl Timeline {
                 self.markers.remove(position);
                 Ok(())
             }
+            EditCommand::Nest { clips, sequence } => self.nest(clips, *sequence),
+            EditCommand::Unnest { clip } => self.unnest(*clip),
+            EditCommand::InNested { sequence, commands } => self.edit_inside(*sequence, commands),
             _ => self.edit_properties(command),
         }
     }
@@ -322,7 +342,7 @@ impl Timeline {
             .ok_or(EditError::UnknownTrack(id))
     }
 
-    fn unlocked_track(&mut self, id: TrackId) -> Result<&mut Track, EditError> {
+    pub(crate) fn unlocked_track(&mut self, id: TrackId) -> Result<&mut Track, EditError> {
         let track = self.track_mut(id)?;
         if track.state.locked {
             return Err(EditError::Locked(id));
@@ -334,7 +354,7 @@ impl Timeline {
         self.tracks.iter_mut().filter(|track| !track.state.locked)
     }
 
-    fn locate(&self, id: ClipId) -> Result<(TrackId, &Clip), EditError> {
+    pub(crate) fn locate(&self, id: ClipId) -> Result<(TrackId, &Clip), EditError> {
         self.clip(id)
             .map(|(track, clip)| (track.id, clip))
             .ok_or(EditError::UnknownClip(id))
@@ -349,7 +369,7 @@ impl Timeline {
             .ok_or(EditError::UnknownClip(id))
     }
 
-    fn linked(&self, ids: &[ClipId]) -> Result<Vec<ClipId>, EditError> {
+    pub(crate) fn linked(&self, ids: &[ClipId]) -> Result<Vec<ClipId>, EditError> {
         let mut result = Vec::new();
         let mut seen = HashSet::new();
         for id in ids {
@@ -368,7 +388,7 @@ impl Timeline {
         Ok(result)
     }
 
-    fn take(&mut self, id: ClipId) -> Result<(TrackId, Clip), EditError> {
+    pub(crate) fn take(&mut self, id: ClipId) -> Result<(TrackId, Clip), EditError> {
         let (track_id, _) = self.locate(id)?;
         let track = self.unlocked_track(track_id)?;
         let position = track
@@ -405,7 +425,7 @@ impl Timeline {
         Ok(())
     }
 
-    fn used(&self) -> Used {
+    pub(crate) fn used(&self) -> Used {
         Used {
             clips: self.clips().map(|(_, clip)| clip.id).collect(),
             links: self.clips().filter_map(|(_, clip)| clip.link).collect(),
@@ -721,9 +741,9 @@ impl Timeline {
 }
 
 #[derive(Debug, Default)]
-struct Used {
-    clips: HashSet<ClipId>,
-    links: HashSet<LinkId>,
+pub(crate) struct Used {
+    pub(crate) clips: HashSet<ClipId>,
+    pub(crate) links: HashSet<LinkId>,
 }
 
 impl Used {
@@ -760,7 +780,7 @@ fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditEr
     Ok(right)
 }
 
-fn is_worth_keeping(piece: &Clip) -> bool {
+pub(crate) fn is_worth_keeping(piece: &Clip) -> bool {
     !matches!(&piece.content, Content::Caption { words, .. } if words.is_empty())
 }
 
