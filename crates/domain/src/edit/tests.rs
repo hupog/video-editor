@@ -299,6 +299,47 @@ fn a_clip_cannot_read_beyond_its_source() {
 }
 
 #[test]
+fn a_clip_cannot_end_after_the_longest_edit() {
+    let picture = AssetId::from_uuid(Uuid::from_u128(77));
+    let still = AssetFacts {
+        duration: None,
+        has_video: true,
+        has_audio: false,
+    };
+    let add = |length| {
+        let content = Content::Asset {
+            asset_id: picture,
+            source_start: TimeCode::ZERO,
+            speed: Speed::NORMAL,
+        };
+        let clip = Clip::new(ClipId::generate(), TimeCode::ZERO, length, content);
+        let track = TrackId::generate();
+        let commands = [
+            EditCommand::AddTrack {
+                id: track,
+                kind: TrackKind::Video,
+                name: "V".into(),
+                index: 0,
+            },
+            EditCommand::AddClips {
+                clips: vec![(track, clip)],
+                placement: Placement::Strict,
+            },
+        ];
+        apply(&sample(), &commands, &{
+            let mut known = assets();
+            known.insert(picture, still);
+            known
+        })
+    };
+    assert!(add(seconds(24 * 3600)).is_ok());
+    assert!(matches!(
+        add(seconds(24 * 3600 + 1)),
+        Err(EditError::Violation(Violation::TooLong(_)))
+    ));
+}
+
+#[test]
 fn a_failed_batch_changes_nothing() {
     let mut history = History::new(sample(), Revision(1));
     let commands = [

@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 const MAX_DUCK_DB: f32 = 60.0;
+const LONGEST_EDIT: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -474,6 +475,8 @@ pub enum Violation {
     UnknownAsset(ClipId),
     #[error("clip {0} reads outside its source media")]
     OutsideSource(ClipId),
+    #[error("clip {0} ends after 24 hours")]
+    TooLong(ClipId),
     #[error("clip {0} has an invalid value")]
     InvalidValue(ClipId),
     #[error("the volume of track {0} has an invalid value")]
@@ -624,6 +627,9 @@ impl Timeline {
     pub fn validate(&self, assets: &AssetCatalog) -> Result<(), Violation> {
         self.validate_structure()?;
         for (track, clip) in self.clips() {
+            if clip.end() > LONGEST_EDIT {
+                return Err(Violation::TooLong(clip.id));
+            }
             let Content::Asset { asset_id, .. } = &clip.content else {
                 continue;
             };
