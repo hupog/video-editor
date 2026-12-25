@@ -375,3 +375,63 @@ fn captions_can_be_translated_and_hidden_without_losing_their_time() {
     assert!(draft.describe_timeline().contains("s2: w"));
     assert!(draft.call("set_captions", &hide).is_err());
 }
+
+#[test]
+fn texts_transitions_zoom_and_sound_follow_the_request() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 4000, 6000);
+    draft
+        .call(
+            "set_text_design",
+            &json!({"text_color": "#102030", "size_percent": 130}),
+        )
+        .unwrap();
+    draft
+        .call("set_transition", &json!({"ref": "c2", "style": "dissolve"}))
+        .unwrap();
+    draft
+        .call(
+            "set_zoom",
+            &json!({"ref": "c1", "start_percent": 100, "end_percent": 120}),
+        )
+        .unwrap();
+    draft
+        .call(
+            "set_sound",
+            &json!({"ref": "c1", "volume_db": -6, "clean_voice": true}),
+        )
+        .unwrap();
+    let timeline = draft.timeline();
+    assert_eq!(timeline.text_style().fill, [16, 32, 48]);
+    let main: Vec<_> = timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Video)
+        .unwrap()
+        .clips
+        .iter()
+        .collect();
+    assert!(main[1].transition_in.is_some());
+    let middle = main[0].transform.scale.sample(ms(1500));
+    assert!((middle - 1.1).abs() < 1e-3);
+    let sound = timeline
+        .clips()
+        .find(|(track, _)| track.kind == TrackKind::Audio)
+        .unwrap()
+        .1;
+    assert!(
+        sound.sound.clean_voice && (sound.sound.gain_db.sample(TimeCode::ZERO) + 6.0).abs() < 1e-3
+    );
+    for (name, input) in [
+        ("set_text_design", json!({"text_color": "red"})),
+        ("set_text_design", json!({"size_percent": 900})),
+        (
+            "set_zoom",
+            json!({"ref": "c1", "start_percent": 20, "end_percent": 120}),
+        ),
+        ("set_sound", json!({"ref": "c9", "volume_db": 1})),
+    ] {
+        assert!(draft.call(name, &input).is_err(), "{name} {input}");
+    }
+}

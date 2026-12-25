@@ -1,9 +1,10 @@
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
-    Analysis, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Edge, EditCommand, FrameRate,
-    LinkId, Placement, Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId,
-    TrackKind, TrimMode, apply,
+    Analysis, Animated, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
+    EditCommand, FrameRate, Keyframe, LinkId, Placement, Speed, StyleId, TimeCode, TimeRange,
+    Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition, TransitionKind, TrimMode,
+    apply,
 };
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -17,6 +18,7 @@ const CHECK_CHANGE: &str = "\
 Not closed yet. This is the edit as it is now. Check only that the request was done. \
 If it was, call finish_draft now without touching anything else. If it was not, correct it and call finish_draft again.";
 const SHORTEST_CLIP: TimeCode = TimeCode::from_millis(400);
+const TRANSITION: TimeCode = TimeCode::from_millis(500);
 const READ_BACK: &str = "\
 Not closed yet. This is what the viewer will hear, clip by clip. \
 Remove every clip said to the film crew instead of the viewer, such as asking whether the take was good or offering to repeat it, \
@@ -94,6 +96,61 @@ struct SetCaptionStyle {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SetTextDesign {
+    #[schemars(description = "Color of titles and captions as #RRGGBB. Omit to keep it.")]
+    #[serde(default)]
+    text_color: Option<String>,
+    #[schemars(description = "Color of the spoken word in karaoke captions as #RRGGBB.")]
+    #[serde(default)]
+    highlight_color: Option<String>,
+    #[schemars(description = "100 is the normal size. From 40 to 250.")]
+    #[serde(default)]
+    size_percent: Option<u16>,
+    #[schemars(description = "Height of the captions: 5 is the bottom and 95 is the top.")]
+    #[serde(default)]
+    caption_height_percent: Option<u16>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum ClipTransition {
+    None,
+    Dissolve,
+    ThroughBlack,
+    Slide,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetTransition {
+    r#ref: String,
+    style: ClipTransition,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetZoom {
+    r#ref: String,
+    #[schemars(description = "Size when the clip starts. 100 fills the picture. From 100 to 300.")]
+    start_percent: u16,
+    #[schemars(description = "Size when the clip ends. The same as the start for no movement.")]
+    end_percent: u16,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetSound {
+    r#ref: String,
+    #[schemars(description = "0 keeps the recorded volume. From -40 to 12.")]
+    #[serde(default)]
+    volume_db: Option<i8>,
+    #[schemars(description = "True removes background noise from the voice.")]
+    #[serde(default)]
+    clean_voice: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct NewCaption {
     #[schemars(description = "The caption to change, such as s1.")]
     r#ref: String,
@@ -116,6 +173,19 @@ struct ReadCaptions {}
 struct FinishDraft {
     #[schemars(description = "One or two sentences in the user's language about what was done.")]
     summary: String,
+}
+
+fn color(text: &str) -> Result<[u8; 3], String> {
+    let digits = text.trim().trim_start_matches('#');
+    let part = |index: usize| {
+        digits
+            .get(index..index + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+    };
+    match (digits.len(), part(0), part(2), part(4)) {
+        (6, Some(red), Some(green), Some(blue)) => Ok([red, green, blue]),
+        _ => Err(format!("{text} is not a color such as #FFD52E")),
+    }
 }
 
 fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
@@ -166,6 +236,22 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
         spec::<SetCaptionStyle>(
             "set_caption_style",
             "Sets the caption style for the whole video.",
+        ),
+        spec::<SetTextDesign>(
+            "set_text_design",
+            "Changes the color, size and height of every title and caption.",
+        ),
+        spec::<SetTransition>(
+            "set_transition",
+            "Sets how a clip appears after the previous one.",
+        ),
+        spec::<SetZoom>(
+            "set_zoom",
+            "Enlarges the picture of a clip, still or moving slowly.",
+        ),
+        spec::<SetSound>(
+            "set_sound",
+            "Changes the volume of a clip or cleans its voice.",
         ),
         spec::<ReadCaptions>(
             "read_captions",
@@ -437,6 +523,10 @@ impl Drafting {
                 }])?;
                 Ok("ok".into())
             }
+            "set_text_design" => self.set_text_design(&parse(input)?),
+            "set_transition" => self.set_transition(&parse(input)?),
+            "set_zoom" => self.set_zoom(&parse(input)?),
+            "set_sound" => self.set_sound(&parse(input)?),
             "read_captions" => {
                 let ReadCaptions {} = parse(input)?;
                 Ok(self.describe_captions())
@@ -445,6 +535,92 @@ impl Drafting {
             "finish_draft" => self.finish(parse(input)?),
             _ => Err(format!("unknown tool {name}")),
         }
+    }
+
+    fn set_text_design(&mut self, request: &SetTextDesign) -> Result<String, String> {
+        let mut style = *self.timeline.text_style();
+        if let Some(text) = &request.text_color {
+            style.fill = color(text)?;
+        }
+        if let Some(text) = &request.highlight_color {
+            style.accent = color(text)?;
+        }
+        if let Some(size) = request.size_percent {
+            style.size = f32::from(size) / 100.0;
+        }
+        if let Some(height) = request.caption_height_percent {
+            style.caption_height = 1.0 - f32::from(height) / 100.0;
+        }
+        self.edit(vec![EditCommand::SetTextStyle { style }])?;
+        Ok("ok".into())
+    }
+
+    fn set_transition(&mut self, request: &SetTransition) -> Result<String, String> {
+        let clip = self.find(&request.r#ref)?;
+        let kind = match request.style {
+            ClipTransition::None => None,
+            ClipTransition::Dissolve => Some(TransitionKind::Dissolve),
+            ClipTransition::ThroughBlack => Some(TransitionKind::FadeThroughBlack),
+            ClipTransition::Slide => Some(TransitionKind::SlideLeft),
+        };
+        let duration = TimeCode::from_ticks(clip.duration.ticks() / 2).min(TRANSITION);
+        self.edit(vec![EditCommand::SetTransition {
+            clip: clip.id,
+            transition: kind.map(|kind| Transition { kind, duration }),
+        }])?;
+        Ok("ok".into())
+    }
+
+    fn set_zoom(&mut self, request: &SetZoom) -> Result<String, String> {
+        let (start, end) = (request.start_percent, request.end_percent);
+        if ![start, end].iter().all(|zoom| (100..=300).contains(zoom)) {
+            return Err("a zoom goes from 100 to 300".into());
+        }
+        let clip = self.find(&request.r#ref)?;
+        let keyframe = |at, zoom| Keyframe {
+            at,
+            value: f32::from(zoom) / 100.0,
+            easing: Easing::Linear,
+        };
+        let scale = if start == end {
+            Animated::Fixed(f32::from(start) / 100.0)
+        } else {
+            Animated::Keyframes(vec![
+                keyframe(TimeCode::ZERO, start),
+                keyframe(clip.duration, end),
+            ])
+        };
+        self.edit(vec![EditCommand::SetTransform {
+            clip: clip.id,
+            transform: Transform {
+                scale,
+                ..clip.transform.clone()
+            },
+        }])?;
+        Ok("ok".into())
+    }
+
+    fn set_sound(&mut self, request: &SetSound) -> Result<String, String> {
+        let clip = self.find(&request.r#ref)?;
+        let linked = self.timeline.clips().find(|(track, other)| {
+            track.kind == TrackKind::Audio && other.link.is_some() && other.link == clip.link
+        });
+        let Some((_, audio)) = linked else {
+            return Err(format!("clip {} has no sound", request.r#ref));
+        };
+        let mut sound = audio.sound.clone();
+        if let Some(volume) = request.volume_db {
+            if !(-40..=12).contains(&volume) {
+                return Err("the volume goes from -40 to 12".into());
+            }
+            sound.gain_db = Animated::Fixed(f32::from(volume));
+        }
+        if let Some(clean) = request.clean_voice {
+            sound.clean_voice = clean;
+        }
+        let clip = audio.id;
+        self.edit(vec![EditCommand::SetSound { clip, sound }])?;
+        Ok("ok".into())
     }
 
     fn edit(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {

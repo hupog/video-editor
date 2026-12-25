@@ -687,6 +687,11 @@ pub(crate) fn framed_on_face(
     }))
 }
 
+fn is_placed(transform: &Transform) -> bool {
+    let centered = Transform::default();
+    transform.x != centered.x || transform.y != centered.y
+}
+
 pub(crate) fn frame_new_clips(
     before: &Timeline,
     after: &Timeline,
@@ -707,7 +712,7 @@ pub(crate) fn frame_new_clips(
         let cropped = assets.iter().any(|asset| {
             asset.id == *asset_id && Shown::covering(upright(asset), canvas, 1.0).width > CROPPED
         });
-        if !cropped || before.clip(clip.id).is_some() || clip.transform != Transform::default() {
+        if !cropped || before.clip(clip.id).is_some() || is_placed(&clip.transform) {
             continue;
         }
         match framed_on_face(after, clip.id, assets, finder, cancel) {
