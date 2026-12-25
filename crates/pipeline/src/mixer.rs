@@ -40,6 +40,18 @@ impl Piece {
     }
 }
 
+fn silence(length: usize) -> Result<Vec<[f32; 2]>, MediaError> {
+    let mut samples = Vec::new();
+    samples
+        .try_reserve_exact(length)
+        .map_err(|error| MediaError::Failed {
+            context: "hold the sound in memory".into(),
+            source: Box::new(error),
+        })?;
+    samples.resize(length, [0.0; 2]);
+    Ok(samples)
+}
+
 #[derive(Default)]
 pub(crate) struct Mixer {
     decoded: Vec<Piece>,
@@ -53,7 +65,7 @@ impl Mixer {
         unreadable: Unreadable,
         cancel: &CancelFlag,
     ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let mut output = vec![[0.0; 2]; frames(timeline.duration())];
+        let mut output = silence(frames(timeline.duration()))?;
         let mut used: Vec<Piece> = Vec::new();
         let (lowered, voices): (Vec<_>, Vec<_>) =
             audible_clips(timeline).partition(|(clip, _)| clip.sound.duck_db > 0.0);
@@ -132,6 +144,12 @@ mod tests {
         Canvas, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed, TrackId,
         TrackKind, apply,
     };
+
+    #[test]
+    fn a_sound_that_does_not_fit_in_memory_is_an_error() {
+        assert_eq!(silence(3).unwrap().len(), 3);
+        assert!(silence(usize::MAX / 32).is_err());
+    }
 
     #[test]
     fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {

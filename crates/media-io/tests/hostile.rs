@@ -1,0 +1,157 @@
+#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
+
+use domain::{CancelFlag, MediaProbe, TimeCode};
+use ffmpeg_next as ffmpeg;
+use media_io::{AudioFormat, Probe, VideoReader, read_audio};
+use std::path::{Path, PathBuf};
+use tempfile::TempDir;
+
+const MONO: AudioFormat = AudioFormat {
+    sample_rate: 8000,
+    channels: 1,
+};
+
+fn chunk(name: [u8; 4], body: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(body.len()).unwrap();
+    let mut chunk = [&name[..], &length.to_le_bytes(), body].concat();
+    if chunk.len() % 2 == 1 {
+        chunk.push(0);
+    }
+    chunk
+}
+
+fn list(kind: [u8; 4], parts: &[Vec<u8>]) -> Vec<u8> {
+    chunk(*b"LIST", &[&kind[..], &parts.concat()].concat())
+}
+
+fn sound(folder: &Path, name: &str) -> PathBuf {
+    let samples = vec![0_u8; 16_000];
+    let format = [
+        &1_u16.to_le_bytes()[..],
+        &1_u16.to_le_bytes(),
+        &8000_u32.to_le_bytes(),
+        &16_000_u32.to_le_bytes(),
+        &2_u16.to_le_bytes(),
+        &16_u16.to_le_bytes(),
+    ]
+    .concat();
+    let body = [
+        b"WAVE".to_vec(),
+        chunk(*b"fmt ", &format),
+        chunk(*b"data", &samples),
+    ]
+    .concat();
+    let path = folder.join(name);
+    std::fs::write(&path, chunk(*b"RIFF", &body)).unwrap();
+    path
+}
+
+fn upside_down_video(folder: &Path) -> PathBuf {
+    let words = |values: &[u32]| -> Vec<u8> {
+        values
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect()
+    };
+    let (side, frame) = (16_u32, 384_u32);
+    let main = words(&[40_000, 0, 0, 0x10, 2, 0, 1, frame, side, side, 0, 0, 0, 0]);
+    let stream = [
+        b"vidsI420".to_vec(),
+        words(&[0, 0, 0, 1, 25, 0, 2, frame, 0, 0, 0, 0]),
+    ]
+    .concat();
+    let format = [
+        words(&[40, side, side, 12 << 16 | 1]),
+        b"I420".to_vec(),
+        words(&[frame, 0, 0, 0, 0]),
+        b"BottomUp\0".to_vec(),
+    ]
+    .concat();
+    let picture = chunk(*b"00dc", &[100; 384]);
+    let body = [
+        b"AVI ".to_vec(),
+        list(
+            *b"hdrl",
+            &[
+                chunk(*b"avih", &main),
+                list(
+                    *b"strl",
+                    &[chunk(*b"strh", &stream), chunk(*b"strf", &format)],
+                ),
+            ],
+        ),
+        list(*b"movi", &[picture.clone(), picture]),
+    ]
+    .concat();
+    let path = folder.join("upside-down.avi");
+    std::fs::write(&path, chunk(*b"RIFF", &body)).unwrap();
+    path
+}
+
+fn sound_with_a_distant_packet(folder: &Path) -> PathBuf {
+    ffmpeg::init().unwrap();
+    let source = sound(folder, "source.wav");
+    let path = folder.join("distant.mkv");
+    let mut input = ffmpeg::format::input(&source).unwrap();
+    let mut output = ffmpeg::format::output(&path).unwrap();
+    let (parameters, base) = {
+        let stream = input.stream(0).unwrap();
+        (stream.parameters(), stream.time_base())
+    };
+    output
+        .add_stream(ffmpeg::codec::Id::PCM_S16LE)
+        .unwrap()
+        .set_parameters(parameters);
+    output.write_header().unwrap();
+    let target = output.stream(0).unwrap().time_base();
+    let mut packet = ffmpeg::Packet::empty();
+    let mut distance = 0;
+    while packet.read(&mut input).is_ok() {
+        packet.rescale_ts(base, target);
+        packet.set_pts(packet.pts().map(|at| at + distance));
+        packet.set_dts(packet.pts());
+        packet.set_stream(0);
+        packet.write_interleaved(&mut output).unwrap();
+        distance = 1_000_000_000_000;
+    }
+    output.write_trailer().unwrap();
+    path
+}
+
+#[test]
+fn a_sound_with_impossible_times_is_refused_without_reserving_its_length() {
+    let folder = TempDir::new().unwrap();
+    let path = sound_with_a_distant_packet(folder.path());
+    assert!(read_audio(&path, None, MONO, &CancelFlag::default()).is_err());
+}
+
+#[test]
+fn a_picture_stored_upside_down_has_readable_rows() {
+    let folder = TempDir::new().unwrap();
+    let path = upside_down_video(folder.path());
+    let mut reader = VideoReader::open(&path).unwrap();
+    let picture = reader.picture_at(TimeCode::ZERO).unwrap().unwrap();
+    assert!((16..1024).contains(&picture.stride(0)));
+    assert_eq!(picture.plane(0).len(), picture.stride(0) * 16);
+}
+
+#[test]
+fn a_file_that_only_points_to_other_files_is_refused() {
+    let folder = TempDir::new().unwrap();
+    let other = sound(folder.path(), "other.wav");
+    let address = other.display().to_string().replace('\\', "/");
+    let playlist =
+        format!("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\n{address}\n#EXT-X-ENDLIST\n");
+    let mut opened = Vec::new();
+    for (name, content) in [
+        ("joined.mp4", "ffconcat version 1.0\nfile other.wav\n"),
+        ("list.m3u8", &playlist),
+    ] {
+        let path = folder.path().join(name);
+        std::fs::write(&path, content).unwrap();
+        if let Ok(info) = Probe.probe(&path) {
+            opened.push((name, info));
+        }
+    }
+    assert!(opened.is_empty(), "{opened:?}");
+}

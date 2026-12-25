@@ -6,6 +6,7 @@ use ffmpeg_next as ffmpeg;
 use std::path::Path;
 
 const PREROLL: TimeCode = TimeCode::from_millis(200);
+const LONGEST: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 const MAX_DRIFT_MS: i64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,9 +90,21 @@ pub fn read_audio(
     }
     if let Some(limit) = output.limit {
         let length = usize::try_from(limit).unwrap_or(0) * format.channels;
-        output.samples.resize(length, 0.0);
+        lengthen(&mut output.samples, length)?;
     }
     Ok(output.samples)
+}
+
+fn lengthen(samples: &mut Vec<f32>, length: usize) -> Result<(), MediaError> {
+    let missing = length.saturating_sub(samples.len());
+    samples
+        .try_reserve(missing)
+        .map_err(|error| MediaError::Failed {
+            context: "hold the sound in memory".into(),
+            source: Box::new(error),
+        })?;
+    samples.resize(length, 0.0);
+    Ok(())
 }
 
 struct Output {
@@ -149,15 +162,19 @@ impl Output {
             .take(count * self.format.channels)
             .map(|bytes| f32::from_ne_bytes(*bytes))
             .collect();
-        self.write(at, &values);
+        self.write(at, &values)?;
         self.cursor = Some(at + i64::try_from(count).unwrap_or(0));
         Ok(())
     }
 
-    fn write(&mut self, at: i64, values: &[f32]) {
+    fn write(&mut self, at: i64, values: &[f32]) -> Result<(), MediaError> {
+        let longest = self.format.frames(LONGEST);
         for (frame, position) in values.chunks_exact(self.format.channels).zip(at..) {
             if self.limit.is_some_and(|limit| position >= limit) {
-                return;
+                return Ok(());
+            }
+            if self.limit.is_none() && position >= longest {
+                return Err(MediaError::Unsupported("the sound is too long".into()));
             }
             let Ok(position) = usize::try_from(position) else {
                 continue;
@@ -165,9 +182,10 @@ impl Output {
             let start = position * self.format.channels;
             let end = start + self.format.channels;
             if self.samples.len() < end {
-                self.samples.resize(end, 0.0);
+                lengthen(&mut self.samples, end)?;
             }
             self.samples[start..end].copy_from_slice(frame);
         }
+        Ok(())
     }
 }
