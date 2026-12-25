@@ -171,14 +171,40 @@ impl Shared {
             })
     }
 
+    fn transcripts(&self, assets: &[Asset]) -> Result<manual::Transcripts> {
+        let mut found = HashMap::new();
+        for asset in assets {
+            let analysis = self
+                .ports
+                .projects
+                .analysis(asset.id)
+                .map_err(mapping::storage("asset"))?;
+            if let Some(analysis) = analysis {
+                found.insert(asset.id, analysis.transcript);
+            }
+        }
+        Ok(found)
+    }
+
     fn plan(&self, id: ProjectId, requests: Vec<TimelineCommandDto>) -> Result<Vec<EditCommand>> {
         let assets = self.assets(id)?;
         let catalog = catalog(&assets);
         let base = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
+        let speaks = |request: &TimelineCommandDto| {
+            matches!(
+                request,
+                TimelineCommandDto::PlaceAsset { .. } | TimelineCommandDto::CreateCaptions
+            )
+        };
+        let transcripts = if requests.iter().any(speaks) {
+            self.transcripts(&assets)?
+        } else {
+            HashMap::new()
+        };
         let mut draft = Timeline::clone(&base);
         let mut commands = Vec::new();
         for request in requests {
-            let next = manual::commands(request, &draft, &assets)?;
+            let next = manual::commands(request, &draft, &assets, &transcripts)?;
             draft =
                 domain::apply(&draft, &next, &catalog).map_err(|error| mapping::edit(&error))?;
             commands.extend(next);

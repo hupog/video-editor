@@ -735,3 +735,57 @@ async fn watching_a_source_is_not_interrupted_by_edits() {
         [(1080, 1920, 0), (1920, 1080, 2), (1080, 1920, 2)]
     );
 }
+
+fn captions(timeline: &TimelineDto) -> Vec<(i64, String)> {
+    let track = timeline
+        .tracks
+        .iter()
+        .find(|track| track.kind == TrackType::Caption);
+    track.map_or_else(Vec::new, |track| {
+        track
+            .clips
+            .iter()
+            .map(|clip| match &clip.kind {
+                ClipKind::Caption { text } => (clip.start_ticks, text.clone()),
+                other => panic!("not a caption: {other:?}"),
+            })
+            .collect()
+    })
+}
+
+#[tokio::test]
+async fn captions_are_created_by_hand_and_follow_what_is_placed() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let asset = setup.core.assets(setup.project).await.unwrap()[0].id;
+    let second = contracts::TICKS_PER_SECOND;
+    let place = |from: i64, at: i64| TimelineCommandDto::PlaceAsset {
+        asset,
+        source_start_ticks: from * second,
+        duration_ticks: 5 * second,
+        track: None,
+        at_ticks: at * second,
+        mode: PlaceMode::Overwrite,
+    };
+    let edit = async |command: TimelineCommandDto| {
+        let revision = setup.core.snapshot(setup.project).await.unwrap().revision;
+        setup
+            .core
+            .apply(setup.project, revision, vec![command])
+            .await
+    };
+    assert!(matches!(
+        edit(TimelineCommandDto::CreateCaptions).await,
+        Err(ServiceError::Invalid { .. })
+    ));
+    let placed = edit(place(0, 0)).await.unwrap();
+    assert_eq!(captions(&placed), []);
+    let created = edit(TimelineCommandDto::CreateCaptions).await.unwrap();
+    assert_eq!(captions(&created), [(0, "Hola".into())]);
+    let again = edit(place(0, 5)).await.unwrap();
+    assert_eq!(
+        captions(&again),
+        [(0, "Hola".into()), (5 * second, "Hola".into())]
+    );
+    let silent = edit(place(30, 0)).await.unwrap();
+    assert_eq!(captions(&silent), [(5 * second, "Hola".into())]);
+}

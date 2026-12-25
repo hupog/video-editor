@@ -1,3 +1,4 @@
+use crate::captions;
 use crate::mapping::{edit, internal, invalid};
 use contracts::{
     ClipEdge, ColorDto, LookDto, PlaceMode, Result, TimelineCommandDto, TrackType, TransitionDto,
@@ -6,12 +7,14 @@ use contracts::{
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, ColorAdjust, Content, Edge,
     EditCommand, EditError, LinkId, Marker, MarkerId, Placement, SequenceId, Sound, Speed, StyleId,
-    TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transform, Transition,
-    TransitionKind, TrimMode, Word,
+    TimeCode, Timeline, Title, Track, TrackId, TrackKind, TrackState, Transcript, Transform,
+    Transition, TransitionKind, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
+
+pub(crate) type Transcripts = HashMap<AssetId, Transcript>;
 
 const PERCENT: u32 = 100;
 const STILL: TimeCode = TimeCode::from_millis(5000);
@@ -42,6 +45,7 @@ pub(crate) fn commands(
     request: TimelineCommandDto,
     timeline: &Timeline,
     assets: &[Asset],
+    transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
     let single = match request {
         TimelineCommandDto::PlaceAsset {
@@ -56,15 +60,19 @@ pub(crate) fn commands(
                 .iter()
                 .find(|candidate| *candidate.id.as_uuid() == asset)
                 .ok_or_else(|| invalid("unknown media"))?;
-            return Ok(place_asset(
+            let mut commands = place_asset(
                 timeline,
                 asset,
                 (time(source_start_ticks), time(duration_ticks)),
                 track.map(TrackId::from_uuid),
                 time(at_ticks),
                 placement(mode),
-            ));
+            );
+            let captions = placed_captions(timeline, &commands, transcripts);
+            commands.extend(captions);
+            return Ok(commands);
         }
+        TimelineCommandDto::CreateCaptions => return create_captions(timeline, transcripts),
         TimelineCommandDto::PlaceTitle {
             text,
             at_ticks,
@@ -320,6 +328,106 @@ fn place_asset(
     }
     commands.push(EditCommand::AddClips { clips, placement });
     commands
+}
+
+fn caption_track(timeline: &Timeline) -> Option<&Track> {
+    timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Caption && !track.state.locked)
+}
+
+fn caption_style(track: Option<&Track>) -> StyleId {
+    track
+        .and_then(|track| track.clips.first())
+        .and_then(|clip| match &clip.content {
+            Content::Caption { style, .. } => Some(style.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| StyleId::new("block"))
+}
+
+fn main_track(timeline: &Timeline) -> Option<&Track> {
+    timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Video)
+}
+
+fn spoken_captions(transcripts: &Transcripts, clip: &Clip, style: &StyleId) -> Vec<Clip> {
+    let Content::Asset { asset_id, .. } = &clip.content else {
+        return Vec::new();
+    };
+    transcripts
+        .get(asset_id)
+        .map_or_else(Vec::new, |transcript| {
+            captions::for_clip(transcript, clip, style)
+        })
+}
+
+fn placed_captions(
+    timeline: &Timeline,
+    placed: &[EditCommand],
+    transcripts: &Transcripts,
+) -> Vec<EditCommand> {
+    let Some(track) = caption_track(timeline).filter(|track| !track.clips.is_empty()) else {
+        return Vec::new();
+    };
+    let main = main_track(timeline).map(|track| track.id);
+    let added = placed.iter().find_map(|command| match command {
+        EditCommand::AddClips { clips, .. } => clips.iter().find(|(id, _)| Some(*id) == main),
+        _ => None,
+    });
+    let Some((_, clip)) = added else {
+        return Vec::new();
+    };
+    let clips = spoken_captions(transcripts, clip, &caption_style(Some(track)));
+    let clear = EditCommand::ClearCaptions {
+        start: clip.start,
+        end: clip.end(),
+    };
+    let add = EditCommand::AddClips {
+        clips: clips.into_iter().map(|clip| (track.id, clip)).collect(),
+        placement: Placement::Overwrite,
+    };
+    vec![clear, add]
+}
+
+fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec<EditCommand>> {
+    let track = caption_track(timeline);
+    let style = caption_style(track);
+    let main = main_track(timeline).ok_or_else(|| invalid("the timeline is empty"))?;
+    let created: Vec<_> = main
+        .clips
+        .iter()
+        .filter(|clip| !clip.disabled)
+        .flat_map(|clip| spoken_captions(transcripts, clip, &style))
+        .collect();
+    if created.is_empty() {
+        return Err(invalid("no speech was found in the main track"));
+    }
+    let mut commands = Vec::new();
+    let id = track.map_or_else(
+        || {
+            let id = TrackId::generate();
+            commands.push(add_track(
+                id,
+                TrackKind::Caption,
+                track_name(TrackKind::Caption),
+            ));
+            id
+        },
+        |track| track.id,
+    );
+    commands.push(EditCommand::ClearCaptions {
+        start: TimeCode::ZERO,
+        end: timeline.duration(),
+    });
+    commands.push(EditCommand::AddClips {
+        clips: created.into_iter().map(|clip| (id, clip)).collect(),
+        placement: Placement::Overwrite,
+    });
+    Ok(commands)
 }
 
 fn place_title(

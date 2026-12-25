@@ -1500,6 +1500,10 @@ impl Editor {
             ),
             action(language.pick("Título", "Title"), Some(Message::AddTitle)),
             action(
+                language.pick("Crear subtítulos", "Create captions"),
+                Some(Message::Edit(TimelineCommandDto::CreateCaptions))
+            ),
+            action(
                 language.pick("+ Pista vídeo", "+ Video track"),
                 Some(Message::AddTrack(TrackType::Video))
             ),

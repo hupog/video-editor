@@ -74,6 +74,28 @@ pub(crate) fn for_segment(
     result
 }
 
+pub(crate) fn for_clip(transcript: &Transcript, clip: &Clip, style: &StyleId) -> Vec<Clip> {
+    let (Content::Asset { speed, .. }, Some(source)) = (&clip.content, clip.source_range()) else {
+        return Vec::new();
+    };
+    let shown = |time: TimeCode| speed.source_to_timeline(time);
+    for_segment(transcript, source, TimeCode::ZERO, style)
+        .into_iter()
+        .filter_map(|mut caption| {
+            let end = (clip.start + shown(caption.end())).min(clip.end());
+            caption.start = clip.start + shown(caption.start);
+            caption.duration = end - caption.start;
+            if let Content::Caption { words, .. } = &mut caption.content {
+                for word in words {
+                    word.start = shown(word.start);
+                    word.end = shown(word.end);
+                }
+            }
+            (caption.duration > TimeCode::ZERO).then_some(caption)
+        })
+        .collect()
+}
+
 fn hold(captions: &mut [Clip], limit: TimeCode) {
     let starts: Vec<_> = captions.iter().map(|caption| caption.start).collect();
     for (index, caption) in captions.iter_mut().enumerate() {
@@ -160,5 +182,26 @@ mod tests {
             &StyleId::new("block"),
         );
         assert_eq!(texts(&clips), ["dos"]);
+    }
+
+    #[test]
+    fn captions_follow_the_speed_of_the_clip() {
+        let source = transcript(&[("uno.", 1000, 1400), ("dos.", 2000, 2400)]);
+        let content = Content::Asset {
+            asset_id: domain::AssetId::generate(),
+            source_start: TimeCode::from_millis(1000),
+            speed: domain::Speed::new(2, 1).unwrap(),
+        };
+        let clip = Clip::new(
+            ClipId::generate(),
+            TimeCode::from_millis(5000),
+            TimeCode::from_millis(1000),
+            content,
+        );
+        let clips = for_clip(&source, &clip, &StyleId::new("block"));
+        assert_eq!(texts(&clips), ["uno.", "dos."]);
+        assert_eq!(clips[0].start, TimeCode::from_millis(5000));
+        assert_eq!(clips[1].start, TimeCode::from_millis(5500));
+        assert!(clips[1].end() <= clip.end());
     }
 }

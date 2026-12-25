@@ -511,6 +511,10 @@ fn any_command() -> impl Strategy<Value = EditCommand> {
         }),
         (any_clip(), any_time()).prop_map(|(clip, at)| EditCommand::Split { clip, at }),
         any_time().prop_map(|at| EditCommand::SplitAll { at }),
+        (any_time(), any_time()).prop_map(|(start, end)| EditCommand::ClearCaptions {
+            start: start.min(end),
+            end: start.max(end),
+        }),
         (any_clip(), edge, any_delta(), mode).prop_map(|(clip, edge, delta, mode)| {
             EditCommand::Trim {
                 clip,

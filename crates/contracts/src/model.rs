@@ -288,6 +288,7 @@ pub enum TimelineCommandDto {
         at_ticks: i64,
         mode: PlaceMode,
     },
+    CreateCaptions,
     SplitAll {
         at_ticks: i64,
     },
