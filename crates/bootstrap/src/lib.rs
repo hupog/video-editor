@@ -46,5 +46,6 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         preview: Arc::new(Preview),
         faces: Arc::new(LocalFaces::default()),
         player,
+        light_copies: config.data_dir.join("light-copies"),
     }))
 }

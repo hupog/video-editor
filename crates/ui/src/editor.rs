@@ -92,6 +92,7 @@ pub(crate) enum Message {
     ChooseExport,
     ExportChosen(Option<PathBuf>),
     JobStarted(Result<JobId>),
+    PreviewStarted(Result<Option<JobId>>),
     JobChanged(JobStatusDto),
     CancelJob(JobId),
     Ignored,
@@ -208,6 +209,7 @@ pub(crate) struct Editor {
     applying: bool,
     inspected: Option<Inspected>,
     scopes: Option<Scopes>,
+    prepared: HashSet<Uuid>,
     playhead: i64,
     playing: bool,
     zoom: f32,
@@ -331,6 +333,7 @@ impl Editor {
             applying: false,
             inspected: None,
             scopes: None,
+            prepared: HashSet::new(),
             playhead: 0,
             playing: false,
             zoom: 60.0,
@@ -770,7 +773,11 @@ impl Editor {
                     .collect();
                 self.assets = assets;
                 self.cache.clear();
-                return Task::batch([self.load_pictures(), self.load_waveforms()]);
+                return Task::batch([
+                    self.load_pictures(),
+                    self.load_waveforms(),
+                    self.prepare_previews(),
+                ]);
             }
             Message::Thumbnail(asset, at, Ok(image)) => {
                 let handle = Handle::from_rgba(image.width, image.height, image.rgba);
@@ -1007,7 +1014,7 @@ impl Editor {
             }
             Message::RequestTyped(value) => self.request = value,
             Message::Dictate(target) => return self.dictate(target),
-            Message::DictationStarted(Ok(())) => {}
+            Message::DictationStarted(Ok(())) | Message::PreviewStarted(Ok(None)) => {}
             Message::Dictated(target, Ok(text)) => {
                 self.dictating = None;
                 self.dictated(target, &text);
@@ -1026,7 +1033,9 @@ impl Editor {
             | Message::LoudnessToggled
             | Message::ChooseExport
             | Message::ExportChosen(Some(_)) => return self.export(message),
-            Message::JobStarted(Ok(job)) => return self.watch(job),
+            Message::JobStarted(Ok(job)) | Message::PreviewStarted(Ok(Some(job))) => {
+                return self.watch(job);
+            }
             Message::JobStarted(Err(ServiceError::ConsentRequired)) => {
                 let Some(asked) = self.asked.clone() else {
                     return Task::none();
@@ -1042,6 +1051,7 @@ impl Editor {
                 );
             }
             Message::JobStarted(Err(error))
+            | Message::PreviewStarted(Err(error))
             | Message::OutboundReady(Err(error))
             | Message::ConsentSaved(Err(error)) => self.fail(&error, language),
             Message::JobChanged(status) => return self.job_changed(status, language),
@@ -1054,6 +1064,23 @@ impl Editor {
             other => return self.source_changed(&other, language),
         }
         Task::none()
+    }
+
+    fn prepare_previews(&mut self) -> Task<Message> {
+        let new: Vec<_> = self
+            .assets
+            .iter()
+            .map(|asset| asset.id)
+            .filter(|id| self.prepared.insert(*id))
+            .collect();
+        let project = self.project.id;
+        Task::batch(new.into_iter().map(|asset| {
+            let services = Arc::clone(&self.services);
+            Task::perform(
+                async move { services.prepare_preview(project, asset).await },
+                Message::PreviewStarted,
+            )
+        }))
     }
 
     fn import(&self, files: &[PathBuf]) -> Task<Message> {
@@ -1128,6 +1155,7 @@ impl Editor {
                 }
                 Task::batch(tasks)
             }
+            JobOutcome::PreviewPrepared { .. } => Task::none(),
             JobOutcome::AssetAnalyzed { .. } => self.load_assets(),
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);

@@ -16,9 +16,9 @@ use contracts::{
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
     ClipId, Cube, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
-    HistoryChange, MediaAnalyzer, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
-    Preference, Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository,
-    TimeCode, Timeline, Transform, VideoExporter,
+    HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, Origin,
+    PlaybackEngine, PlaybackState, Preference, Project, ProjectId, ProjectRepository, Revision,
+    SequenceId, SettingsRepository, TimeCode, Timeline, Transform, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -45,6 +45,7 @@ pub struct Ports {
     pub faces: Arc<dyn FaceFinder>,
     pub player: Option<Arc<dyn PlaybackEngine>>,
     pub dictation: Arc<dyn Dictation>,
+    pub light_copies: PathBuf,
 }
 
 pub(crate) struct Events {
@@ -160,9 +161,11 @@ impl Shared {
     fn show(&self, id: ProjectId, history: &History) -> Result<()> {
         if let Some(player) = &self.ports.player {
             let assets = self.assets(id)?;
+            let light = self.light_copies(&assets);
             player.show(
                 Arc::clone(history.timeline()),
                 assets.into_iter().map(|asset| (asset.id, asset)).collect(),
+                light,
             );
         }
         Ok(())
@@ -589,6 +592,42 @@ impl Shared {
         Ok(JobOutcome::AssetsImported { assets })
     }
 
+    fn light_copy(&self, asset: &Asset) -> PathBuf {
+        let name = format!("{}.mp4", asset.content_hash);
+        self.ports.light_copies.join(name)
+    }
+
+    fn light_copies(&self, assets: &[Asset]) -> LightCopies {
+        assets
+            .iter()
+            .map(|asset| (asset.id, self.light_copy(asset)))
+            .filter(|(_, path)| path.is_file())
+            .collect()
+    }
+
+    fn prepare_preview(&self, id: ProjectId, asset: &Asset, job: &JobHandle) -> Result<JobOutcome> {
+        std::fs::create_dir_all(&self.ports.light_copies)
+            .map_err(|error| mapping::internal(&error))?;
+        let mut silent = asset.clone();
+        silent.info.has_audio = false;
+        let request = ExportRequest {
+            timeline: Arc::new(manual::source_timeline(&silent, manual::LIGHT_VIEW)?),
+            assets: HashMap::from([(asset.id, silent)]),
+            output: self.light_copy(asset),
+            loudness: None,
+        };
+        self.ports
+            .exporter
+            .export(&request, &job.cancel, &|value| job.progress(value))
+            .map_err(mapping::media)?;
+        if *self.shown() == Some(id) {
+            self.with_history(id, |history| self.show(id, history))?;
+        }
+        Ok(JobOutcome::PreviewPrepared {
+            asset: *asset.id.as_uuid(),
+        })
+    }
+
     fn analyze(&self, asset: &Asset, job: &JobHandle) -> Result<JobOutcome> {
         let analysis = self
             .ports
@@ -788,6 +827,24 @@ impl MediaLibraryService for Core {
         .await
     }
 
+    async fn prepare_preview(&self, project: Uuid, asset: Uuid) -> Result<Option<JobId>> {
+        let found = self.shared.asset(project, asset)?;
+        let info = &found.info;
+        let is_heavy = info.kind == MediaKind::Video
+            && info.width.max(info.height) > manual::FULL_VIEW
+            && found.path.is_file();
+        if self.shared.ports.player.is_none()
+            || !is_heavy
+            || self.shared.light_copy(&found).is_file()
+        {
+            return Ok(None);
+        }
+        let shared = Arc::clone(&self.shared);
+        let id = ProjectId::from_uuid(project);
+        let work = move |job| blocking(move || shared.prepare_preview(id, &found, &job));
+        Ok(Some(self.jobs.spawn(JobKind::Preview, Lane::Preview, work)))
+    }
+
     async fn waveform(&self, project: Uuid, asset: Uuid) -> Result<Vec<u8>> {
         let asset = self.shared.asset(project, asset)?;
         let shared = Arc::clone(&self.shared);
@@ -814,10 +871,15 @@ impl PlaybackService for Core {
 
     fn open_source(&self, project: Uuid, asset: Uuid) -> Result<()> {
         let asset = self.shared.asset(project, asset)?;
-        let timeline = manual::source_timeline(&asset)?;
+        let timeline = manual::source_timeline(&asset, manual::FULL_VIEW)?;
         *self.shared.shown() = None;
         if let Some(player) = &self.shared.ports.player {
-            player.show(Arc::new(timeline), HashMap::from([(asset.id, asset)]));
+            let light = self.shared.light_copies(std::slice::from_ref(&asset));
+            player.show(
+                Arc::new(timeline),
+                HashMap::from([(asset.id, asset)]),
+                light,
+            );
         }
         Ok(())
     }

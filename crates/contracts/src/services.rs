@@ -25,6 +25,7 @@ pub trait MediaLibraryService: Send + Sync {
     async fn import(&self, project: Uuid, paths: Vec<String>) -> Result<JobId>;
     async fn assets(&self, project: Uuid) -> Result<Vec<AssetDto>>;
     async fn thumbnail(&self, project: Uuid, asset: Uuid, at_ticks: i64) -> Result<ThumbnailDto>;
+    async fn prepare_preview(&self, project: Uuid, asset: Uuid) -> Result<Option<JobId>>;
     async fn waveform(&self, project: Uuid, asset: Uuid) -> Result<Vec<u8>>;
 }
 

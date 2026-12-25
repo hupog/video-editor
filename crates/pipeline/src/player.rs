@@ -2,7 +2,8 @@ use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use audio::AudioOutput;
 use domain::{
-    Asset, AssetId, CancelFlag, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode, Timeline,
+    Asset, AssetId, CancelFlag, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND,
+    TimeCode, Timeline,
 };
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -20,7 +21,7 @@ type Assets = HashMap<AssetId, Asset>;
 
 enum Command {
     Attach(GpuHandle),
-    Show(Arc<Timeline>, Arc<Assets>),
+    Show(Arc<Timeline>, Arc<Assets>, Arc<Assets>),
     Mixed(u64, Vec<[f32; 2]>),
     Play,
     Pause,
@@ -67,8 +68,18 @@ impl Player {
 }
 
 impl PlaybackEngine for Player {
-    fn show(&self, timeline: Arc<Timeline>, assets: Assets) {
-        self.send(Command::Show(timeline, Arc::new(assets)));
+    fn show(&self, timeline: Arc<Timeline>, assets: Assets, light: LightCopies) {
+        let mut pictures = assets.clone();
+        for (id, path) in light {
+            if let Some(asset) = pictures.get_mut(&id) {
+                asset.path = path;
+            }
+        }
+        self.send(Command::Show(
+            timeline,
+            Arc::new(assets),
+            Arc::new(pictures),
+        ));
     }
 
     fn play(&self) {
@@ -199,13 +210,13 @@ impl Engine {
                 self.painter = None;
                 self.drawn = None;
             }
-            Command::Show(timeline, assets) => {
+            Command::Show(timeline, assets, pictures) => {
                 self.mixing.1 += 1;
-                let request = (self.mixing.1, Arc::clone(&timeline), Arc::clone(&assets));
+                let request = (self.mixing.1, Arc::clone(&timeline), assets);
                 if self.mixing.0.send(request).is_err() {
                     tracing::error!("the sound thread is not running");
                 }
-                self.scene = Some((timeline, assets));
+                self.scene = Some((timeline, pictures));
                 self.drawn = None;
             }
             Command::Mixed(generation, mix) => {

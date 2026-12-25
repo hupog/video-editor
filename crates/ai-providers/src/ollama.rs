@@ -65,15 +65,23 @@ struct Function {
     arguments: Value,
 }
 
+fn is_local(address: &Url) -> bool {
+    matches!(
+        address.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]")
+    )
+}
+
 impl Ollama {
     pub fn new(base: &str, model: String) -> Result<Self, AiError> {
         let endpoint = Url::parse(base)
             .and_then(|base| base.join("/api/chat"))
             .map_err(|error| AiError::Protocol(error.to_string()))?;
-        let client = Client::builder()
-            .timeout(TIMEOUT)
-            .build()
-            .map_err(|error| failure(&error))?;
+        let mut client = Client::builder().timeout(TIMEOUT);
+        if is_local(&endpoint) {
+            client = client.no_proxy();
+        }
+        let client = client.build().map_err(|error| failure(&error))?;
         Ok(Self {
             client,
             endpoint,
@@ -161,10 +169,7 @@ impl AiProvider for Ollama {
     }
 
     fn is_remote(&self) -> bool {
-        !matches!(
-            self.endpoint.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]")
-        )
+        !is_local(&self.endpoint)
     }
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {

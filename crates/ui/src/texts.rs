@@ -204,6 +204,9 @@ impl Language {
             JobKind::Draft => self.pick("Generando borrador", "Generating draft"),
             JobKind::Refinement => self.pick("Aplicando cambios", "Applying changes"),
             JobKind::Export => self.pick("Exportando", "Exporting"),
+            JobKind::Preview => {
+                self.pick("Preparando vista previa ligera", "Preparing light preview")
+            }
         }
     }
 

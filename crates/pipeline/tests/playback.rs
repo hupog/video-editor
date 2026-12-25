@@ -4,8 +4,8 @@ mod common;
 
 use common::{flashing_source, ms, request, sized_source};
 use domain::{
-    Animated, AssetCatalog, Clip, ClipId, Content, EditCommand, Placement, PlaybackEngine, Speed,
-    TimeCode, TrackId, TrackKind, apply,
+    Animated, AssetCatalog, Clip, ClipId, Content, EditCommand, LightCopies, Placement,
+    PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, apply,
 };
 use pipeline::Player;
 use render::headless_gpu;
@@ -35,7 +35,11 @@ fn playback_runs_in_real_time_and_stops_at_the_end() {
     let request = request(&source, folder.path().join("unused.mp4"), &cuts);
     let player = Player::default();
     player.attach(headless_gpu().unwrap());
-    player.show(Arc::clone(&request.timeline), request.assets.clone());
+    player.show(
+        Arc::clone(&request.timeline),
+        request.assets.clone(),
+        LightCopies::new(),
+    );
     wait_for(Duration::from_secs(5), || sequence(&player) > 0);
     sleep(Duration::from_millis(700));
 
@@ -66,6 +70,37 @@ fn playback_runs_in_real_time_and_stops_at_the_end() {
         player.state().position == request.timeline.duration()
     });
     wait_for(Duration::from_secs(1), || !player.state().playing);
+}
+
+#[test]
+fn the_picture_comes_from_the_light_copy_when_there_is_one() {
+    let folder = TempDir::new().unwrap();
+    let source = flashing_source(folder.path(), 1);
+    let mut request = request(&source, folder.path().join("unused.mp4"), &[(0, 900)]);
+    let light: LightCopies = request
+        .assets
+        .iter_mut()
+        .map(|(id, asset)| {
+            let copy = std::mem::replace(&mut asset.path, "missing.mp4".into());
+            (*id, copy)
+        })
+        .collect();
+    let player = Player::default();
+    player.attach(headless_gpu().unwrap());
+    player.watch_colors(true);
+    let brightest = || {
+        let sample = player.latest_sample();
+        sample.map_or(0, |sample| {
+            let red = sample.rgba.iter().step_by(4);
+            red.copied().max().unwrap_or(0)
+        })
+    };
+    let show = |light| player.show(Arc::clone(&request.timeline), request.assets.clone(), light);
+    show(LightCopies::new());
+    wait_for(Duration::from_secs(5), || player.latest_sample().is_some());
+    assert!(brightest() < 10);
+    show(light);
+    wait_for(Duration::from_secs(5), || brightest() > 200);
 }
 
 #[test]
@@ -105,7 +140,11 @@ fn three_full_hd_tracks_play_without_losing_frames() {
     request.timeline = Arc::new(apply(&request.timeline, &commands, &catalog).unwrap());
     let player = Player::default();
     player.attach(headless_gpu().unwrap());
-    player.show(Arc::clone(&request.timeline), request.assets.clone());
+    player.show(
+        Arc::clone(&request.timeline),
+        request.assets.clone(),
+        LightCopies::new(),
+    );
     wait_for(Duration::from_secs(10), || sequence(&player) > 0);
     sleep(Duration::from_millis(1500));
 

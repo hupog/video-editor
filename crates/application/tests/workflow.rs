@@ -12,7 +12,7 @@ use contracts::{
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
-    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder,
+    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder, LightCopies,
     MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice,
     PlaybackEngine, PlaybackState, Thumbnail, TimeCode, TimeRange, Timeline, ToolCall, Transcript,
     TranscriptSegment, TranscriptWord, Usage, VideoExporter,
@@ -21,6 +21,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use storage::SqliteRepository;
@@ -31,12 +32,14 @@ use uuid::Uuid;
 struct FakeMedia;
 
 impl MediaProbe for FakeMedia {
-    fn probe(&self, _: &Path) -> Result<MediaInfo, MediaError> {
+    fn probe(&self, path: &Path) -> Result<MediaInfo, MediaError> {
+        let is_large = path.ends_with("large.mp4");
+        let (width, height) = if is_large { (3840, 2160) } else { (1920, 1080) };
         Ok(MediaInfo {
             kind: MediaKind::Video,
             duration: Some(TimeCode::from_millis(60_000)),
-            width: 1920,
-            height: 1080,
+            width,
+            height,
             rotation_degrees: 0,
             frame_rate: None,
             has_audio: true,
@@ -209,10 +212,11 @@ struct Setup {
 }
 
 #[derive(Default)]
-struct FakePlayer(Mutex<Vec<(u32, u32, usize)>>);
+struct FakePlayer(Mutex<Vec<(u32, u32, usize)>>, AtomicUsize);
 
 impl PlaybackEngine for FakePlayer {
-    fn show(&self, timeline: Arc<Timeline>, _: HashMap<AssetId, Asset>) {
+    fn show(&self, timeline: Arc<Timeline>, _: HashMap<AssetId, Asset>, light: LightCopies) {
+        self.1.fetch_add(light.len(), Ordering::Relaxed);
         let canvas = timeline.canvas();
         let shown = (canvas.width, canvas.height, timeline.clips().count());
         self.0.lock().unwrap().push(shown);
@@ -251,6 +255,7 @@ fn core_with(
         faces: Arc::new(FakeMedia),
         player,
         dictation: Arc::new(FakeMedia),
+        light_copies: folder.path().join("light-copies"),
     })
 }
 
@@ -1198,12 +1203,12 @@ async fn adjustments_masks_color_files_and_track_volumes_are_kept() {
     let mut sound = first.tracks.clone();
     sound.retain(|track| track.kind == TrackType::Audio);
     sound[0].gain_db = -6.0;
-    let changes = vec![
+    let commands = vec![
         lut(&usable),
         TimelineCommandDto::SetMask { clip: layer, mask },
         sound[0].command(),
     ];
-    let changed = core.apply(project, 1, changes).await.unwrap();
+    let changed = core.apply(project, 1, commands).await.unwrap();
     let found = clips(&changed, TrackType::Video)
         .into_iter()
         .find(|clip| clip.id == layer)
@@ -1214,4 +1219,56 @@ async fn adjustments_masks_color_files_and_track_volumes_are_kept() {
     assert!((louder.unwrap().gain_db + 6.0).abs() < f32::EPSILON);
     let undone = core.undo(project).await.unwrap();
     assert_eq!(undone.tracks, first.tracks);
+}
+
+#[derive(Default)]
+struct Writer(Mutex<Vec<(u32, u32, usize)>>);
+
+impl VideoExporter for Writer {
+    fn export(
+        &self,
+        request: &ExportRequest,
+        _: &CancelFlag,
+        _: &dyn Fn(f32),
+    ) -> Result<(), MediaError> {
+        let canvas = request.timeline.canvas();
+        let written = (
+            canvas.width,
+            canvas.height,
+            request.timeline.clips().count(),
+        );
+        self.0.lock().unwrap().push(written);
+        std::fs::write(&request.output, b"light").unwrap();
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn only_large_videos_get_one_light_copy_for_the_preview() {
+    let Setup {
+        project, folder, ..
+    } = setup(Script::new(false, Vec::new())).await;
+    let (player, writer) = (Arc::new(FakePlayer::default()), Arc::new(Writer::default()));
+    let script = Script::new(false, Vec::new());
+    let core = core_with(&folder, script, Some(player.clone()), writer.clone());
+    let usual = core.assets(project).await.unwrap()[0].id;
+    assert_eq!(core.prepare_preview(project, usual).await.unwrap(), None);
+
+    let source = folder.path().join("large.mp4");
+    std::fs::write(&source, b"large media").unwrap();
+    let path = source.to_string_lossy().into_owned();
+    let job = core.import(project, vec![path]).await.unwrap();
+    finish(&core, job).await;
+    let assets = core.assets(project).await.unwrap();
+    let large = assets.iter().find(|asset| asset.id != usual).unwrap().id;
+    core.open(project).unwrap();
+    assert_eq!(player.1.load(Ordering::Relaxed), 0);
+    let job = core.prepare_preview(project, large).await.unwrap().unwrap();
+    assert!(matches!(
+        finish(&core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    assert_eq!(*writer.0.lock().unwrap(), [(1280, 720, 1)]);
+    assert_eq!(player.1.load(Ordering::Relaxed), 1);
+    assert_eq!(core.prepare_preview(project, large).await.unwrap(), None);
 }

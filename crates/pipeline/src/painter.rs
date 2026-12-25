@@ -5,7 +5,7 @@ use render::{
     RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, layers_at,
 };
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use video_surface::{GpuHandle, SurfaceFrame};
@@ -24,6 +24,7 @@ pub(crate) fn graphics(error: RenderError) -> MediaError {
 
 struct Opened {
     asset: AssetId,
+    path: PathBuf,
     reader: VideoReader,
 }
 
@@ -112,7 +113,15 @@ impl Painter {
             let (clip, sender) = (layer.clip, self.ready.clone());
             std::thread::spawn(move || {
                 if let Some(reader) = opened(&path, still, start)
-                    && sender.send((clip, Opened { asset: id, reader })).is_err()
+                    && let prepared = (
+                        clip,
+                        Opened {
+                            asset: id,
+                            path,
+                            reader,
+                        },
+                    )
+                    && sender.send(prepared).is_err()
                 {
                     tracing::debug!("a prepared clip was no longer needed");
                 }
@@ -200,7 +209,7 @@ impl Painter {
         if self
             .readers
             .get(&clip)
-            .is_some_and(|opened| opened.asset != asset.id)
+            .is_some_and(|opened| opened.asset != asset.id || opened.path != asset.path)
         {
             self.readers.remove(&clip);
         }
@@ -208,6 +217,7 @@ impl Painter {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => entry.insert(Opened {
                 asset: asset.id,
+                path: asset.path.clone(),
                 reader: VideoReader::open(&asset.path)?,
             }),
         };

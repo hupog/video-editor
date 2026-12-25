@@ -163,8 +163,10 @@ pub trait Dictation: Send + Sync {
     fn cancel(&self);
 }
 
+pub type LightCopies = HashMap<AssetId, PathBuf>;
+
 pub trait PlaybackEngine: Send + Sync {
-    fn show(&self, timeline: Arc<Timeline>, assets: HashMap<AssetId, Asset>);
+    fn show(&self, timeline: Arc<Timeline>, assets: HashMap<AssetId, Asset>, light: LightCopies);
     fn play(&self);
     fn pause(&self);
     fn seek(&self, to: TimeCode);

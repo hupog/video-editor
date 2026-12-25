@@ -317,7 +317,10 @@ fn first_track(timeline: &Timeline, kind: TrackKind) -> Option<TrackId> {
         .map(|track| track.id)
 }
 
-pub(crate) fn source_timeline(asset: &Asset) -> Result<Timeline> {
+pub(crate) const FULL_VIEW: u32 = 1920;
+pub(crate) const LIGHT_VIEW: u32 = 1280;
+
+pub(crate) fn source_timeline(asset: &Asset, largest: u32) -> Result<Timeline> {
     let vertical = Canvas::VERTICAL;
     let quarter = asset.info.rotation_degrees.rem_euclid(180) != 0;
     let (width, height) = if quarter {
@@ -326,7 +329,7 @@ pub(crate) fn source_timeline(asset: &Asset) -> Result<Timeline> {
         (asset.info.width, asset.info.height)
     };
     let longest = u64::from(width.max(height).max(1));
-    let limit = u64::from(vertical.height).min(longest);
+    let limit = u64::from(largest).min(longest);
     let scaled = |side: u32| {
         let side = u64::from(side) * limit / longest;
         u32::try_from(side / 2 * 2).unwrap_or(2).max(2)

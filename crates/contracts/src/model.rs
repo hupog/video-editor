@@ -675,6 +675,7 @@ pub enum JobKind {
     Draft,
     Refinement,
     Export,
+    Preview,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -682,6 +683,7 @@ pub enum JobKind {
 pub enum JobOutcome {
     AssetsImported { assets: Vec<Uuid> },
     AssetAnalyzed { asset: Uuid },
+    PreviewPrepared { asset: Uuid },
     TimelineEdited { revision: u64, summary: String },
     Exported { paths: Vec<String> },
 }

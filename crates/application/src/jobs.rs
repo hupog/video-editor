@@ -15,6 +15,7 @@ use uuid::Uuid;
 pub(crate) enum Lane {
     Heavy,
     Network,
+    Preview,
 }
 
 struct Job {
@@ -47,6 +48,7 @@ pub(crate) struct Jobs {
     entries: Mutex<HashMap<JobId, Job>>,
     heavy: Arc<Semaphore>,
     network: Arc<Semaphore>,
+    preview: Arc<Semaphore>,
     events: Arc<Events>,
 }
 
@@ -56,6 +58,7 @@ impl Jobs {
             entries: Mutex::default(),
             heavy: Arc::new(Semaphore::new(1)),
             network: Arc::new(Semaphore::new(4)),
+            preview: Arc::new(Semaphore::new(1)),
             events,
         }
     }
@@ -85,6 +88,7 @@ impl Jobs {
         let lane = match lane {
             Lane::Heavy => Arc::clone(&self.heavy),
             Lane::Network => Arc::clone(&self.network),
+            Lane::Preview => Arc::clone(&self.preview),
         };
         let events = Arc::clone(&self.events);
         let handle = JobHandle {
