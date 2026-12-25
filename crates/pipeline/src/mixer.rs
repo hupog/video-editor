@@ -1,6 +1,7 @@
 use audio::{Ducking, Heard, clean_voice, frames, heard_clips, limit, mix_clip};
 use domain::{
-    Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
+    Asset, AssetId, CancelFlag, Content, MediaError, Sequence, SequenceId, TimeCode, TimeRange,
+    Timeline, Track,
 };
 use media_io::{AudioFormat, read_audio};
 use std::collections::HashMap;
@@ -72,6 +73,7 @@ impl Mixer {
             cancel,
             decoded: &self.decoded,
             used: Vec::new(),
+            mixed: HashMap::new(),
         };
         let mut output = mixing.layered(timeline.tracks(), timeline.duration(), false)?;
         self.decoded = mixing.used;
@@ -87,6 +89,7 @@ struct Mixing<'a> {
     cancel: &'a CancelFlag,
     decoded: &'a [Piece],
     used: Vec<Piece>,
+    mixed: HashMap<(SequenceId, bool), Arc<Vec<[f32; 2]>>>,
 }
 
 impl<'a> Mixing<'a> {
@@ -145,11 +148,17 @@ impl<'a> Mixing<'a> {
         range: TimeRange,
         clean: bool,
     ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let mut samples = self.layered(sequence.tracks(), sequence.duration(), clean)?;
-        let wanted = frames(range.end());
-        samples.truncate(wanted);
-        samples.extend(silence(wanted - samples.len())?);
-        samples.drain(..frames(range.start()));
+        let key = (sequence.id(), clean);
+        let known = self.mixed.get(&key).cloned();
+        let whole = if let Some(known) = known {
+            known
+        } else {
+            let mixed = self.layered(sequence.tracks(), sequence.duration(), clean)?;
+            Arc::clone(self.mixed.entry(key).insert_entry(Arc::new(mixed)).get())
+        };
+        let (start, end) = (frames(range.start()), frames(range.end()));
+        let mut samples = whole[start.min(whole.len())..end.min(whole.len())].to_vec();
+        samples.extend(silence(end - start - samples.len())?);
         Ok(samples)
     }
 
