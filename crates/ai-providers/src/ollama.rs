@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use domain::{AiError, AiProvider, AssistantTurn, ChatMessage, ChatRequest, ToolCall, Usage};
+use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -77,7 +78,7 @@ impl Ollama {
         let endpoint = Url::parse(base)
             .and_then(|base| base.join("/api/chat"))
             .map_err(|error| AiError::Protocol(error.to_string()))?;
-        let mut client = Client::builder().timeout(TIMEOUT);
+        let mut client = Client::builder().timeout(TIMEOUT).redirect(Policy::none());
         if is_local(&endpoint) {
             client = client.no_proxy();
         }
@@ -219,5 +220,47 @@ impl AiProvider for Ollama {
                 output_tokens: reply.eval_count,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    fn answer(head: String, body: &'static str) -> (String, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let length = body.len();
+            write!(
+                stream,
+                "HTTP/1.1 {head}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        (address, served)
+    }
+
+    #[tokio::test]
+    async fn the_material_is_never_forwarded_to_another_address() {
+        let (elsewhere, reached) = answer("200 OK".into(), r#"{"message":{"content":""}}"#);
+        let (local, _) = answer(
+            format!("307 Temporary Redirect\r\nlocation: {elsewhere}/api/chat"),
+            "",
+        );
+        let provider = Ollama::new(&local, "model".into()).unwrap();
+        assert!(!provider.is_remote());
+        let request = ChatRequest {
+            system: String::new(),
+            tools: Vec::new(),
+            messages: vec![ChatMessage::User("private transcript".into())],
+        };
+        assert!(provider.converse(&request).await.is_err());
+        assert!(!reached.is_finished());
     }
 }
