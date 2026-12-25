@@ -648,18 +648,18 @@ impl Editor {
         self.notice = Some(language.error(error));
     }
 
-    fn inspecting(&mut self, message: Message, language: Language) -> Task<Message> {
+    fn inspecting(&mut self, message: &Message, language: Language) -> Task<Message> {
         match message {
             Message::Adjusting(property, value) => {
                 if let Some(inspected) = &mut self.inspected {
-                    inspected.set(property, value);
+                    inspected.set(*property, *value);
                 }
             }
             Message::Adjusted(property) => {
                 let command = self
                     .inspected
                     .as_ref()
-                    .and_then(|inspected| inspected.command(property, self.playhead));
+                    .and_then(|inspected| inspected.command(*property, self.playhead));
                 if let Some(command) = command {
                     return self.apply(vec![command]);
                 }
@@ -669,13 +669,13 @@ impl Editor {
                 let commands = self
                     .inspected
                     .as_ref()
-                    .map(|inspected| inspected.curves(curve, self.playhead));
+                    .map(|inspected| inspected.curves(*curve, self.playhead));
                 return commands.map_or_else(Task::none, |commands| self.apply(commands));
             }
             Message::FollowFace(clip) => {
                 let searching = language.pick("Buscando la cara…", "Looking for the face…");
                 self.notice = Some(searching.into());
-                return self.change(Change::FollowFace(clip));
+                return self.change(Change::FollowFace(*clip));
             }
             Message::SaveBrand => {
                 let Some(style) = self.inspected.as_ref().map(Inspected::text_style) else {
@@ -694,7 +694,7 @@ impl Editor {
                 );
                 self.notice = Some(saved.into());
             }
-            Message::JumpedTo(at) => self.seek_program(at),
+            Message::JumpedTo(at) => self.seek_program(*at),
             _ => {}
         }
         Task::none()
@@ -741,7 +741,7 @@ impl Editor {
             | Message::FollowFace(_)
             | Message::SaveBrand
             | Message::BrandSaved(Ok(()))
-            | Message::JumpedTo(_) => return self.inspecting(message, language),
+            | Message::JumpedTo(_) => return self.inspecting(&message, language),
             Message::TextTyped(value) => {
                 if let Some(inspected) = &mut self.inspected {
                     inspected.text = Some(value);

@@ -1,23 +1,17 @@
 name: macOS
 
 on:
-  push:
-    branches: [development]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: macos-${{ github.ref }}
-  cancel-in-progress: false
 
 env:
   MACOSX_DEPLOYMENT_TARGET: '13.0'
 
 jobs:
   macos:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[mac]')
     runs-on: macos-15
     timeout-minutes: 90
     defaults:
@@ -50,6 +44,11 @@ jobs:
           export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
           export DYLD_LIBRARY_PATH="$FFMPEG_DIR/lib"
           cargo test --locked --release -p pipeline -p render -p ui 2>&1 | tee "$RUNNER_TEMP/pictures.log" || tools/explain.sh "$RUNNER_TEMP/pictures.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos
+          path: ${{ runner.temp }}/video-editor-v*
+          retention-days: 7
       - name: Explain the failure
         if: failure()
         run: tools/explain.sh "$RUNNER_TEMP/build.log"

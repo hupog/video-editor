@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
@@ -21,6 +21,8 @@ jobs:
   windows:
     if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
     runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     timeout-minutes: 120
     defaults:
       run:
@@ -116,10 +118,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'The installed program does not start' }
           foreach ($file in "$name.zip", "$name-setup.exe") { (Get-FileHash $file -Algorithm SHA256).Hash.ToLower() + "  $file" | Set-Content "$file.sha256" }
           "name=$name" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: windows
+          path: |
+            video-editor-v*.exe
+            video-editor-v*.zip
+            video-editor-v*.sha256
+          retention-days: 7
+
+  macos:
+    if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[build]')
+    uses: ./.github/workflows/macos.yml
+
+  publish:
+    needs: [windows, macos]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.windows.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          merge-multiple: true
+          path: files
       - name: Create the tag and the release
-        if: github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.version.outputs.tag }}
-          NAME: ${{ steps.package.outputs.name }}
-        run: gh release create "$TAG" "$NAME-setup.exe" "$NAME-setup.exe.sha256" "$NAME.zip" "$NAME.zip.sha256" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.windows.outputs.tag }}
+        run: gh release create "$TAG" files/* --target "$GITHUB_SHA" --title "$TAG" --generate-notes

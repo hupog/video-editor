@@ -26,4 +26,5 @@ codesign --verify --deep --strict "$app"
 disk="$output/video-editor-v$version-macos-arm64.dmg"
 rm -f "$disk"
 hdiutil create -quiet -volname 'Video Editor' -srcfolder "$app" -format UDZO "$disk"
+(cd "$output" && shasum -a 256 "$(basename "$disk")" > "$(basename "$disk").sha256")
 printf '%s\n' "$disk"
