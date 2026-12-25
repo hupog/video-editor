@@ -28,7 +28,7 @@ pub use ports::{
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
-    Project, StoredProject,
+    Project, StoredProject, VoiceScript,
 };
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{

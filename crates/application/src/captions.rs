@@ -40,6 +40,10 @@ pub(crate) fn for_segment(
             _ => groups.push(vec![entry]),
         }
     }
+    groups.retain(|group| {
+        let mut words = group.iter();
+        words.any(|(word, _)| word.contains(char::is_alphanumeric))
+    });
     let mut result: Vec<Clip> = Vec::new();
     let mut previous_end = TimeCode::ZERO;
     for group in groups {

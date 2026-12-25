@@ -5,8 +5,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService,
-    JobState, MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService, WebMediaService,
+    JobState, LanguageDto, MediaLibraryService, ProjectService, ServiceError, SettingsService,
+    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService, VoiceService,
+    WebMediaService,
 };
 use futures_util::StreamExt;
 use std::io::Write;
@@ -24,6 +25,7 @@ pub trait Services:
     + JobService
     + SettingsService
     + WebMediaService
+    + VoiceService
 {
 }
 
@@ -37,6 +39,7 @@ impl<T> Services for T where
         + JobService
         + SettingsService
         + WebMediaService
+        + VoiceService
 {
 }
 
@@ -63,6 +66,12 @@ pub struct Cli {
 pub struct Brief {
     #[arg(long, help = "Qué vídeo quieres")]
     pub brief: String,
+    #[command(flatten)]
+    pub limits: Limits,
+}
+
+#[derive(Clone, Copy, Debug, Args)]
+pub struct Limits {
     #[arg(long, default_value_t = 20, help = "Duración mínima en segundos")]
     pub min: u32,
     #[arg(long, default_value_t = 40, help = "Duración máxima en segundos")]
@@ -73,8 +82,8 @@ impl From<Brief> for BriefDto {
     fn from(brief: Brief) -> Self {
         Self {
             text: brief.brief,
-            min_seconds: brief.min,
-            max_seconds: brief.max,
+            min_seconds: brief.limits.min,
+            max_seconds: brief.limits.max,
         }
     }
 }
@@ -165,6 +174,21 @@ pub enum Command {
     },
     #[command(about = "Pide un cambio sobre el montaje actual")]
     Refine { project: Uuid, request: String },
+    #[command(about = "Escribe con IA el guion de una voz en off y el prompt para tu IA de voz")]
+    Script {
+        project: Uuid,
+        #[arg(help = "Qué vídeo quieres")]
+        text: String,
+        #[command(flatten)]
+        limits: Limits,
+    },
+    #[command(about = "Añade una voz grabada, con subtítulos, y baja el resto del sonido")]
+    Voice {
+        project: Uuid,
+        file: String,
+        #[arg(long, default_value_t = 0, help = "Punto del timeline en milisegundos")]
+        at: i64,
+    },
     #[command(about = "Muestra el timeline")]
     Show { project: Uuid },
     #[command(about = "Corta un clip en un punto, en milisegundos del timeline")]
@@ -255,27 +279,29 @@ pub async fn run<S: Services>(
             show(&*services.snapshot(project).await?, out)?;
         }
         Command::Preview { project, brief } => {
-            let text = services
-                .preview_outbound(
-                    project,
-                    AiRequestDto::Draft {
-                        brief: brief.into(),
-                    },
-                )
-                .await?;
-            writeln!(out, "{text}")?;
+            let brief = brief.into();
+            let request = AiRequestDto::Draft { brief };
+            writeln!(
+                out,
+                "{}",
+                services.preview_outbound(project, request).await?
+            )?;
         }
         Command::Refine { project, request } => {
             let job = services.refine(project, request).await?;
             finish(services, job, "Cambio", out).await?;
             show(&*services.snapshot(project).await?, out)?;
         }
+        Command::Script {
+            project,
+            text,
+            limits,
+        } => script(services, project, text, limits, out).await?,
+        Command::Voice { project, file, at } => voice(services, project, file, at, out).await?,
         Command::Show { project } => show(&*services.snapshot(project).await?, out)?,
         Command::Split { project, clip, at } => {
-            let command = TimelineCommandDto::Split {
-                clip,
-                at_ticks: at.saturating_mul(TICKS_PER_SECOND / 1000),
-            };
+            let at_ticks = ticks(at);
+            let command = TimelineCommandDto::Split { clip, at_ticks };
             edit(services, project, command, out).await?;
         }
         Command::Remove { project, clips } => {
@@ -401,6 +427,44 @@ async fn ai<S: Services>(
     Ok(services.save_ai_settings(settings).await?)
 }
 
+async fn script<S: Services>(
+    services: &S,
+    project: Uuid,
+    brief: String,
+    limits: Limits,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let brief = Brief { brief, limits };
+    let job = services.write_script(project, brief.into()).await?;
+    if let JobOutcome::ScriptWritten { voice } = finish(services, job, "Guion", out).await? {
+        let prompt = voice.prompt(LanguageDto::Spanish);
+        writeln!(
+            out,
+            "\n{}\n\nPrompt para tu IA de voz:\n\n{prompt}",
+            voice.script
+        )?;
+    }
+    Ok(())
+}
+
+async fn voice<S: Services>(
+    services: &S,
+    project: Uuid,
+    file: String,
+    at: i64,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let job = services.attach_voice(project, file, ticks(at)).await?;
+    if let JobOutcome::VoiceAttached {
+        without_captions: Some(reason),
+        ..
+    } = finish(services, job, "Voz", out).await?
+    {
+        writeln!(out, "Sin subtítulos: {}", messages::explain(&reason))?;
+    }
+    show(&*services.snapshot(project).await?, out)
+}
+
 async fn make<S: Services>(
     services: &S,
     name: String,
@@ -519,6 +583,10 @@ async fn transcript<S: Services>(
         }
     }
     Ok(())
+}
+
+const fn ticks(millis: i64) -> i64 {
+    millis.saturating_mul(TICKS_PER_SECOND / 1000)
 }
 
 fn clock(ticks: i64) -> String {

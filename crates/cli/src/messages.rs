@@ -28,7 +28,7 @@ pub(crate) fn explain(error: &ServiceError) -> String {
         }
         ServiceError::Unauthorized => "el proveedor de IA ha rechazado las credenciales".into(),
         ServiceError::AssistantFailed { reason } => {
-            format!("la IA no ha logrado un montaje válido: {reason}")
+            format!("la IA no ha logrado un resultado válido: {reason}")
         }
         ServiceError::Internal { diagnostic_id } => {
             format!("error interno; búscalo en el registro con {diagnostic_id}")

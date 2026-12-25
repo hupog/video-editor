@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[path = "workflow/voice.rs"]
+mod voice;
 #[path = "workflow/web.rs"]
 mod web;
 
@@ -39,6 +41,18 @@ impl MediaProbe for FakeMedia {
         if path.to_string_lossy().ends_with("broken.webm") {
             return Err(MediaError::Unsupported("broken".into()));
         }
+        if path.extension().is_some_and(|extension| extension == "wav") {
+            return Ok(MediaInfo {
+                kind: MediaKind::Audio,
+                duration: Some(TimeCode::from_millis(3000)),
+                width: 0,
+                height: 0,
+                rotation_degrees: 0,
+                frame_rate: None,
+                has_audio: true,
+                is_hdr: false,
+            });
+        }
         let is_large = path.ends_with("large.mp4");
         let (width, height) = if is_large { (3840, 2160) } else { (1920, 1080) };
         Ok(MediaInfo {
@@ -57,12 +71,20 @@ impl MediaProbe for FakeMedia {
 impl MediaAnalyzer for FakeMedia {
     fn analyze(
         &self,
-        _: &Asset,
+        asset: &Asset,
         _: &CancelFlag,
         progress: &dyn Fn(f32),
     ) -> Result<Analysis, MediaError> {
         progress(0.5);
+        if asset.path.ends_with("unheard.wav") {
+            return Err(MediaError::NoSpeechModel);
+        }
         let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(5000)).unwrap();
+        let word = if asset.path.ends_with("hum.wav") {
+            "."
+        } else {
+            "Hola"
+        };
         Ok(Analysis {
             transcript: Transcript {
                 language: "es".into(),
@@ -70,7 +92,7 @@ impl MediaAnalyzer for FakeMedia {
                     text: "Hola a todos".into(),
                     range,
                     words: vec![TranscriptWord {
-                        text: "Hola".into(),
+                        text: word.into(),
                         range,
                     }],
                 }],

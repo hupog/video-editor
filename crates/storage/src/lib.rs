@@ -1,7 +1,7 @@
 use domain::{
     AiChoices, Analysis, Asset, AssetId, Credit, Delta, DraftRecord, EditorialProfile,
     HistoryChange, Origin, Preference, Project, ProjectId, ProjectRepository, Revision,
-    SettingsRepository, StorageError, StoredProject, TextStyle, Timeline,
+    SettingsRepository, StorageError, StoredProject, TextStyle, Timeline, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -202,6 +202,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_credit(&self, content_hash: &str, credit: &Credit) -> Result<()> {
         self.write_setting(&format!("credit/{content_hash}"), credit)
+    }
+
+    fn voice_script(&self, project: ProjectId) -> Result<Option<VoiceScript>> {
+        self.read_setting(&format!("voice_script/{project}"))
+    }
+
+    fn save_voice_script(&self, project: ProjectId, script: &VoiceScript) -> Result<()> {
+        self.write_setting(&format!("voice_script/{project}"), script)
     }
 }
 

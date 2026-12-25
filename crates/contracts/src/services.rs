@@ -6,6 +6,7 @@ use crate::model::{
     PreferenceDto, ProjectSummary, SetupDto, TextStyleDto, ThumbnailDto, TimelineCommandDto,
     TimelineDto,
 };
+use crate::voice::VoiceScriptDto;
 use async_trait::async_trait;
 use futures_core::Stream;
 use std::pin::Pin;
@@ -48,6 +49,7 @@ pub trait AnalysisService: Send + Sync {
 pub trait AiEditService: Send + Sync {
     async fn generate_draft(&self, project: Uuid, brief: BriefDto) -> Result<JobId>;
     async fn refine(&self, project: Uuid, request: String) -> Result<JobId>;
+    async fn write_script(&self, project: Uuid, brief: BriefDto) -> Result<JobId>;
     async fn preview_outbound(&self, project: Uuid, request: AiRequestDto) -> Result<String>;
 }
 
@@ -114,4 +116,11 @@ pub trait DictationService: Send + Sync {
     async fn start_dictation(&self) -> Result<()>;
     async fn finish_dictation(&self) -> Result<String>;
     async fn cancel_dictation(&self);
+}
+
+#[async_trait]
+pub trait VoiceService: Send + Sync {
+    async fn voice_script(&self, project: Uuid) -> Result<VoiceScriptDto>;
+    async fn save_voice_script(&self, project: Uuid, script: VoiceScriptDto) -> Result<()>;
+    async fn attach_voice(&self, project: Uuid, path: String, at_ticks: i64) -> Result<JobId>;
 }

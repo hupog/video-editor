@@ -188,7 +188,7 @@ fn color(text: &str) -> Result<[u8; 3], String> {
     }
 }
 
-fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
+pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     let mut input_schema = schema_for!(T).to_value();
     if let Some(object) = input_schema.as_object_mut() {
         object.remove("$schema");

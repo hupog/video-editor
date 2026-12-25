@@ -48,6 +48,13 @@ pub struct Brief {
     pub duration: TimeRange,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceScript {
+    pub script: String,
+    #[serde(default)]
+    pub directions: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct StoredProject {
     pub project: Project,

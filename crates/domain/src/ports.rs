@@ -4,7 +4,7 @@ use crate::ids::{AssetId, ProjectId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{
     AiChoices, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice, Project,
-    StoredProject,
+    StoredProject, VoiceScript,
 };
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
@@ -57,6 +57,12 @@ pub trait SettingsRepository: Send + Sync {
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>, StorageError>;
     fn save_credit(&self, content_hash: &str, credit: &Credit) -> Result<(), StorageError>;
+    fn voice_script(&self, project: ProjectId) -> Result<Option<VoiceScript>, StorageError>;
+    fn save_voice_script(
+        &self,
+        project: ProjectId,
+        script: &VoiceScript,
+    ) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {

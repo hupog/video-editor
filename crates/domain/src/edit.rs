@@ -765,6 +765,10 @@ fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditEr
     Ok(right)
 }
 
+fn is_worth_keeping(piece: &Clip) -> bool {
+    !matches!(&piece.content, Content::Caption { words, .. } if words.is_empty())
+}
+
 fn carve(
     track: &mut Track,
     start: TimeCode,
@@ -783,13 +787,13 @@ fn carve(
             if clip.start < start {
                 divided.extend(clip.link.zip(right.link));
             }
-            kept.push(right);
+            kept.extend(Some(right).filter(is_worth_keeping));
         }
         if clip.start < start {
             let overrun = clip.end().min(end) - start;
             clip.trim_end(-overrun);
             clip.sound.fade_out = TimeCode::ZERO;
-            kept.push(clip);
+            kept.extend(Some(clip).filter(is_worth_keeping));
         }
     }
     track.clips = kept;

@@ -2,6 +2,7 @@ mod error;
 mod events;
 mod model;
 mod services;
+mod voice;
 mod web;
 
 pub use error::{Result, ServiceError, SetupError};
@@ -10,8 +11,9 @@ pub use model::*;
 pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
-    SetupService, TimelineService,
+    SetupService, TimelineService, VoiceService,
 };
+pub use voice::VoiceScriptDto;
 pub use web::{
     CreditDto, LicenseTermsDto, WebItemDto, WebKindDto, WebMediaService, WebPageDto, WebQueryDto,
     WebSourceDto,

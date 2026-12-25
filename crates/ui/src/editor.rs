@@ -9,6 +9,7 @@ use crate::source::{Mark, Source};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, seconds};
+use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, CreditDto, Curve,
@@ -103,6 +104,7 @@ pub(crate) enum Message {
     Copied(Afterwards, Result<String>),
     TimelineScrolled(f32),
     Web(web::Event),
+    Voice(voice::Message),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -232,6 +234,7 @@ pub(crate) struct Editor {
     exporting: Option<Exporting>,
     web: web::Search,
     duty: Option<&'static str>,
+    voice: Voice,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -358,11 +361,13 @@ impl Editor {
             exporting: None,
             web: web::Search::default(),
             duty: None,
+            voice: Voice::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
-        let task = Task::batch([load, editor.load_assets()]);
+        let voice = Voice::load(&editor.services, id).map(Message::Voice);
+        let task = Task::batch([load, editor.load_assets(), voice]);
         (editor, task)
     }
 
@@ -830,6 +835,7 @@ impl Editor {
             Message::Transport(transport) => return self.transport(transport),
             Message::NoticeClosed => self.notice = None,
             Message::Web(event) => return self.web_event(event, language),
+            Message::Voice(message) => return self.voice_changed(message, language),
             other => return self.work(other, language),
         }
         Task::none()
@@ -918,13 +924,69 @@ impl Editor {
 
     pub(crate) fn stop_listening(&mut self) -> Task<Message> {
         self.surface.watch_colors(false);
+        let saved = self
+            .voice
+            .flush(&self.services, self.project.id)
+            .map(Message::Voice);
         if self.dictating.take().is_none() {
-            return Task::none();
+            return saved;
         }
         let services = Arc::clone(&self.services);
-        Task::perform(async move { services.cancel_dictation().await }, |()| {
+        let quiet = Task::perform(async move { services.cancel_dictation().await }, |()| {
             Message::Ignored
-        })
+        });
+        Task::batch([saved, quiet])
+    }
+
+    fn voice_changed(&mut self, message: voice::Message, language: Language) -> Task<Message> {
+        let project = self.project.id;
+        match message {
+            voice::Message::Loaded(Ok(script)) => self.voice.show(&script),
+            voice::Message::Loaded(Err(error)) => self.fail(&error, language),
+            voice::Message::Write => {
+                let brief = self.brief();
+                return self.ask(AiRequestDto::Script { brief });
+            }
+            voice::Message::Edited(action) => {
+                self.voice.edit(action);
+                return self.voice.save(&self.services, project).map(Message::Voice);
+            }
+            voice::Message::Saved(result) => {
+                if let Err(error) = result {
+                    self.fail(&error, language);
+                }
+                return self
+                    .voice
+                    .saved(&self.services, project)
+                    .map(Message::Voice);
+            }
+            voice::Message::CopyScript => {
+                self.notice = Some(language.pick("Guion copiado.", "Script copied.").into());
+                return iced::clipboard::write(self.voice.written().script);
+            }
+            voice::Message::CopyPrompt => {
+                let copied = language.pick(
+                    "Prompt copiado. Pégalo en tu IA de voz.",
+                    "Prompt copied. Paste it into your voice AI.",
+                );
+                self.notice = Some(copied.into());
+                return iced::clipboard::write(self.voice.written().prompt(language.into()));
+            }
+            voice::Message::ChooseFile => {
+                return Task::perform(voice::choose_file(), voice::Message::FileChosen)
+                    .map(Message::Voice);
+            }
+            voice::Message::FileChosen(None) => {}
+            voice::Message::FileChosen(Some(path)) => {
+                let (services, at) = (Arc::clone(&self.services), self.playhead);
+                let path = path.to_string_lossy().into_owned();
+                return Task::perform(
+                    async move { services.attach_voice(project, path, at).await },
+                    Message::JobStarted,
+                );
+            }
+        }
+        Task::none()
     }
 
     fn microphone(&self, target: Prompt, language: Language) -> Element<'_, Message> {
@@ -1171,6 +1233,7 @@ impl Editor {
                 match request {
                     AiRequestDto::Draft { brief } => services.generate_draft(id, brief).await,
                     AiRequestDto::Change { request } => services.refine(id, request).await,
+                    AiRequestDto::Script { brief } => services.write_script(id, brief).await,
                 }
             },
             Message::JobStarted,
@@ -1215,6 +1278,16 @@ impl Editor {
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);
                 self.reload()
+            }
+            JobOutcome::ScriptWritten { voice } => {
+                self.voice.show(&voice);
+                Task::none()
+            }
+            JobOutcome::VoiceAttached {
+                without_captions, ..
+            } => {
+                self.notice = Some(voice::attached(without_captions.as_ref(), language));
+                Task::batch([self.load_assets(), self.reload()])
             }
             JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
@@ -1926,9 +1999,12 @@ impl Editor {
             .fold(Column::new().spacing(8), |list, reply| {
                 list.push(text(reply).size(12).style(style::muted))
             });
-        content
-            .push(scrollable(replies).height(Fill))
-            .padding(12)
+        if !self.replies.is_empty() {
+            content = content.push(container(scrollable(replies).width(Fill)).max_height(140));
+        }
+        let voice = self.voice.view(!self.brief.trim().is_empty(), language);
+        scrollable(content.push(voice.map(Message::Voice)).padding(12))
+            .height(Fill)
             .into()
     }
 
