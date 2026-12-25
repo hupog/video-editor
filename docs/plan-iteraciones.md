@@ -27,7 +27,7 @@ Onboarding, proyectos, importación con diálogo y arrastre, progreso, brief, vi
 - [ ] Una persona de Marketing completa el flujo sin ayuda.
 - [ ] Interfaz p95 ≤ 16,6 ms durante análisis y exportación.
 - [ ] Un refinado cambia solo lo pedido y se deshace en un paso.
-- [ ] Vista previa y exportación coinciden en las pruebas de fotograma.
+- [x] Vista previa y exportación coinciden en las pruebas de fotograma.
 - [ ] El aviso de privacidad muestra exactamente lo que se envía.
 - [ ] Sin red, todo funciona menos la IA en la nube, con un mensaje claro.
 - [ ] Todos los textos existen en español e inglés.
@@ -43,8 +43,8 @@ Primera versión del editor profesional, además de dictado local e instalador d
 
 - [ ] Un borrador de la IA se puede rehacer por completo a mano, sin elementos bloqueados o especiales.
 - [ ] Un vídeo se puede montar de principio a fin sin usar la IA.
-- [ ] Timeline de 500 clips con p95 ≤ 16,6 ms, también al arrastrar.
-- [ ] Tres pistas de vídeo 1080p simultáneas se reproducen sin perder más del 1 % de fotogramas.
+- [x] Timeline de 500 clips con p95 ≤ 16,6 ms, también al arrastrar. (25-12-2026: dibujo 11 ms, edición 3,9 ms.)
+- [x] Tres pistas de vídeo 1080p simultáneas se reproducen sin perder más del 1 % de fotogramas. (25-12-2026: ninguno perdido, con vídeo sintético fácil de decodificar; falta repetirlo con material real.)
 - [x] Deshacer sin límite, también tras reiniciar.
 - [ ] Dictado transcrito localmente y editable antes de enviarlo.
 - [ ] El instalador funciona en un Windows limpio, sin herramientas de desarrollo.

@@ -238,7 +238,10 @@ impl Language {
                 )
                 .into(),
             ServiceError::Timeout => self
-                .pick("Ha tardado demasiado.", "It took too long.")
+                .pick(
+                    "La IA no ha contestado a tiempo. Comprueba tu conexión a internet; el resto del editor funciona.",
+                    "The assistant did not answer in time. Check your internet connection; the rest of the editor works.",
+                )
                 .into(),
             ServiceError::VersionMismatch { .. } => self
                 .pick("Versión no compatible.", "Incompatible version.")
