@@ -12,6 +12,11 @@ use domain::{MediaError, TICKS_PER_SECOND, TimeCode};
 use ffmpeg_next as ffmpeg;
 use std::path::Path;
 
+const SELF_CONTAINED: &str = "mov,matroska,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,flv,asf,mxf,dv,\
+    mp3,wav,aac,ac3,eac3,flac,ogg,aiff,caf,w64,wv,amr,\
+    gif,gif_pipe,apng,image2,png_pipe,jpeg_pipe,webp_anim,webp_pipe,bmp_pipe,tiff_pipe,ppm_pipe,\
+    jpegxl_anim,jpegxl_pipe";
+
 fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
     move |error| MediaError::Failed {
         context: context.into(),
@@ -21,8 +26,13 @@ fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
 
 fn open(path: &Path) -> Result<ffmpeg::format::context::Input, MediaError> {
     ffmpeg::init().map_err(failed("start the media library"))?;
-    ffmpeg::format::input(path).map_err(|error| match error {
-        ffmpeg::Error::InvalidData => MediaError::Unsupported(path.display().to_string()),
+    let mut options = ffmpeg::Dictionary::new();
+    options.set("format_whitelist", SELF_CONTAINED);
+    ffmpeg::format::input_with_dictionary(path, options).map_err(|error| match error {
+        ffmpeg::Error::InvalidData
+        | ffmpeg::Error::Other {
+            errno: ffmpeg::error::EINVAL,
+        } => MediaError::Unsupported(path.display().to_string()),
         other => failed("open the file")(other),
     })
 }
