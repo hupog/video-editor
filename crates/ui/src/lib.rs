@@ -7,6 +7,7 @@ mod menu;
 mod monitor;
 mod profile;
 mod setup;
+mod shortcuts;
 mod source;
 mod style;
 mod texts;

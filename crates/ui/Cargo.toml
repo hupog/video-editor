@@ -16,6 +16,7 @@ uuid.workspace = true
 video-surface.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 iced_test = "0.14"
 
 [lints]

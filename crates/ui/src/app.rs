@@ -1,12 +1,14 @@
 use crate::SharedServices;
 use crate::assistants::{self, Assistants};
 use crate::editor::{self, Editor};
-use crate::keys::{Shortcut, shortcut};
+use crate::keys::{Keys, Shortcut};
 use crate::profile::{self, Profile};
 use crate::setup::{self, Form, SharedSetup};
+use crate::shortcuts::{self, Shortcuts};
 use crate::style;
 use crate::texts::Language;
-use contracts::{EditorialProfileDto, ProjectSummary, Result, SetupDto};
+use contracts::{EditorialProfileDto, ProjectSummary, Result, SetupDto, ThemeDto};
+use iced::keyboard;
 use iced::widget::{
     Column, button, column, container, opaque, row, scrollable, stack, text, text_input,
 };
@@ -34,9 +36,13 @@ enum Message {
     ProfileSaved(Result<()>),
     Setup(setup::Message),
     LanguageChanged,
+    ThemeChanged,
+    Shortcuts(shortcuts::Message),
+    NewVersion(Option<String>),
+    NewVersionShown,
     Frame,
     Resized(Size),
-    Key(Shortcut),
+    Key(keyboard::Event),
     Dropped(PathBuf),
     Closing,
 }
@@ -46,6 +52,7 @@ enum Tab {
     #[default]
     Profile,
     Assistants,
+    Shortcuts,
     Setup,
 }
 
@@ -54,6 +61,8 @@ struct App {
     surface: Arc<dyn VideoSurface>,
     setup: SharedSetup,
     form: Form,
+    shortcuts: Shortcuts,
+    new_version: Option<String>,
     language: Language,
     size: Size,
     projects: Vec<ProjectSummary>,
@@ -83,7 +92,7 @@ pub(crate) fn run(
         App::view,
     )
     .title(App::title)
-    .theme(|_: &App| style::theme())
+    .theme(|app: &App| style::theme(app.setup.current().theme))
     .subscription(App::subscription)
     .window_size(WINDOW)
     .exit_on_close_request(false)
@@ -92,9 +101,7 @@ pub(crate) fn run(
 
 fn listen(event: Event, status: event::Status, _: window::Id) -> Option<Message> {
     match event {
-        Event::Keyboard(event) if status == event::Status::Ignored => {
-            shortcut(&event).map(Message::Key)
-        }
+        Event::Keyboard(event) if status == event::Status::Ignored => Some(Message::Key(event)),
         Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
         Event::Window(window::Event::Resized(size) | window::Event::Opened { size, .. }) => {
             Some(Message::Resized(size))
@@ -118,7 +125,19 @@ impl App {
         setup: SharedSetup,
     ) -> (Self, Task<Message>) {
         let form = Form::new(Arc::clone(&setup), false);
+        let current = setup.current();
+        let news = if current.announce_versions {
+            let setup = Arc::clone(&setup);
+            Task::perform(
+                async move { setup.newer_version().await },
+                Message::NewVersion,
+            )
+        } else {
+            Task::none()
+        };
         let app = Self {
+            shortcuts: Shortcuts::new(Keys::new(current.shortcuts)),
+            new_version: None,
             setup,
             language: form.language(),
             form,
@@ -144,6 +163,7 @@ impl App {
             profile,
             app.load_learned(),
             app.load_assistants(),
+            news,
         ]);
         (app, task)
     }
@@ -221,8 +241,8 @@ impl App {
                 self.choosing_ai = true;
                 return self.load_assistants();
             }
-            Message::Key(Shortcut::Dismiss) if self.choosing_ai => self.choosing_ai = false,
-            Message::Key(_) | Message::Dropped(_) if self.choosing_ai => {}
+            Message::Key(event) => return self.key(&event),
+            Message::Dropped(_) if self.choosing_ai => {}
             Message::AssistantsClosed => self.choosing_ai = false,
             Message::TabChosen(tab) => {
                 self.tab = tab;
@@ -239,9 +259,6 @@ impl App {
                     .map(Message::Assistants);
             }
             Message::Editor(message) => return self.edit(message),
-            Message::Key(shortcut) => {
-                return self.edit(editor::Message::Shortcut(shortcut));
-            }
             Message::Dropped(path) => {
                 return self.edit(editor::Message::FilesChosen(vec![path]));
             }
@@ -289,12 +306,56 @@ impl App {
                     ..self.setup.current()
                 });
             }
+            Message::ThemeChanged => self.change_theme(),
+            Message::Shortcuts(message) => {
+                self.shortcuts.update(&message);
+                self.remember_shortcuts();
+            }
+            Message::NewVersion(version) => self.new_version = version,
+            Message::NewVersionShown => self.setup.show_newer_version(),
             Message::Closing => {
                 self.remember_panels();
                 return iced::exit();
             }
         }
         Task::none()
+    }
+
+    fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
+        if self.editor.is_none() {
+            if self.shortcuts.heard(event) {
+                self.remember_shortcuts();
+            }
+            return Task::none();
+        }
+        match self.shortcuts.keys.shortcut(event) {
+            Some(Shortcut::Dismiss) if self.choosing_ai => {
+                self.choosing_ai = false;
+                Task::none()
+            }
+            Some(shortcut) if !self.choosing_ai => self.edit(editor::Message::Shortcut(shortcut)),
+            _ => Task::none(),
+        }
+    }
+
+    fn change_theme(&mut self) {
+        let current = self.setup.current();
+        let theme = match current.theme {
+            ThemeDto::Dark => ThemeDto::Light,
+            ThemeDto::Light => ThemeDto::Dark,
+        };
+        self.remember(SetupDto { theme, ..current });
+    }
+
+    fn remember_shortcuts(&mut self) {
+        let current = self.setup.current();
+        let shortcuts = self.shortcuts.keys.custom();
+        if shortcuts != current.shortcuts {
+            self.remember(SetupDto {
+                shortcuts,
+                ..current
+            });
+        }
     }
 
     fn edit(&mut self, message: editor::Message) -> Task<Message> {
@@ -344,7 +405,7 @@ impl App {
         match &self.editor {
             Some(editor) => {
                 let page = editor
-                    .view(self.language, &self.assistants)
+                    .view(self.language, &self.assistants, &self.shortcuts.keys)
                     .map(Message::Editor);
                 if self.choosing_ai {
                     stack![page, self.assistants_window()].into()
@@ -395,12 +456,14 @@ impl App {
                 self.language.pick("Ajustes de IA", "AI settings"),
                 Tab::Assistants
             ),
+            tab(self.language.pick("Atajos", "Shortcuts"), Tab::Shortcuts),
             tab(self.language.pick("Ajustes", "Settings"), Tab::Setup),
         ]
         .spacing(6);
         let content = match self.tab {
             Tab::Profile => self.profile.view(self.language).map(Message::Profile),
             Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
+            Tab::Shortcuts => self.shortcuts.view(self.language).map(Message::Shortcuts),
             Tab::Setup => self.form.view().map(Message::Setup),
         };
         container(column![tabs, content].spacing(16))
@@ -426,15 +489,23 @@ impl App {
                         .on_press(Message::Open(project.id)),
                 )
             });
-        let projects = column![
+        let other_theme = match self.setup.current().theme {
+            ThemeDto::Dark => language.pick("Tema claro", "Light theme"),
+            ThemeDto::Light => language.pick("Tema oscuro", "Dark theme"),
+        };
+        let mut projects = column![
             row![
                 text(language.pick("Tus vídeos", "Your videos"))
                     .size(22)
                     .width(Fill),
+                button(text(other_theme).size(12))
+                    .style(style::quiet)
+                    .on_press(Message::ThemeChanged),
                 button(text(language.pick("English", "Español")).size(12))
                     .style(style::quiet)
                     .on_press(Message::LanguageChanged),
             ]
+            .spacing(6)
             .align_y(Center),
             row![
                 text_input(
@@ -451,6 +522,18 @@ impl App {
             scrollable(list).height(Fill),
         ]
         .spacing(16);
+        if let Some(version) = &self.new_version {
+            let ready = language.pick("Ya está disponible la versión", "New version available:");
+            projects = projects.push(
+                row![
+                    text(format!("{ready} {version}")).size(13).width(Fill),
+                    button(text(language.pick("Descargar", "Download")).size(12))
+                        .style(style::chosen)
+                        .on_press(Message::NewVersionShown),
+                ]
+                .align_y(Center),
+            );
+        }
         let mut page = row![
             container(projects)
                 .padding(20)

@@ -1,5 +1,6 @@
 use crate::error::ServiceError;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 pub const TICKS_PER_SECOND: i64 = 705_600_000;
@@ -651,4 +652,22 @@ pub struct SetupDto {
     pub ollama_url: String,
     #[serde(default)]
     pub panels: Vec<f32>,
+    #[serde(default)]
+    pub theme: ThemeDto,
+    #[serde(default)]
+    pub shortcuts: BTreeMap<String, String>,
+    #[serde(default = "enabled")]
+    pub announce_versions: bool,
+}
+
+const fn enabled() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeDto {
+    #[default]
+    Dark,
+    Light,
 }

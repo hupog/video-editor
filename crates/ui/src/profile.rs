@@ -186,7 +186,7 @@ impl Profile {
                 "Pick what fits you. The assistant uses it to adapt the drafts.",
             ))
             .size(12)
-            .color(style::MUTED),
+            .style(style::muted),
         ]
         .spacing(16);
         for field in FIELDS {
@@ -198,7 +198,7 @@ impl Profile {
                 "Anything else to know (brand, product, words to avoid…)",
             ))
             .size(12)
-            .color(style::MUTED),
+            .style(style::muted),
             text_editor(&self.notes)
                 .on_action(Message::NotesEdited)
                 .height(80)
@@ -231,7 +231,7 @@ impl Profile {
                 "When you correct the same thing in 5 exported videos, the next drafts include it. Everything stays on your computer.",
             ))
             .size(12)
-            .color(style::MUTED),
+            .style(style::muted),
         ]
         .spacing(6);
         if self.learned.is_empty() {
@@ -247,7 +247,7 @@ impl Profile {
                 text(described(&preference.habit, language))
                     .size(12)
                     .width(Fill),
-                text(state).size(12).color(style::MUTED),
+                text(state).size(12).style(style::muted),
             ]
             .spacing(8)
             .align_y(Center);

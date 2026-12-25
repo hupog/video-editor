@@ -99,7 +99,7 @@ impl Source {
                     ),
                 text(format!("{} {}", pick("Tramo", "Range"), clock(length)))
                     .size(12)
-                    .color(style::MUTED),
+                    .style(style::muted),
                 place(pick("Insertar (,)", "Insert (,)"), PlaceMode::Insert),
                 place(
                     pick("Sobrescribir (.)", "Overwrite (.)"),

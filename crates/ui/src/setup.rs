@@ -3,7 +3,7 @@ use crate::texts::Language;
 use contracts::{DownloadDto, SetupDto, SetupError, SetupService};
 use iced::task::Handle;
 use iced::widget::{
-    Column, button, column, container, progress_bar, row, scrollable, text, text_input,
+    Column, button, checkbox, column, container, progress_bar, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, Size, Task};
 use std::path::PathBuf;
@@ -26,6 +26,7 @@ pub(crate) enum Message {
     Browse(Field),
     Browsed(Field, Option<PathBuf>),
     LanguageChanged,
+    AnnounceChosen(bool),
     Download,
     Downloading(DownloadDto),
     StopDownload,
@@ -127,6 +128,7 @@ impl Form {
             Message::LanguageChanged => {
                 self.values.language = self.language().other().into();
             }
+            Message::AnnounceChosen(announce) => self.values.announce_versions = announce,
             Message::Download => {
                 self.failure = None;
                 let steps = self
@@ -188,7 +190,7 @@ impl Form {
                     "Check these values. You can change them at any time in Settings.",
                 ))
                 .size(13)
-                .color(style::MUTED),
+                .style(style::muted),
             );
         }
         content = content
@@ -222,13 +224,18 @@ impl Form {
                 &self.values.ollama_url,
                 Field::OllamaUrl,
                 language,
-            ));
-        if let Some(error) = self.failure {
-            content = content.push(
-                text(explain(error, language))
-                    .size(13)
-                    .color(style::PLAYHEAD),
+            ))
+            .push(
+                checkbox(self.values.announce_versions)
+                    .label(pick(
+                        "Avisar cuando haya una versión nueva (consulta GitHub al abrir)",
+                        "Tell me about new versions (asks GitHub when opening)",
+                    ))
+                    .text_size(13)
+                    .on_toggle(Message::AnnounceChosen),
             );
+        if let Some(error) = self.failure {
+            content = content.push(text(explain(error, language)).size(13).style(text::danger));
         }
         let save = if self.first_run {
             pick("Empezar", "Start")
@@ -276,7 +283,7 @@ impl Form {
                     "The download failed. Check your connection and the free space.",
                 ))
                 .size(12)
-                .color(style::PLAYHEAD)
+                .style(text::danger)
                 .width(Fill),
                 start(pick("Reintentar", "Try again")),
             ]
@@ -316,7 +323,7 @@ fn field<'a>(
     }
     column![
         text(title).size(14),
-        text(detail).size(12).color(style::MUTED),
+        text(detail).size(12).style(style::muted),
         entry,
     ]
     .spacing(6)
@@ -342,7 +349,7 @@ pub(crate) fn run(services: SharedSetup) -> iced::Result {
             .pick("Editor de vídeo", "Video editor")
             .to_owned()
     })
-    .theme(|_: &Form| style::theme())
+    .theme(|form: &Form| style::theme(form.values.theme))
     .window_size(WINDOW)
     .run()
 }
@@ -350,12 +357,14 @@ pub(crate) fn run(services: SharedSetup) -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::{BoxStream, LanguageDto};
+    use contracts::{BoxStream, LanguageDto, ThemeDto};
     use iced_test::simulator;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     struct Fake(Mutex<Option<SetupDto>>);
 
+    #[async_trait::async_trait]
     impl SetupService for Fake {
         fn current(&self) -> SetupDto {
             SetupDto {
@@ -364,6 +373,9 @@ mod tests {
                 speech_model: None,
                 ollama_url: "http://localhost".into(),
                 panels: Vec::new(),
+                theme: ThemeDto::Dark,
+                shortcuts: BTreeMap::new(),
+                announce_versions: true,
             }
         }
 
@@ -386,6 +398,12 @@ mod tests {
         fn download_speech_model(&self, _: String) -> BoxStream<DownloadDto> {
             Box::pin(futures_util::stream::pending())
         }
+
+        async fn newer_version(&self) -> Option<String> {
+            None
+        }
+
+        fn show_newer_version(&self) {}
     }
 
     fn press(form: &mut Form, label: &str) {

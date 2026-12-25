@@ -1,4 +1,5 @@
 use crate::editor::Message;
+use crate::keys::{Keys, Shortcut};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Spot, Switch};
@@ -40,7 +41,7 @@ pub(crate) struct Menu {
 enum Entry {
     Item {
         label: &'static str,
-        keys: &'static str,
+        keys: String,
         choice: Option<Choice>,
     },
     Separator,
@@ -50,6 +51,7 @@ pub(crate) struct Context<'a> {
     pub(crate) timeline: &'a TimelineDto,
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) can_paste: bool,
+    pub(crate) keys: &'a Keys,
     pub(crate) language: Language,
 }
 
@@ -93,11 +95,7 @@ impl Entry {
                 keys,
                 choice,
             } => button(
-                row![
-                    text(label).size(13).width(Fill),
-                    text(keys).size(11).color(style::MUTED),
-                ]
-                .align_y(iced::Center),
+                row![text(label).size(13).width(Fill), text(keys).size(11),].align_y(iced::Center),
             )
             .width(Fill)
             .height(ROW)
@@ -113,18 +111,18 @@ impl Entry {
     }
 }
 
-fn item(label: &'static str, keys: &'static str, choice: Choice) -> Entry {
+fn item(label: &'static str, keys: impl Into<String>, choice: Choice) -> Entry {
     Entry::Item {
         label,
-        keys,
+        keys: keys.into(),
         choice: Some(choice),
     }
 }
 
-fn item_if(allowed: bool, label: &'static str, keys: &'static str, choice: Choice) -> Entry {
+fn item_if(allowed: bool, label: &'static str, keys: impl Into<String>, choice: Choice) -> Entry {
     Entry::Item {
         label,
-        keys,
+        keys: keys.into(),
         choice: allowed.then_some(choice),
     }
 }
@@ -134,6 +132,10 @@ fn edit(command: TimelineCommandDto) -> Choice {
 }
 
 impl Context<'_> {
+    fn keys(&self, shortcut: Shortcut) -> String {
+        self.keys.label_of(shortcut, self.language)
+    }
+
     fn entries(&self, spot: Spot) -> Vec<Entry> {
         match spot {
             Spot::Clip { clip, at } => self
@@ -233,17 +235,29 @@ impl Context<'_> {
                 trim(ClipEdge::End, at - end),
             ),
             Entry::Separator,
-            item(pick("Cortar", "Cut"), "Ctrl+X", Choice::Cut),
-            item(pick("Copiar", "Copy"), "Ctrl+C", Choice::Copy),
+            item(pick("Cortar", "Cut"), self.keys(Shortcut::Cut), Choice::Cut),
+            item(
+                pick("Copiar", "Copy"),
+                self.keys(Shortcut::Copy),
+                Choice::Copy,
+            ),
         ];
         entries.extend(self.paste(at));
         entries.extend([
-            item(pick("Duplicar", "Duplicate"), "Ctrl+D", Choice::Duplicate),
+            item(
+                pick("Duplicar", "Duplicate"),
+                self.keys(Shortcut::Duplicate),
+                Choice::Duplicate,
+            ),
             Entry::Separator,
-            item(pick("Borrar", "Delete"), pick("Supr", "Del"), remove(false)),
+            item(
+                pick("Borrar", "Delete"),
+                self.keys(Shortcut::Remove),
+                remove(false),
+            ),
             item(
                 pick("Borrar y cerrar el hueco", "Ripple delete"),
-                pick("Mayús+Supr", "Shift+Del"),
+                self.keys(Shortcut::RippleRemove),
                 remove(true),
             ),
             Entry::Separator,
@@ -269,7 +283,7 @@ impl Context<'_> {
         };
         let mut entries = vec![item(
             label,
-            "D",
+            self.keys(Shortcut::Disable),
             edit(TimelineCommandDto::SetDisabled {
                 clips: ids.to_vec(),
                 disabled: enabled,

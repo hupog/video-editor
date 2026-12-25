@@ -1,4 +1,4 @@
-use crate::style;
+use crate::style::{self, Colors};
 use contracts::{
     ClipDto, ClipEdge, ClipKind, TICKS_PER_SECOND, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
@@ -51,6 +51,10 @@ pub(crate) enum Gesture {
         style: TrimStyle,
     },
     Slip {
+        clip: Uuid,
+        delta: i64,
+    },
+    Slide {
         clip: Uuid,
         delta: i64,
     },
@@ -107,6 +111,10 @@ enum Drag {
         from: f32,
     },
     Slip {
+        clip: Uuid,
+        from: f32,
+    },
+    Slide {
         clip: Uuid,
         from: f32,
     },
@@ -319,6 +327,11 @@ impl Scene<'_> {
                 edge: ClipEdge::End,
                 from: at.x,
             }
+        } else if pointer.modifiers.alt() && pointer.modifiers.shift() {
+            Drag::Slide {
+                clip: clip.id,
+                from: at.x,
+            }
         } else if pointer.modifiers.alt() {
             Drag::Slip {
                 clip: clip.id,
@@ -338,7 +351,9 @@ impl Scene<'_> {
             }
         });
         let mut chosen = self.selection.clone();
-        if pointer.modifiers.shift() || pointer.modifiers.command() {
+        if pointer.modifiers.alt() {
+            chosen = HashSet::from([clip.id]);
+        } else if pointer.modifiers.shift() || pointer.modifiers.command() {
             if !chosen.insert(clip.id) {
                 chosen.remove(&clip.id);
             }
@@ -426,6 +441,10 @@ impl Scene<'_> {
                 let delta = self.on_frame(ticks((from - at.x) / self.zoom));
                 (delta != 0).then_some(Gesture::Slip { clip, delta })
             }
+            Drag::Slide { clip, from } => {
+                let delta = self.on_frame(ticks((at.x - from) / self.zoom));
+                (delta != 0).then_some(Gesture::Slide { clip, delta })
+            }
             Drag::Box { from } => {
                 let area = area(from, at);
                 let found = rows(self.timeline)
@@ -464,19 +483,19 @@ impl Scene<'_> {
         Gesture::Scroll(self.scroll - amount / self.zoom)
     }
 
-    fn paint(&self, frame: &mut Frame) {
+    fn paint(&self, frame: &mut Frame, colors: &Colors) {
         let size = frame.size();
-        frame.fill_rectangle(Point::ORIGIN, size, style::BACKGROUND);
-        self.paint_ruler(frame, size);
+        frame.fill_rectangle(Point::ORIGIN, size, colors.background);
+        self.paint_ruler(frame, size, colors);
         for (track, top) in rows(self.timeline) {
             let height = row_height(track.kind);
             frame.fill_rectangle(
                 Point::new(HEADER, top),
                 Size::new(size.width - HEADER, height),
-                Color::from_rgb8(27, 28, 33),
+                colors.lane,
             );
             for clip in &track.clips {
-                self.paint_clip(frame, track, clip, (0, top), 1.0);
+                self.paint_clip((frame, colors), track, clip, (0, top), 1.0);
             }
         }
         for marker in &self.timeline.markers {
@@ -485,17 +504,17 @@ impl Scene<'_> {
                 frame.fill_rectangle(
                     Point::new(x - 3.0, RULER - 9.0),
                     Size::new(7.0, 9.0),
-                    Color::from_rgb8(80, 200, 140),
+                    colors.good,
                 );
             }
         }
-        frame.fill_rectangle(Point::ORIGIN, Size::new(HEADER, size.height), style::PANEL);
+        frame.fill_rectangle(Point::ORIGIN, Size::new(HEADER, size.height), colors.panel);
         for (track, top) in rows(self.timeline) {
-            paint_header(frame, track, top);
+            paint_header((frame, colors), track, top);
         }
     }
 
-    fn paint_ruler(&self, frame: &mut Frame, size: Size) {
+    fn paint_ruler(&self, frame: &mut Frame, size: Size, colors: &Colors) {
         let step = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0]
             .into_iter()
             .find(|step| step * self.zoom >= 64.0)
@@ -506,12 +525,12 @@ impl Scene<'_> {
             frame.fill_rectangle(
                 Point::new(x, RULER - 6.0),
                 Size::new(1.0, 6.0),
-                style::MUTED,
+                colors.muted,
             );
             frame.fill_text(Text {
                 content: clock(ticks(tick)),
                 position: Point::new(x + 4.0, 4.0),
-                color: style::MUTED,
+                color: colors.muted,
                 size: Pixels(11.0),
                 ..Text::default()
             });
@@ -521,7 +540,7 @@ impl Scene<'_> {
 
     fn paint_clip(
         &self,
-        frame: &mut Frame,
+        (frame, colors): (&mut Frame, &Colors),
         track: &TrackDto,
         clip: &ClipDto,
         (shift, top): (i64, f32),
@@ -541,10 +560,10 @@ impl Scene<'_> {
             height: height - 2.0,
         };
         let color = match (&clip.kind, track.kind) {
-            (ClipKind::Title { .. }, _) => style::TITLE,
-            (ClipKind::Caption { .. }, _) => style::CAPTION,
-            (_, TrackType::Audio) => style::AUDIO,
-            _ => style::VIDEO,
+            (ClipKind::Title { .. }, _) => colors.title,
+            (ClipKind::Caption { .. }, _) => colors.caption,
+            (_, TrackType::Audio) => colors.audio,
+            _ => colors.video,
         };
         let faded = if clip.disabled || track.hidden || track.muted {
             0.4
@@ -581,7 +600,7 @@ impl Scene<'_> {
             frame.fill_text(Text {
                 content: shortened(&self.label(clip), room),
                 position: Point::new(visible + 6.0, body.y + 3.0),
-                color: style::TEXT.scale_alpha(opacity),
+                color: Color::WHITE.scale_alpha(opacity),
                 size: Pixels(11.0),
                 ..Text::default()
             });
@@ -677,7 +696,7 @@ impl Scene<'_> {
         frame.fill(&shape, Color::from_rgba8(180, 235, 210, 0.65));
     }
 
-    fn paint_drag(&self, frame: &mut Frame, pointer: &Pointer, at: Point) {
+    fn paint_drag(&self, (frame, colors): (&mut Frame, &Colors), pointer: &Pointer, at: Point) {
         match &pointer.drag {
             Some(Drag::Clips {
                 clips,
@@ -698,7 +717,7 @@ impl Scene<'_> {
                                     .find(|(row, _)| row.id == id)
                             })
                             .map_or(top, |(_, top)| top);
-                        self.paint_clip(frame, track, clip, (delta, top), 0.75);
+                        self.paint_clip((frame, colors), track, clip, (delta, top), 0.75);
                     }
                 }
             }
@@ -720,20 +739,28 @@ impl Scene<'_> {
                         .into_iter()
                         .find(|(row, _)| row.id == track.id)
                     {
-                        self.paint_clip(frame, track, &preview, (0, top), 0.85);
+                        self.paint_clip((frame, colors), track, &preview, (0, top), 0.85);
                     }
                 }
             }
             Some(Drag::Slip { from, .. }) => frame.fill_text(Text {
                 content: format!("{:+.2} s", (from - at.x) / self.zoom),
                 position: Point::new(at.x + 12.0, at.y - 18.0),
-                color: Color::WHITE,
+                color: colors.text,
                 size: Pixels(13.0),
                 ..Text::default()
             }),
+            Some(Drag::Slide { clip, from }) => {
+                let delta = ticks((at.x - from) / self.zoom);
+                for (track, top) in rows(self.timeline) {
+                    for clip in track.clips.iter().filter(|found| found.id == *clip) {
+                        self.paint_clip((frame, colors), track, clip, (delta, top), 0.75);
+                    }
+                }
+            }
             Some(Drag::Box { from }) => {
                 let area = area(*from, at);
-                frame.fill_rectangle(area.position(), area.size(), style::ACCENT.scale_alpha(0.2));
+                frame.fill_rectangle(area.position(), area.size(), colors.accent.scale_alpha(0.2));
             }
             _ => {}
         }
@@ -798,17 +825,17 @@ fn switch_x(index: usize) -> f32 {
     HEADER - (index as f32 + 1.0) * (SWITCH + 2.0) - 4.0
 }
 
-fn paint_header(frame: &mut Frame, track: &TrackDto, top: f32) {
+fn paint_header((frame, colors): (&mut Frame, &Colors), track: &TrackDto, top: f32) {
     let height = row_height(track.kind);
     frame.fill_rectangle(
         Point::new(0.0, top + height),
         Size::new(HEADER, 1.0),
-        style::LINE,
+        colors.line,
     );
     frame.fill_text(Text {
         content: shortened(&track.name, 60.0),
         position: Point::new(8.0, top + height / 2.0 - 7.0),
-        color: style::TEXT,
+        color: colors.text,
         size: Pixels(12.0),
         ..Text::default()
     });
@@ -821,11 +848,11 @@ fn paint_header(frame: &mut Frame, track: &TrackDto, top: f32) {
         };
         let at = Point::new(switch_x(index), top + height / 2.0 - 10.0);
         let shape = Path::rounded_rectangle(at, Size::new(SWITCH, 20.0), 4.0.into());
-        frame.fill(&shape, if active { style::ACCENT } else { style::RAISED });
+        frame.fill(&shape, if active { colors.accent } else { colors.raised });
         frame.fill_text(Text {
             content: letter.into(),
             position: Point::new(at.x + 7.0, at.y + 3.0),
-            color: style::TEXT,
+            color: if active { Color::WHITE } else { colors.text },
             size: Pixels(11.0),
             ..Text::default()
         });
@@ -895,29 +922,30 @@ impl canvas::Program<Gesture> for Scene<'_> {
         &self,
         pointer: &Pointer,
         renderer: &Renderer,
-        _: &Theme,
+        theme: &Theme,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
+        let colors = style::colors(theme);
         let clips = self
             .cache
-            .draw(renderer, bounds.size(), |frame| self.paint(frame));
+            .draw(renderer, bounds.size(), |frame| self.paint(frame, colors));
         let mut overlay = Frame::new(renderer, bounds.size());
         if let Some(position) = cursor.position() {
             let at = Point::new(position.x - bounds.x, position.y - bounds.y);
-            self.paint_drag(&mut overlay, pointer, at);
+            self.paint_drag((&mut overlay, colors), pointer, at);
         }
         let x = self.x(self.playhead);
         if x >= HEADER {
             overlay.fill_rectangle(
                 Point::new(x - 0.5, 0.0),
                 Size::new(1.5, bounds.height),
-                style::PLAYHEAD,
+                colors.danger,
             );
             overlay.fill_rectangle(
                 Point::new(x - 5.0, 0.0),
                 Size::new(11.0, 8.0),
-                style::PLAYHEAD,
+                colors.danger,
             );
         }
         vec![clips, overlay.into_geometry()]
@@ -995,11 +1023,8 @@ mod tests {
         }
     }
 
-    #[test]
-    #[ignore = "measures time; run it with --release --ignored --nocapture"]
-    fn five_hundred_clips_are_drawn_within_a_frame_while_dragging() {
-        let asset = Uuid::now_v7();
-        let timeline = TimelineDto {
+    fn long_timeline(asset: Uuid) -> TimelineDto {
+        TimelineDto {
             project_id: Uuid::now_v7(),
             revision: 1,
             width: 1080,
@@ -1014,7 +1039,52 @@ mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+        }
+    }
+
+    #[test]
+    fn dragging_with_modifiers_slips_or_slides_the_clip() {
+        let timeline = long_timeline(Uuid::now_v7());
+        let chosen = timeline.tracks[0].clips[2].id;
+        let scene = Scene {
+            timeline: &timeline,
+            names: &HashMap::new(),
+            waveforms: &HashMap::new(),
+            thumbnails: &HashMap::new(),
+            selection: &HashSet::new(),
+            playhead: 0,
+            zoom: 60.0,
+            scroll: 0.0,
+            tool: Tool::Select,
+            snapping: true,
+            cache: &Cache::default(),
         };
+        let from = Point::new(HEADER + 150.0, RULER + 20.0);
+        let to = Point::new(from.x + 30.0, from.y);
+        let drag = |modifiers| {
+            let mut pointer = Pointer {
+                modifiers,
+                ..Pointer::default()
+            };
+            scene.press(&mut pointer, from);
+            scene.release(&mut pointer, to)
+        };
+        let half = contracts::TICKS_PER_SECOND / 2;
+        assert!(matches!(
+            drag(Modifiers::ALT),
+            Some(Gesture::Slip { clip, delta }) if clip == chosen && delta == -half
+        ));
+        assert!(matches!(
+            drag(Modifiers::ALT | Modifiers::SHIFT),
+            Some(Gesture::Slide { clip, delta }) if clip == chosen && delta == half
+        ));
+    }
+
+    #[test]
+    #[ignore = "measures time; run it with --release --ignored --nocapture"]
+    fn five_hundred_clips_are_drawn_within_a_frame_while_dragging() {
+        let asset = Uuid::now_v7();
+        let timeline = long_timeline(asset);
         let names = HashMap::from([(asset, "Entrevista.mp4".to_owned())]);
         let waveforms = HashMap::from([(asset, vec![120_u8; 60])]);
         for (view, zoom) in [("everything visible", 3.4), ("usual zoom", 60.0)] {

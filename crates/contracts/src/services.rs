@@ -97,12 +97,15 @@ pub trait EventStream: Send + Sync {
     fn subscribe(&self) -> BoxStream<EventEnvelope>;
 }
 
+#[async_trait]
 pub trait SetupService: Send + Sync {
     fn current(&self) -> SetupDto;
     fn save(&self, setup: SetupDto) -> std::result::Result<(), SetupError>;
     fn restart(&self) -> std::result::Result<(), SetupError>;
     fn speech_model_bytes(&self) -> u64;
     fn download_speech_model(&self, data_folder: String) -> BoxStream<DownloadDto>;
+    async fn newer_version(&self) -> Option<String>;
+    fn show_newer_version(&self);
 }
 
 #[async_trait]

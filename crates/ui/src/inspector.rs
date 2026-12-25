@@ -296,7 +296,7 @@ impl Inspected {
                         "Frames the person. Replaces X and Y.",
                     ))
                     .size(11)
-                    .color(style::MUTED)
+                    .style(style::muted)
                     .width(Fill),
                 ]
                 .spacing(8)
@@ -357,7 +357,7 @@ impl Inspected {
         let mut content = row![
             text(language.pick("Fotogramas clave", "Keyframes"))
                 .size(12)
-                .color(style::MUTED)
+                .style(style::muted)
                 .width(Fill),
             jump("‹", previous),
             jump("›", next),
@@ -535,7 +535,7 @@ impl Inspected {
                 "For music: it gets quieter while other clips have speech.",
             ))
             .size(11)
-            .color(style::MUTED),
+            .style(style::muted),
         ]
         .spacing(6)
         .into()
@@ -678,7 +678,7 @@ impl Inspected {
 }
 
 pub(crate) fn heading(label: &str) -> Element<'_, Message> {
-    text(label).size(13).color(style::MUTED).into()
+    text(label).size(13).style(style::muted).into()
 }
 
 fn control(

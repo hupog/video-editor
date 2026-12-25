@@ -257,7 +257,7 @@ impl Assistants {
                 "Choose which AI does each thing. Changes are saved automatically.",
             ))
             .size(12)
-            .color(style::MUTED),
+            .style(style::muted),
         ]
         .spacing(18);
         if let Some(error) = &self.failure {
@@ -338,7 +338,7 @@ impl Assistants {
             .push(
                 text(hint(connection, language))
                     .size(12)
-                    .color(style::MUTED),
+                    .style(style::muted),
             )
             .push(self.models(job, connection, chosen, language));
         match chosen {
@@ -379,17 +379,17 @@ impl Assistants {
                 Message::OtherOpened(job),
             ));
         let title = if chosen.is_some() {
-            text(language.pick("Modelo", "Model")).color(style::MUTED)
+            text(language.pick("Modelo", "Model")).style(style::muted)
         } else {
             text(language.pick("Elige un modelo para terminar", "Choose a model to finish"))
-                .color(style::ACCENT)
+                .style(text::primary)
         };
         let mut view = Column::new().spacing(8).push(title.size(12));
         if let Some(Err(error)) = found {
             view = view.push(
                 text(remedy(connection, error, language))
                     .size(12)
-                    .color(style::PLAYHEAD),
+                    .style(text::danger),
             );
         }
         view = view.push(models.wrap().vertical_spacing(6));
@@ -417,9 +417,9 @@ impl Assistants {
             .filter(|(model, _)| model == chosen)
             .map(|(_, check)| check);
         let running = matches!(check, Some(Check::Running));
-        let (result, color) = match check {
-            None => (String::new(), style::MUTED),
-            Some(Check::Running) => (language.pick("Probando…", "Testing…").into(), style::MUTED),
+        let (result, tone): (_, fn(&iced::Theme) -> text::Style) = match check {
+            None => (String::new(), style::muted),
+            Some(Check::Running) => (language.pick("Probando…", "Testing…").into(), style::muted),
             Some(Check::Passed(elapsed)) => (
                 format!(
                     "{} ({}.{} s)",
@@ -427,17 +427,17 @@ impl Assistants {
                     elapsed / 1000,
                     elapsed % 1000 / 100
                 ),
-                style::GOOD,
+                text::success,
             ),
             Some(Check::Failed(error)) => {
-                (remedy(chosen.connection, error, language), style::PLAYHEAD)
+                (remedy(chosen.connection, error, language), text::danger)
             }
         };
         row![
             button(text(language.pick("Probar", "Test")).size(12))
                 .style(style::quiet)
                 .on_press_maybe((!running).then(|| Message::Test(chosen.clone()))),
-            text(result).size(12).color(color).width(Fill),
+            text(result).size(12).style(tone).width(Fill),
         ]
         .spacing(10)
         .align_y(Center)
@@ -448,7 +448,7 @@ impl Assistants {
 fn fixed<'a>(title: &'static str, detail: &'static str) -> Element<'a, Message> {
     column![
         text(title).size(14),
-        text(detail).size(12).color(style::MUTED),
+        text(detail).size(12).style(style::muted),
     ]
     .spacing(6)
     .into()

@@ -1,13 +1,16 @@
 use ai_providers::Ollama;
-use contracts::{BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService};
+use contracts::{
+    BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService, ThemeDto,
+};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 use thiserror::Error;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use web_media::{RemoteFile, download};
+use web_media::{RemoteFile, download, latest_version};
 
 const FOLDER: &str = "video-editor";
 const SETTINGS_FILE: &str = "settings.json";
@@ -17,6 +20,15 @@ const SPEECH_MODEL: RemoteFile<'static> = RemoteFile {
     name: "ggml-large-v3-turbo-q5_0.bin",
     bytes: 574_041_195,
     sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BROWSER: &str = if cfg!(windows) {
+    "explorer"
+} else if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
 };
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
@@ -67,7 +79,17 @@ fn suggested(variable: impl Fn(&str) -> Option<String>) -> SetupDto {
         speech_model: variable("VIDEO_EDITOR_SPEECH_MODEL"),
         ollama_url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
         panels: Vec::new(),
+        theme: ThemeDto::Dark,
+        shortcuts: BTreeMap::new(),
+        announce_versions: true,
     }
+}
+
+fn is_newer(found: &str, current: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u32>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    numbers(found).is_some_and(|found| Some(found) > numbers(current))
 }
 
 fn is_writable(folder: &Path) -> bool {
@@ -111,6 +133,7 @@ impl Setup {
     }
 }
 
+#[async_trait::async_trait]
 impl SetupService for Setup {
     fn current(&self) -> SetupDto {
         self.current
@@ -190,6 +213,22 @@ impl SetupService for Setup {
         });
         Box::pin(UnboundedReceiverStream::new(receiver))
     }
+
+    async fn newer_version(&self) -> Option<String> {
+        latest_version(REPOSITORY)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "new versions could not be checked"))
+            .ok()
+            .flatten()
+            .filter(|found| is_newer(found, VERSION))
+    }
+
+    fn show_newer_version(&self) {
+        let page = format!("{REPOSITORY}/releases/latest");
+        if let Err(error) = Command::new(BROWSER).arg(page).spawn() {
+            tracing::error!(%error, "the download page could not be opened");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -215,6 +254,26 @@ mod tests {
         let second = Setup::at(folder.path(), environment);
         assert!(second.is_ready());
         assert_eq!(second.current(), chosen);
+    }
+
+    #[test]
+    fn only_later_versions_are_announced() {
+        assert!(is_newer("0.10.0", "0.9.3"));
+        assert!(is_newer("1.0.0", "0.9.3"));
+        assert!(!is_newer("0.9.3", "0.9.3"));
+        assert!(!is_newer("0.9.2", "0.9.3"));
+        assert!(!is_newer("next", "0.9.3"));
+    }
+
+    #[test]
+    fn settings_of_an_earlier_version_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let content = r#"{"language":"spanish","data_folder":"/mine","speech_model":null,"ollama_url":"http://x"}"#;
+        std::fs::write(folder.path().join(SETTINGS_FILE), content).unwrap();
+        let current = Setup::at(folder.path(), |_| None).current();
+        assert_eq!(current.data_folder, "/mine");
+        assert_eq!(current.theme, ThemeDto::Dark);
+        assert!(current.announce_versions);
     }
 
     #[test]

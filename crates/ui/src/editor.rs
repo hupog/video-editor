@@ -1,7 +1,7 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::inspector::{Inspected, Property, heading};
-use crate::keys::Shortcut;
+use crate::keys::{Keys, Shortcut};
 use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::source::{Mark, Source};
@@ -1225,6 +1225,12 @@ impl Editor {
                     style,
                 }]);
             }
+            Gesture::Slide { clip, delta } => {
+                return self.apply(vec![TimelineCommandDto::Slide {
+                    clip,
+                    delta_ticks: delta,
+                }]);
+            }
             Gesture::Slip { clip, delta } => {
                 return self.apply(vec![TimelineCommandDto::Slip {
                     clip,
@@ -1421,7 +1427,12 @@ impl Editor {
             .flat_map(|(_, clip)| [clip.start_ticks, clip.start_ticks + clip.duration_ticks])
     }
 
-    pub(crate) fn view(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
+    pub(crate) fn view(
+        &self,
+        language: Language,
+        assistants: &Assistants,
+        keys: &Keys,
+    ) -> Element<'_, Message> {
         let panels = pane_grid::PaneGrid::new(&self.panels, |_, panel, _| {
             pane_grid::Content::new(match panel {
                 Panel::Media => self.media(language),
@@ -1460,6 +1471,7 @@ impl Editor {
                     timeline,
                     selection: &self.selection,
                     can_paste: self.clipboard.is_some(),
+                    keys,
                     language,
                 },
                 self.size,
@@ -1524,10 +1536,10 @@ impl Editor {
                         text(name).size(12),
                         text(format!("{length}  {state}"))
                             .size(11)
-                            .color(if asset.available {
-                                style::MUTED
+                            .style(if asset.available {
+                                style::muted
                             } else {
-                                style::PLAYHEAD
+                                text::danger
                             }),
                         row![
                             small(
@@ -1557,7 +1569,7 @@ impl Editor {
                     "Drop your videos here or press Import.",
                 ))
                 .size(13)
-                .color(style::MUTED),
+                .style(style::muted),
             );
         }
         container(
@@ -1617,7 +1629,7 @@ impl Editor {
                 source.is_none(),
                 Some(Message::ViewChosen(false))
             ),
-            text(name).size(12).color(style::MUTED).width(Fill),
+            text(name).size(12).style(style::muted).width(Fill),
         ]
         .spacing(6)
         .align_y(Center);
@@ -1642,7 +1654,7 @@ impl Editor {
             jump(">", Transport::NextFrame),
             jump(">|", Transport::End),
             Space::new().width(Fill),
-            text(clock(total)).size(13).color(style::MUTED).width(80),
+            text(clock(total)).size(13).style(style::muted).width(80),
         ]
         .spacing(6)
         .align_y(Center);
@@ -1740,7 +1752,7 @@ impl Editor {
             .iter()
             .rev()
             .fold(Column::new().spacing(8), |list, reply| {
-                list.push(text(reply).size(12).color(style::MUTED))
+                list.push(text(reply).size(12).style(style::muted))
             });
         content
             .push(scrollable(replies).height(Fill))
@@ -1855,7 +1867,7 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
             "This text will leave your computer for the cloud assistant. No video is sent.",
         ))
         .size(13),
-        scrollable(text(outbound).size(11).color(style::MUTED)).height(Fill),
+        scrollable(text(outbound).size(11).style(style::muted)).height(Fill),
         row![
             action(
                 language.pick("Cancelar", "Cancel"),
@@ -1874,7 +1886,7 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
 
 fn engine<'a>(summary: String, language: Language) -> Element<'a, Message> {
     row![
-        text(summary).size(11).color(style::MUTED).width(Fill),
+        text(summary).size(11).style(style::muted).width(Fill),
         button(text(language.pick("Cambiar IA", "Change AI")).size(11))
             .padding([2, 8])
             .style(style::quiet)
