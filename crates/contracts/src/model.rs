@@ -202,6 +202,10 @@ pub struct ClipDto {
 }
 
 impl ClipDto {
+    pub const fn contains(&self, at_ticks: i64) -> bool {
+        self.start_ticks <= at_ticks && at_ticks < self.start_ticks + self.duration_ticks
+    }
+
     pub fn is_animated(&self, property: LookProperty) -> bool {
         self.keyframes_of(property).next().is_some()
     }
@@ -661,6 +665,10 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         delta_ticks: i64,
     },
+    SwitchAngle {
+        track: Uuid,
+        at_ticks: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -676,6 +684,7 @@ pub enum JobKind {
     Refinement,
     Export,
     Preview,
+    Multicam,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -686,6 +695,7 @@ pub enum JobOutcome {
     PreviewPrepared { asset: Uuid },
     TimelineEdited { revision: u64, summary: String },
     Exported { paths: Vec<String> },
+    MulticamCreated { cameras: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

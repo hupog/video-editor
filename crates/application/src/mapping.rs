@@ -48,6 +48,7 @@ pub(crate) fn media(error: MediaError) -> ServiceError {
             retry_after_ms: None,
         },
         MediaError::Unsupported(reason) => invalid(format!("this file is not supported: {reason}")),
+        MediaError::NoSharedSound(_) => invalid(error.to_string()),
         failed @ MediaError::Failed { .. } => internal(&failed),
     }
 }

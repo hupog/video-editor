@@ -166,6 +166,12 @@ pub enum Command {
     Show { project: Uuid },
     #[command(about = "Corta un clip en un punto, en milisegundos del timeline")]
     Split { project: Uuid, clip: Uuid, at: i64 },
+    #[command(about = "Sincroniza por el sonido varias grabaciones de la misma escena")]
+    Multicam {
+        project: Uuid,
+        #[arg(required = true, num_args = 2.., help = "Identificadores que muestra «transcript»")]
+        recordings: Vec<Uuid>,
+    },
     #[command(about = "Borra clips y cierra el hueco")]
     Remove {
         project: Uuid,
@@ -264,11 +270,13 @@ pub async fn run<S: Services>(
             };
             edit(services, project, command, out).await?;
         }
+        Command::Multicam {
+            project,
+            recordings,
+        } => multicam(services, project, recordings, out).await?,
         Command::Remove { project, clips } => {
-            let command = TimelineCommandDto::RemoveClips {
-                clips,
-                ripple: true,
-            };
+            let ripple = true;
+            let command = TimelineCommandDto::RemoveClips { clips, ripple };
             edit(services, project, command, out).await?;
         }
         Command::Undo { project } => show(&*services.undo(project).await?, out)?,
@@ -406,6 +414,17 @@ async fn import<S: Services>(
         finish(services, job, "Análisis", out).await?;
     }
     Ok(())
+}
+
+async fn multicam<S: Services>(
+    services: &S,
+    project: Uuid,
+    recordings: Vec<Uuid>,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let job = services.create_multicam(project, recordings).await?;
+    finish(services, job, "Sincronización", out).await?;
+    show(&*services.snapshot(project).await?, out)
 }
 
 async fn edit<S: Services>(

@@ -40,6 +40,7 @@ pub(crate) enum Shortcut {
     ZoomFit,
     Mark(Mark),
     Place(PlaceMode),
+    Camera(usize),
 }
 
 pub(crate) struct Action {
@@ -66,9 +67,19 @@ const fn action(
     }
 }
 
+const fn camera(
+    id: &'static str,
+    number: usize,
+    spanish: &'static str,
+    english: &'static str,
+    usual: &'static [&'static str],
+) -> Action {
+    action(id, Shortcut::Camera(number), spanish, english, usual)
+}
+
 const ESCAPE: &str = "Escape";
 
-pub(crate) const ACTIONS: [Action; 37] = [
+pub(crate) const ACTIONS: [Action; 46] = [
     action(
         "play-pause",
         Shortcut::PlayPause,
@@ -274,6 +285,15 @@ pub(crate) const ACTIONS: [Action; 37] = [
         "Fit in view",
         &["Shift+Z"],
     ),
+    camera("camera-1", 1, "Cámara 1", "Camera 1", &["1"]),
+    camera("camera-2", 2, "Cámara 2", "Camera 2", &["2"]),
+    camera("camera-3", 3, "Cámara 3", "Camera 3", &["3"]),
+    camera("camera-4", 4, "Cámara 4", "Camera 4", &["4"]),
+    camera("camera-5", 5, "Cámara 5", "Camera 5", &["5"]),
+    camera("camera-6", 6, "Cámara 6", "Camera 6", &["6"]),
+    camera("camera-7", 7, "Cámara 7", "Camera 7", &["7"]),
+    camera("camera-8", 8, "Cámara 8", "Camera 8", &["8"]),
+    camera("camera-9", 9, "Cámara 9", "Camera 9", &["9"]),
 ];
 
 impl Action {
@@ -457,6 +477,8 @@ mod tests {
             (letter("K", held), Some(Shortcut::SplitAll)),
             (letter("K", Modifiers::SHIFT), Some(Shortcut::Pause)),
             (letter("p", Modifiers::empty()), None),
+            (letter("1", Modifiers::empty()), Some(Shortcut::Camera(1))),
+            (letter("9", Modifiers::empty()), Some(Shortcut::Camera(9))),
             (letter("m", Modifiers::COMMAND), None),
             (
                 press(arrow.clone(), Modifiers::empty()),
@@ -470,6 +492,24 @@ mod tests {
         ] {
             assert_eq!(keys.shortcut(&event), expected, "{event:?}");
         }
+    }
+
+    #[test]
+    fn a_number_typed_in_a_text_field_does_not_reach_the_shortcuts() {
+        let input: iced::Element<'_, String> = iced::widget::text_input("", "")
+            .on_input(|text| text)
+            .into();
+        let mut screen = iced_test::simulator(input);
+        let mut typed = letter("2", Modifiers::empty());
+        if let Event::KeyPressed { text, .. } = &mut typed {
+            *text = Some("2".into());
+        }
+        let number = iced::Event::Keyboard(typed);
+        let ignored = [iced::event::Status::Ignored];
+        assert_eq!(screen.simulate([number.clone()]), ignored);
+        screen.point_at(iced::Point::new(10.0, 10.0));
+        let _ = screen.simulate(iced_test::simulator::click());
+        assert_ne!(screen.simulate([number]), ignored);
     }
 
     #[test]

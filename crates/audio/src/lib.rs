@@ -3,12 +3,14 @@ mod duck;
 mod loudness;
 mod output;
 mod recorder;
+mod sync;
 
 pub use clean::clean_voice;
 pub use duck::Ducking;
 pub use loudness::{loudness, normalize};
 pub use output::{AudioOutput, OutputError};
 pub use recorder::{RecordError, Recorder, SPEECH_RATE};
+pub use sync::{SYNC_RATE, SoundPrint, offsets};
 
 use domain::{Clip, TICKS_PER_SECOND, TimeCode, Timeline, Track, TrackKind};
 

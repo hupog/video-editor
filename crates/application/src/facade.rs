@@ -3,6 +3,7 @@ use crate::drafting::{Drafting, Source};
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
 use crate::mapping::{self, invalid};
+use crate::multicam;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -18,7 +19,7 @@ use domain::{
     ClipId, Cube, Dictation, DraftRecord, EditCommand, ExportRequest, FaceFinder, Habit, History,
     HistoryChange, LightCopies, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, Origin,
     PlaybackEngine, PlaybackState, Preference, Project, ProjectId, ProjectRepository, Revision,
-    SequenceId, SettingsRepository, TimeCode, Timeline, Transform, VideoExporter,
+    SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline, Transform, VideoExporter,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -43,6 +44,7 @@ pub struct Ports {
     pub ai: Arc<dyn AiConnections>,
     pub preview: Arc<dyn MediaPreview>,
     pub faces: Arc<dyn FaceFinder>,
+    pub sounds: Arc<dyn SoundMatcher>,
     pub player: Option<Arc<dyn PlaybackEngine>>,
     pub dictation: Arc<dyn Dictation>,
     pub light_copies: PathBuf,
@@ -245,6 +247,27 @@ impl Shared {
         })?;
         let command = EditCommand::SetTransform { clip, transform };
         self.edit(id, revision, &[command], Origin::User)
+    }
+
+    fn create_multicam(
+        &self,
+        id: ProjectId,
+        recordings: &[Asset],
+        job: &JobHandle,
+    ) -> Result<JobOutcome> {
+        let offsets = self
+            .ports
+            .sounds
+            .offsets(recordings, &job.cancel, &|value| job.progress(value))
+            .map_err(mapping::media)?;
+        let (revision, commands) = self.with_history(id, |history| {
+            let commands = multicam::create(history.timeline(), recordings, &offsets)?;
+            Ok((history.revision(), commands))
+        })?;
+        self.edit(id, revision, &commands, Origin::User)?;
+        Ok(JobOutcome::MulticamCreated {
+            cameras: multicam::cameras(recordings).count(),
+        })
     }
 
     fn save(
@@ -695,7 +718,7 @@ fn named(output: &Path, suffix: &str) -> PathBuf {
     output.with_file_name(format!("{stem}-{suffix}.mp4"))
 }
 
-fn catalog(assets: &[Asset]) -> AssetCatalog {
+pub(crate) fn catalog(assets: &[Asset]) -> AssetCatalog {
     assets
         .iter()
         .map(|asset| (asset.id, asset.facts()))
@@ -1031,6 +1054,17 @@ impl TimelineService for Core {
     async fn follow_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>> {
         let shared = Arc::clone(&self.shared);
         blocking(move || shared.follow_face(ProjectId::from_uuid(project), clip)).await
+    }
+
+    async fn create_multicam(&self, project: Uuid, recordings: Vec<Uuid>) -> Result<JobId> {
+        let recordings = recordings
+            .into_iter()
+            .map(|asset| self.shared.asset(project, asset))
+            .collect::<Result<Vec<_>>>()?;
+        multicam::check(&recordings)?;
+        let (shared, id) = (Arc::clone(&self.shared), ProjectId::from_uuid(project));
+        let work = move |job| blocking(move || shared.create_multicam(id, &recordings, &job));
+        Ok(self.jobs.spawn(JobKind::Multicam, Lane::Network, work))
     }
 
     async fn copy(&self, project: Uuid, clips: Vec<Uuid>) -> Result<String> {

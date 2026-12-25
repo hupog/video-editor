@@ -6,7 +6,9 @@ pub(crate) enum Language {
     English,
 }
 
-const REASONS: [(&str, &str, &str); 31] = [
+const NO_SHARED_SOUND: &str = "no shared sound: ";
+
+const REASONS: [(&str, &str, &str); 37] = [
     (
         "valid .cube",
         "Ese archivo no es una LUT 3D .cube válida.",
@@ -162,6 +164,36 @@ const REASONS: [(&str, &str, &str); 31] = [
         "Este tipo de archivo no se puede usar.",
         "This kind of file cannot be used.",
     ),
+    (
+        "needs two recordings",
+        "Elige al menos dos grabaciones de la misma escena, y que una sea un vídeo.",
+        "Choose at least two recordings of the same scene, one of them a video.",
+    ),
+    (
+        "nine cameras at most",
+        "Una multicámara admite nueve cámaras como mucho.",
+        "A multicam takes nine cameras at most.",
+    ),
+    (
+        "recording of a multicam needs sound",
+        "Todas las grabaciones necesitan sonido, porque se sincronizan por él.",
+        "Every recording needs sound, because sound is what aligns them.",
+    ),
+    (
+        "camera was not recording",
+        "Esa cámara no estaba grabando en este momento.",
+        "That camera was not recording at this moment.",
+    ),
+    (
+        "the length of",
+        "No se sabe cuánto dura una de las grabaciones.",
+        "The length of one of the recordings is unknown.",
+    ),
+    (
+        NO_SHARED_SOUND,
+        "No encuentro un sonido común a todas. Esta no coincide con las demás",
+        "No sound is shared by all of them. This one does not match the others",
+    ),
 ];
 
 impl From<LanguageDto> for Language {
@@ -204,6 +236,7 @@ impl Language {
             JobKind::Draft => self.pick("Generando borrador", "Generating draft"),
             JobKind::Refinement => self.pick("Aplicando cambios", "Applying changes"),
             JobKind::Export => self.pick("Exportando", "Exporting"),
+            JobKind::Multicam => self.pick("Sincronizando cámaras", "Aligning cameras"),
             JobKind::Preview => {
                 self.pick("Preparando vista previa ligera", "Preparing light preview")
             }
@@ -219,7 +252,13 @@ impl Language {
                     self.pick("No se puede hacer", "Not possible")
                 )
             },
-            |(_, spanish, english)| self.pick(spanish, english).into(),
+            |(_, spanish, english)| {
+                let text = self.pick(spanish, english);
+                match reason.split_once(NO_SHARED_SOUND) {
+                    Some((_, file)) => format!("{text}: {file}"),
+                    None => text.into(),
+                }
+            },
         )
     }
 
@@ -312,5 +351,14 @@ mod tests {
                 .error(&error)
                 .starts_with("The track is locked")
         );
+    }
+
+    #[test]
+    fn a_recording_that_does_not_match_is_named() {
+        let error = ServiceError::Invalid {
+            reason: "no shared sound: fiesta.mp4".into(),
+        };
+        let shown = Language::Spanish.error(&error);
+        assert!(shown.ends_with("no coincide con las demás: fiesta.mp4"));
     }
 }
