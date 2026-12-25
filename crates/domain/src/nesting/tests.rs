@@ -411,7 +411,7 @@ fn a_crafted_file_with_a_cycle_a_missing_sequence_or_an_explosion_is_rejected() 
         let level = |value: u128| Uuid::from_u128(500 + value).to_string();
         let mut sequences = Vec::new();
         for value in 0..4 {
-            let clips: Vec<_> = (0..60_i64)
+            let clips: Vec<_> = (0..12_i64)
                 .map(|index| {
                     let mut clip = nested(saved);
                     clip["id"] = Uuid::from_u128(900 + u128::try_from(index).unwrap())

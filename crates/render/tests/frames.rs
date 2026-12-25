@@ -366,3 +366,25 @@ fn pixelation_hides_the_detail_of_videos_and_of_what_is_below_a_mask() {
     assert!(detail(&frame, 8) < 45, "{}", detail(&frame, 8));
     assert!(detail(&frame, 44) > 100);
 }
+
+#[test]
+fn a_frame_draws_a_bounded_number_of_nested_clips_apart() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let white = Source::eight(|_, _| 235, 128, 128);
+    let mut shown = |extra: usize| {
+        let mut last = ClipId::generate();
+        for _ in 0..extra {
+            last = ClipId::generate();
+            compositor.compose_nested(last, &[white.drawing(TransferCurve::Sdr, 0)]);
+        }
+        let nested = Drawing {
+            clip: last,
+            pixels: Pixels::Nested,
+            ..white.drawing(TransferCurve::Sdr, 0)
+        };
+        luma(&compositor.render(&[nested]).unwrap(), 32, 64)
+    };
+    assert!(shown(32) > 200);
+    assert!(shown(33) < 20);
+    assert!(shown(32) > 200);
+}

@@ -8,7 +8,7 @@ use crate::timeline::{
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const MAX_DEPTH: usize = 4;
-const MAX_CLIPS: usize = 100_000;
+const MAX_CLIPS: usize = 10_000;
 const SAME_GAIN: f32 = 0.001;
 
 const fn opened(clip: &Clip) -> Option<SequenceId> {

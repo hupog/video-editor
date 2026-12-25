@@ -9,6 +9,7 @@ use std::num::NonZeroU64;
 use video_surface::{GpuHandle, SAMPLE_SIDE};
 
 const MAX_LAYERS: usize = 64;
+const MAX_NESTED: usize = 32;
 const UNIFORM_STRIDE: usize = 256;
 const COMPOSED: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -263,6 +264,11 @@ impl Compositor {
     }
 
     pub fn compose_nested(&mut self, clip: ClipId, drawings: &[Drawing<'_>]) {
+        let drawn = |own: &&Uploaded| own.shape.format == COMPOSED && own.frame == self.frame;
+        if self.uploads.values().filter(drawn).count() >= MAX_NESTED {
+            self.uploads.remove(&clip);
+            return;
+        }
         let shape = Shape {
             size: self.size,
             transparent: true,
