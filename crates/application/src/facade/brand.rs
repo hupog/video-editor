@@ -167,7 +167,13 @@ impl Shared {
         catalog: &AssetCatalog,
     ) -> Vec<EditCommand> {
         let mut all = commands.to_vec();
-        let (Ok(kit), Ok(after)) = (self.brand(), domain::apply(before, commands, catalog)) else {
+        let Ok(kit) = self.brand() else {
+            return all;
+        };
+        if kit == BrandKit::default() {
+            return all;
+        }
+        let Ok(after) = domain::apply(before, commands, catalog) else {
             return all;
         };
         let extra = branding::completed(before, &after, assets, &kit);
