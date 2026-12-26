@@ -5,7 +5,7 @@ use contracts::{
 };
 use domain::{
     Animated, BlendMode, Clip, Easing, EditCommand, EditError, Effect, EffectId, EffectKind,
-    EffectParameter, EffectPreset, Handles, TimeCode, TransitionKind,
+    EffectParameter, EffectPreset, Handles, TimeCode, Transform, TransitionKind,
 };
 use uuid::Uuid;
 
@@ -209,6 +209,28 @@ fn with_value(
     Ok(())
 }
 
+fn fills(effects: &[Effect]) -> bool {
+    effects
+        .iter()
+        .any(|effect| effect.kind == EffectKind::BackgroundFill)
+}
+
+pub(crate) fn stacked(clip: &Clip, effects: Vec<Effect>) -> Vec<EditCommand> {
+    let centered = Transform {
+        fit: clip.transform.fit,
+        rotation: clip.transform.rotation.clone(),
+        opacity: clip.transform.opacity.clone(),
+        ..Transform::default()
+    };
+    let is_new = fills(&effects) && !fills(&clip.effects) && clip.transform != centered;
+    let mut commands = vec![command(clip, effects)];
+    commands.extend(is_new.then_some(EditCommand::SetTransform {
+        clip: clip.id,
+        transform: centered,
+    }));
+    commands
+}
+
 fn command(clip: &Clip, effects: Vec<Effect>) -> EditCommand {
     EditCommand::SetEffects {
         clip: clip.id,
@@ -216,7 +238,7 @@ fn command(clip: &Clip, effects: Vec<Effect>) -> EditCommand {
     }
 }
 
-pub(crate) fn changed(clip: &Clip, change: EffectChangeDto) -> Result<EditCommand> {
+pub(crate) fn changed(clip: &Clip, change: EffectChangeDto) -> Result<Vec<EditCommand>> {
     let mut effects = clip.effects.clone();
     match change {
         EffectChangeDto::Add { kind } => effects.push(Effect::new(asked(&KINDS, kind))),
@@ -264,7 +286,7 @@ pub(crate) fn changed(clip: &Clip, change: EffectChangeDto) -> Result<EditComman
         }
         EffectChangeDto::Clear => effects.clear(),
     }
-    Ok(command(clip, effects))
+    Ok(stacked(clip, effects))
 }
 
 pub(crate) fn renewed(effects: Vec<Effect>) -> Vec<Effect> {

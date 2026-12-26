@@ -91,6 +91,28 @@ async fn a_stack_is_built_reordered_animated_and_undone_step_by_step() {
 }
 
 #[tokio::test]
+async fn a_filled_background_centers_the_clip_in_the_same_step() {
+    let (setup, clip) = titled().await;
+    let look = LookDto {
+        x: 0.4,
+        scale: 1.5,
+        opacity: 0.8,
+        ..LookDto::default()
+    };
+    applied(&setup, TimelineCommandDto::SetLook { clip, look }).await;
+    let kind = EffectKindDto::BackgroundFill;
+    let shown = changed(&setup, clip, EffectChangeDto::Add { kind }).await;
+    let expected = LookDto {
+        opacity: 0.8,
+        ..LookDto::default()
+    };
+    assert_eq!(picture(&shown).look, expected);
+    let back = setup.core.undo(setup.project).await.unwrap();
+    assert_eq!(picture(&back).look, look);
+    assert_eq!(kinds(picture(&back)), []);
+}
+
+#[tokio::test]
 async fn saved_effects_are_used_by_name_on_other_clips_and_after_a_restart() {
     let (setup, clip) = titled().await;
     let kind = EffectKindDto::Glow;

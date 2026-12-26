@@ -114,13 +114,6 @@ pub(crate) fn commands(
             at_ticks,
             mode,
         } => return paste(timeline, &content, time(at_ticks), placement(mode)),
-        TimelineCommandDto::SetLook { clip, look } => {
-            let (_, found) = find(timeline, clip)?;
-            EditCommand::SetTransform {
-                clip: found.id,
-                transform: transform(&found.transform, &look),
-            }
-        }
         TimelineCommandDto::SetCaptionLook { clip, look } => EditCommand::SetCaptionStyle {
             track: find(timeline, clip)?.0.id,
             style: mapping::caption_style(look),
@@ -150,11 +143,14 @@ pub(crate) fn commands(
         TimelineCommandDto::SwitchAngle { track, at_ticks } => {
             return multicam::switch(timeline, assets, track, time(at_ticks));
         }
-        request @ (TimelineCommandDto::SetMask { .. }
+        request @ (TimelineCommandDto::SetLook { .. }
+        | TimelineCommandDto::SetMask { .. }
         | TimelineCommandDto::HoldMask { .. }
         | TimelineCommandDto::ChangeEffects { .. }
         | TimelineCommandDto::SetBlend { .. }
-        | TimelineCommandDto::ApplyMove { .. }) => picture(request, timeline, assets)?,
+        | TimelineCommandDto::ApplyMove { .. }) => {
+            return picture(request, timeline, assets);
+        }
         other => simple(other),
     };
     Ok(vec![single])
@@ -164,34 +160,36 @@ fn picture(
     request: TimelineCommandDto,
     timeline: &Timeline,
     assets: &[Asset],
-) -> Result<EditCommand> {
-    match request {
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
+        TimelineCommandDto::SetLook { clip, look } => {
+            let (_, found) = find(timeline, clip)?;
+            EditCommand::SetTransform {
+                clip: found.id,
+                transform: transform(&found.transform, &look),
+            }
+        }
         TimelineCommandDto::SetMask { clip, mask } => {
-            Ok(masking::changed(find(timeline, clip)?.1, mask))
+            masking::changed(find(timeline, clip)?.1, mask)
         }
         TimelineCommandDto::HoldMask { clip, at_ticks } => {
-            masking::held(find(timeline, clip)?.1, time(at_ticks))
+            masking::held(find(timeline, clip)?.1, time(at_ticks))?
         }
         TimelineCommandDto::ChangeEffects { clip, change } => {
-            effects::changed(find(timeline, clip)?.1, change)
+            return effects::changed(find(timeline, clip)?.1, change);
         }
-        TimelineCommandDto::SetBlend { clip, blend } => Ok(effects::blended(clip, blend)),
+        TimelineCommandDto::SetBlend { clip, blend } => effects::blended(clip, blend),
         TimelineCommandDto::ApplyMove {
             clip,
             style,
             at_ticks,
         } => {
             let (_, found) = find(timeline, clip)?;
-            Ok(moves::applied(
-                timeline,
-                found,
-                assets,
-                style,
-                time(at_ticks),
-            ))
+            moves::applied(timeline, found, assets, style, time(at_ticks))
         }
-        _ => Err(edit(&EditError::NotApplicable)),
-    }
+        _ => return Err(edit(&EditError::NotApplicable)),
+    };
+    Ok(vec![single])
 }
 
 fn inside(

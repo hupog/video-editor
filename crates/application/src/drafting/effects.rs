@@ -1,5 +1,5 @@
 use super::{Drafting, TRANSITION, color, parse, spec};
-use crate::effects::renewed;
+use crate::effects::{renewed, stacked};
 use crate::moves;
 use contracts::MoveDto;
 use domain::{
@@ -360,8 +360,7 @@ impl Drafting {
     }
 
     fn replace_effects(&mut self, clip: &Clip, effects: Vec<Effect>) -> Result<String, String> {
-        let clip = clip.id;
-        self.edit(vec![EditCommand::SetEffects { clip, effects }])?;
+        self.edit(stacked(clip, effects))?;
         Ok("ok".into())
     }
 
