@@ -15,7 +15,10 @@ pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService};
 pub use model::*;
 pub use nesting::NestedDto;
-pub use options::{Area, ClipType, Level, ToolOption, Words, option, options};
+pub use options::{
+    Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,
+    ToolboxService, Words, is_in_use, option, options,
+};
 pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,

@@ -1,4 +1,5 @@
 mod examples;
+mod toolbox;
 mod voice;
 mod web;
 
@@ -520,10 +521,10 @@ impl Shared {
         .await?;
         let mut extra = self.frame_faces(id, &drafting, &job.cancel).await?;
         let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        let request = brief.text.to_lowercase();
+        let request = brief.text.clone();
         let wants_captions = ["subt", "caption"]
             .iter()
-            .any(|word| request.contains(word));
+            .any(|word| request.to_lowercase().contains(word));
         extra.extend(domain::habitual_edits(
             &self.draft_habits(&examples, choice)?,
             &before,
@@ -550,6 +551,8 @@ impl Shared {
                 },
             )
             .map_err(mapping::storage("project"))?;
+        self.choose_tools(id, provider.as_ref(), &request, &job.cancel)
+            .await;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -878,6 +881,7 @@ impl ProjectService for Core {
             .projects
             .create(&project, &timeline)
             .map_err(mapping::storage("project"))?;
+        self.shared.start_tools(project.id)?;
         Ok(summary(project))
     }
 
@@ -1101,6 +1105,8 @@ impl AiEditService for Core {
         let id = ProjectId::from_uuid(project);
         let choice = brief.example;
         let brief = mapping::brief(brief)?;
+        self.shared.assets(id)?;
+        self.shared.suit_tools(id, &brief.text)?;
         self.shared.assistant(AiTask::Draft)?;
         self.shared.drafting(id, Some(&brief))?;
         self.shared.examples_for(id, &brief.text, choice)?;

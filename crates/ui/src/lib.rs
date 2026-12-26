@@ -25,7 +25,7 @@ mod web;
 use contracts::{
     AiEditService, AnalysisService, DictationService, EventStream, ExampleService, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
-    SetupService, TimelineService, VoiceService, WebMediaService,
+    SetupService, TimelineService, ToolboxService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -45,6 +45,7 @@ pub trait Services:
     + EventStream
     + WebMediaService
     + ExampleService
+    + ToolboxService
 {
 }
 
@@ -63,6 +64,7 @@ impl<T> Services for T where
         + EventStream
         + WebMediaService
         + ExampleService
+        + ToolboxService
 {
 }
 

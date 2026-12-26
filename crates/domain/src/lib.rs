@@ -12,6 +12,7 @@ mod ports;
 mod project;
 mod time;
 mod timeline;
+mod toolbox;
 mod web;
 
 pub use animated::{Animated, Easing, Keyframe};
@@ -44,4 +45,5 @@ pub use timeline::{
     Mask, MaskShape, Sequence, Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState,
     Transform, Transition, TransitionKind, Violation, Word,
 };
+pub use toolbox::{PickedBy, StartSet, ToolDefaults, ToolView};
 pub use web::{Credit, LicenseTerms, WebError, WebItem, WebLibrary, WebPage, WebQuery, WebSource};

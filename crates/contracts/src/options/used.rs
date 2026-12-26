@@ -1,0 +1,143 @@
+use super::ClipType;
+use crate::model::{
+    CaptionLook, ClipDto, ClipKind, ColorDto, KeyDto, LookDto, LookProperty, TrackType, VolumeDto,
+};
+
+impl ClipType {
+    pub const fn of(clip: &ClipDto, track: TrackType) -> Self {
+        match (&clip.kind, track) {
+            (ClipKind::Title { .. }, _) => Self::Title,
+            (ClipKind::Caption { .. }, _) => Self::Caption,
+            (ClipKind::Adjustment, _) => Self::Adjustment,
+            (_, TrackType::Audio) => Self::Sound,
+            (ClipKind::Asset { .. }, _) => Self::Video,
+            (ClipKind::Nested { .. }, _) => Self::Nested,
+        }
+    }
+}
+
+#[expect(
+    clippy::float_cmp,
+    reason = "an untouched value is exactly the starting one"
+)]
+pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
+    let (look, color, volume) = (&clip.look, &clip.color, &clip.volume);
+    let (still, plain, quiet) = (
+        LookDto::default(),
+        ColorDto::default(),
+        VolumeDto::default(),
+    );
+    let animated = |property| clip.is_animated(property);
+    match id {
+        "clip.disable" => clip.disabled,
+        "clip.open-nested" | "clip.unnest" => matches!(clip.kind, ClipKind::Nested { .. }),
+        "clip.position" => {
+            (look.x, look.y) != (still.x, still.y)
+                || animated(LookProperty::X)
+                || animated(LookProperty::Y)
+        }
+        "clip.scale" => look.scale != still.scale || animated(LookProperty::Scale),
+        "clip.rotation" => {
+            look.rotation_degrees != still.rotation_degrees || animated(LookProperty::Rotation)
+        }
+        "clip.opacity" => look.opacity != still.opacity || animated(LookProperty::Opacity),
+        "clip.keyframes" => !clip.keyframes.is_empty(),
+        "speed.constant" => clip.speed_percent != 100.0,
+        "effect.mask" => clip.mask.is_some(),
+        "effect.mask-face" => clip.keyframes.iter().any(|key| key.property.is_of_mask()),
+        "effect.vignette" => color.vignette != plain.vignette,
+        "effect.pixelate" => color.pixelate != plain.pixelate,
+        "effect.chroma" => color.key != KeyDto::None,
+        "transition.start" => clip.transition.is_some(),
+        "color.exposure" => color.exposure != plain.exposure,
+        "color.contrast" => color.contrast != plain.contrast,
+        "color.saturation" => color.saturation != plain.saturation,
+        "color.temperature" => color.temperature != plain.temperature,
+        "color.tones" => (color.shadows, color.highlights) != (plain.shadows, plain.highlights),
+        "color.wheels" => {
+            [color.shadow_tint, color.midtone_tint, color.highlight_tint] != [[0.0; 3]; 3]
+        }
+        "color.curve" => color.curve != plain.curve,
+        "color.lut" => clip.lut.is_some(),
+        "sound.gain" => volume.gain_db != quiet.gain_db,
+        "sound.fades" => {
+            (volume.fade_in_ticks, volume.fade_out_ticks)
+                != (quiet.fade_in_ticks, quiet.fade_out_ticks)
+        }
+        "sound.duck" => volume.duck_db != quiet.duck_db,
+        "sound.clean-voice" => volume.clean_voice,
+        "title.text" => matches!(clip.kind, ClipKind::Title { .. } | ClipKind::Caption { .. }),
+        "title.caption-style" => {
+            matches!(&clip.kind, ClipKind::Caption { style, .. } if *style != CaptionLook::Block)
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{MaskDto, MaskShapeDto, TICKS_PER_SECOND, TransitionDto, TransitionStyle};
+    use crate::options::options;
+    use uuid::Uuid;
+
+    fn video() -> ClipDto {
+        ClipDto {
+            id: Uuid::nil(),
+            start_ticks: 0,
+            duration_ticks: TICKS_PER_SECOND,
+            kind: ClipKind::Asset {
+                asset_id: Uuid::nil(),
+                source_start_ticks: 0,
+            },
+            link_id: None,
+            disabled: false,
+            speed_percent: 100.0,
+            look: LookDto::default(),
+            color: ColorDto::default(),
+            lut: None,
+            mask: None,
+            volume: VolumeDto::default(),
+            transition: None,
+            keyframes: Vec::new(),
+        }
+    }
+
+    fn used(clip: &ClipDto) -> Vec<&'static str> {
+        options()
+            .map(|option| option.id)
+            .filter(|id| is_in_use(clip, id))
+            .collect()
+    }
+
+    #[test]
+    fn a_new_clip_uses_nothing_and_a_changed_one_uses_what_changed() {
+        let mut clip = video();
+        assert_eq!(used(&clip), [""; 0]);
+        clip.mask = Some(MaskDto::new(MaskShapeDto::Ellipse));
+        clip.color.curve[2] = 0.1;
+        clip.transition = Some(TransitionDto {
+            style: TransitionStyle::Dissolve,
+            duration_ticks: 1,
+        });
+        clip.speed_percent = 50.0;
+        clip.volume.duck_db = 6.0;
+        assert_eq!(
+            used(&clip),
+            [
+                "speed.constant",
+                "effect.mask",
+                "transition.start",
+                "color.curve",
+                "sound.duck"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_video_and_its_sound_have_different_options() {
+        let clip = video();
+        assert_eq!(ClipType::of(&clip, TrackType::Video), ClipType::Video);
+        assert_eq!(ClipType::of(&clip, TrackType::Audio), ClipType::Sound);
+    }
+}

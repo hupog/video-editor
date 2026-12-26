@@ -9,6 +9,7 @@ use crate::project::{
 };
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
+use crate::toolbox::{ToolDefaults, ToolView};
 use crate::web::Credit;
 use async_trait::async_trait;
 use serde_json::Value;
@@ -64,6 +65,10 @@ pub trait SettingsRepository: Send + Sync {
         project: ProjectId,
         script: &VoiceScript,
     ) -> Result<(), StorageError>;
+    fn tool_view(&self, project: ProjectId) -> Result<Option<ToolView>, StorageError>;
+    fn save_tool_view(&self, project: ProjectId, view: &ToolView) -> Result<(), StorageError>;
+    fn tool_defaults(&self) -> Result<Option<ToolDefaults>, StorageError>;
+    fn save_tool_defaults(&self, defaults: &ToolDefaults) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
