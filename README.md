@@ -156,6 +156,22 @@ Los archivos se guardan en `brand`, dentro de la carpeta de los proyectos. **No 
 
 Por línea de comandos: `brand show`, `brand import <kit>`, `brand export <kit>`, `brand apply <proyecto>`, `brand remove <proyecto>`.
 
+## Títulos, formas y subtítulos
+**Títulos.** Un título usa el diseño de todo el vídeo hasta que eliges **Propio** en el inspector. A partir de ahí cambias solo ese: letra, color, tamaño, contorno, sombra, fondo, alineación y espacios. En el texto, Intro guarda y Mayús + Intro añade una línea. Win + punto abre los emojis de Windows, que salen en color con la letra del sistema.
+
+**Entradas y salidas.** Fundido, deslizar en cuatro direcciones, máquina de escribir, por palabras, rebote y acercar, con su duración. Sirven para títulos, subtítulos y formas. En los subtítulos cambian todos los de la pista.
+
+**Listos para usar.** Con el clic derecho en la línea de tiempo añades un rótulo con nombre y cargo, créditos que suben, una cuenta atrás, un contador, una barra de progreso o una forma (rectángulo, elipse, línea y flecha). Son clips normales: se mueven, se cortan y se editan como los demás. Una forma queda por encima o por debajo del vídeo según su pista, y admite máscara, fotogramas clave, efectos, modos de fusión, transiciones y movimientos listos.
+
+**Subtítulos.** La pestaña **Subtítulos**, junto a Medios, los enseña en una lista para corregir textos y tiempos, dividir, unir y saltar a cada uno.
+- **Importar** trae un archivo SRT o VTT (hasta 5 MB y 5000 subtítulos) y sustituye los que haya. Avisa de los que no se pueden usar.
+- **Limitar las letras por línea** reparte en varios los subtítulos demasiado largos.
+- Al exportar, los subtítulos van en el vídeo, en un archivo aparte con el mismo nombre o en los dos sitios.
+
+En la línea de comandos: `video-editor title --help` y `video-editor export <proyecto> video.mp4 --subtitles srt`.
+
+Límites: los créditos caben hasta unos 8000 píxeles de alto (unas 140 líneas); para más, usa dos clips seguidos.
+
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).
 

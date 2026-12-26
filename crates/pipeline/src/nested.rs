@@ -3,8 +3,9 @@ use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use domain::{
     Animated, BlendMode, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, Effect,
-    EffectKind, ExportRequest, Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId,
-    TrackKind, Transition, TransitionKind, Word, apply,
+    EffectKind, ExportRequest, Motion, MotionKind, Placement, SequenceId, Shape, ShapeKind,
+    StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition, TransitionKind, Word,
+    apply,
 };
 use render::headless_gpu;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,26 @@ fn edited(request: &ExportRequest, timeline: &Timeline, commands: &[EditCommand]
 fn media(timeline: &Timeline, kind: TrackKind) -> Vec<Clip> {
     let clips = timeline.clips().filter(|(track, _)| track.kind == kind);
     clips.map(|(_, clip)| clip.clone()).collect()
+}
+
+fn arrow() -> Shape {
+    Shape {
+        kind: ShapeKind::Arrow,
+        width: 0.6,
+        height: 0.2,
+        roundness: 0.0,
+        fill: Some([40, 90, 200]),
+        outline: None,
+        fills_up: true,
+    }
+}
+
+fn popping(mut clip: Clip) -> Clip {
+    clip.graphic.entrance = Some(Motion {
+        kind: MotionKind::Pop,
+        duration: ms(600),
+    });
+    clip
 }
 
 fn montage() -> Montage {
@@ -64,6 +85,12 @@ fn montage() -> Montage {
     inner_title.transform.y = Animated::Fixed(0.2);
     let mut outer_title = clip(2500, 600, title("Fuera"));
     outer_title.transform.y = Animated::Fixed(0.35);
+    let arrow = clip(100, 2000, Content::Shape { shape: arrow() });
+    let arrow = popping(arrow);
+    inner_title.graphic.entrance = Some(Motion {
+        kind: MotionKind::Typewriter,
+        duration: ms(500),
+    });
     let caption = Content::Caption {
         words: vec![Word {
             text: "hola".into(),
@@ -86,6 +113,7 @@ fn montage() -> Montage {
         pictures[2].id,
         layer.id,
         inner_title.id,
+        arrow.id,
         background.id,
     ];
     let commands = [
@@ -97,6 +125,7 @@ fn montage() -> Montage {
             clips: vec![
                 (layers, layer),
                 (layers, inner_title),
+                (top, arrow),
                 (top, outer_title),
                 (words, clip(100, 3000, caption)),
                 (music, background),
@@ -296,7 +325,11 @@ fn effects_blend_modes_and_transitions_look_the_same_inside_a_nested_clip() {
     let layer = pictures
         .iter()
         .find(|clip| clip.content == Content::Adjustment);
+    let shape = pictures
+        .iter()
+        .find(|clip| matches!(clip.content, Content::Shape { .. }));
     let (joined, layer) = (joined.unwrap().id, layer.unwrap().id);
+    let shape = shape.unwrap().id;
     let effects = |kinds: &[EffectKind]| kinds.iter().copied().map(Effect::new).collect();
     let commands = [
         EditCommand::SetTransition {
@@ -318,6 +351,18 @@ fn effects_blend_modes_and_transitions_look_the_same_inside_a_nested_clip() {
         EditCommand::SetBlend {
             clip: joined,
             blend: BlendMode::Screen,
+        },
+        EditCommand::SetTransition {
+            clip: shape,
+            transition: Some(Transition::new(TransitionKind::WipeLeft, ms(500))),
+        },
+        EditCommand::SetEffects {
+            clip: shape,
+            effects: effects(&[EffectKind::Glow, EffectKind::DropShadow]),
+        },
+        EditCommand::SetBlend {
+            clip: shape,
+            blend: BlendMode::Difference,
         },
     ];
     montage.timeline = Arc::new(edited(&montage.request, &montage.timeline, &commands));

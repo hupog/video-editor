@@ -11,6 +11,7 @@ mod toolbox;
 pub use fake::FakeServices;
 pub use studio::Studio;
 pub use toolbox::Tools;
+mod subtitles;
 mod support;
 pub use support::Storeroom;
 

@@ -1,5 +1,6 @@
 pub(crate) mod brand;
 pub(crate) mod examples;
+pub(crate) mod graphics;
 pub(crate) mod posts;
 pub(crate) mod support;
 pub(crate) mod toolbox;
@@ -239,8 +240,8 @@ fn keyframes(clip: &Clip) -> Vec<KeyframeDto> {
     found
 }
 
-fn clip(clip: &Clip) -> ClipDto {
-    let kind = match &clip.content {
+fn kind(content: &Content) -> ClipKind {
+    match content {
         Content::Asset {
             asset_id,
             source_start,
@@ -269,12 +270,18 @@ fn clip(clip: &Clip) -> ClipDto {
             sequence: *sequence.as_uuid(),
             source_start_ticks: source_start.ticks(),
         },
-    };
+        Content::Shape { shape } => ClipKind::Shape {
+            shape: graphics::shape(shape),
+        },
+    }
+}
+
+fn clip(clip: &Clip) -> ClipDto {
     ClipDto {
         id: *clip.id.as_uuid(),
         start_ticks: clip.start.ticks(),
         duration_ticks: clip.duration.ticks(),
-        kind,
+        kind: kind(&clip.content),
         link_id: clip.link.map(|link| *link.as_uuid()),
         disabled: clip.disabled,
         speed_percent: speed_percent(clip),
@@ -336,6 +343,7 @@ fn clip(clip: &Clip) -> ClipDto {
         keyframes: keyframes(clip),
         effects: effects::effects(clip),
         blend: effects::blend(clip.blend),
+        graphic: graphics::graphic(&clip.graphic),
     }
 }
 
@@ -364,6 +372,16 @@ pub(crate) fn text_style(style: &TextStyle) -> TextStyleDto {
         size: style.size,
         caption_height: style.caption_height,
         font: style.font.as_ref().map(brand::file),
+        outline: style.outline,
+        outline_width: style.outline_width,
+        shadow: style.shadow.map(graphics::shadow),
+        background: style.background.map(graphics::backdrop),
+        align: graphics::align(style.align),
+        letter_spacing: style.letter_spacing,
+        line_spacing: style.line_spacing,
+        rest_size: style.rest_size,
+        line_letters: style.line_letters,
+        caption_lines: style.caption_lines,
     }
 }
 
@@ -374,6 +392,16 @@ pub(crate) fn text_style_from(style: TextStyleDto) -> TextStyle {
         size: style.size,
         caption_height: style.caption_height,
         font: style.font.map(brand::file_from),
+        outline: style.outline,
+        outline_width: style.outline_width,
+        shadow: style.shadow.map(graphics::shadow_from),
+        background: style.background.map(graphics::backdrop_from),
+        align: graphics::align_from(style.align),
+        letter_spacing: style.letter_spacing,
+        line_spacing: style.line_spacing,
+        rest_size: style.rest_size,
+        line_letters: style.line_letters,
+        caption_lines: style.caption_lines,
     }
 }
 

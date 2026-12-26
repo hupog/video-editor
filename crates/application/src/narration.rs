@@ -1,3 +1,4 @@
+use crate::captions::{longest, moving_like};
 use crate::manual::{Transcripts, add_track};
 use crate::manual::{caption_destination, caption_style, caption_track, spoken_captions};
 use domain::{
@@ -82,8 +83,9 @@ pub(crate) fn attach(
         placement: Placement::Strict,
     });
     commands.extend(lowered_under(timeline, &voice, transcripts, catalog)?);
-    let style = caption_style(caption_track(timeline));
-    let spoken = spoken_captions(transcripts, &voice, &style);
+    let known = caption_track(timeline);
+    let design = (&caption_style(known), longest(timeline.text_style()));
+    let spoken = moving_like(known, spoken_captions(transcripts, &voice, design));
     let has_captions = !spoken.is_empty();
     if has_captions {
         let captions = caption_destination(timeline, &mut commands);
