@@ -26,5 +26,6 @@ pub(crate) fn example(example: &Example) -> ExampleDto {
         titles: style.titles,
         transitions: style.transitions.as_ref().map(joined),
         words_per_minute: style.words_per_minute,
+        tempo: style.tempo,
     }
 }

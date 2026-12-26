@@ -9,6 +9,7 @@ use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::multicam;
 use crate::nested::Nested;
+use crate::rhythm::{self, Rhythm};
 use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
@@ -21,7 +22,7 @@ use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, CreditDto, Curve,
-    ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode,
+    ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PausesDto, PlaceMode,
     ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto,
     TimelineDto, TrackDto, TrackType, TrimStyle,
 };
@@ -122,6 +123,7 @@ pub(crate) enum Message {
     MenuAsked(Rectangle),
     Examples(examples::Message),
     Tools(toolbox::Message),
+    Rhythm(rhythm::Message),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +198,8 @@ enum Change {
     Apply(Vec<TimelineCommandDto>),
     FollowFace(Uuid),
     MaskFace(Uuid),
+    CutOnBeat(Vec<Uuid>),
+    RemovePauses(u64, Vec<Uuid>, PausesDto),
     Undo,
     Redo,
 }
@@ -257,6 +261,7 @@ pub(crate) struct Editor {
     voice: Voice,
     examples: Examples,
     toolbox: Toolbox,
+    rhythm: Rhythm,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -388,6 +393,7 @@ impl Editor {
             voice: Voice::default(),
             examples: Examples::default(),
             toolbox: Toolbox::default(),
+            rhythm: Rhythm::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -478,6 +484,10 @@ impl Editor {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
                     Change::FollowFace(clip) => services.follow_face(id, clip).await,
                     Change::MaskFace(clip) => services.mask_face(id, clip).await,
+                    Change::CutOnBeat(clips) => services.cut_on_beat(id, clips).await,
+                    Change::RemovePauses(revision, clips, pauses) => {
+                        services.remove_pauses(id, revision, clips, pauses).await
+                    }
                     Change::Undo => services.undo(id).await,
                     Change::Redo => services.redo(id).await,
                 }
@@ -607,6 +617,12 @@ impl Editor {
             Choice::Open(clip) => self.open_nested(clip),
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
+            Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
+            Choice::FindPauses => {
+                self.exporting = None;
+                let clips = self.selected();
+                self.propose_pauses(clips, PausesDto::default())
+            }
             Choice::SelectFrom(at) => {
                 self.selection = self
                     .clips()
@@ -641,7 +657,8 @@ impl Editor {
         self.timeline = self.nested.shown();
         self.look_at(playhead);
         self.inspect();
-        self.load_pictures()
+        self.rhythm.close();
+        Task::batch([self.load_pictures(), self.measure_beats()])
     }
 
     fn look_at(&mut self, playhead: i64) {
@@ -755,7 +772,58 @@ impl Editor {
         self.selection.retain(|id| known.contains(id));
         self.inspect();
         self.cache.clear();
-        self.load_pictures()
+        self.rhythm.close();
+        Task::batch([self.load_pictures(), self.measure_beats()])
+    }
+
+    fn measure_beats(&mut self) -> Task<Message> {
+        let Some(timeline) = &self.timeline else {
+            return Task::none();
+        };
+        let project = self.project.id;
+        let measured = self.rhythm.measure(&self.services, project, timeline);
+        measured.map(Message::Rhythm)
+    }
+
+    fn propose_pauses(&mut self, clips: Vec<Uuid>, pauses: PausesDto) -> Task<Message> {
+        let project = self.project.id;
+        let proposed = self.rhythm.propose(&self.services, project, clips, pauses);
+        proposed.map(Message::Rhythm)
+    }
+
+    fn rhythm_changed(&mut self, message: rhythm::Message, language: Language) -> Task<Message> {
+        match message {
+            rhythm::Message::Measured(asset, Ok(found)) => {
+                self.rhythm.measured(asset, found);
+                self.cache.clear();
+            }
+            rhythm::Message::Measured(_, Err(error)) => {
+                tracing::warn!(%error, "the beats of a song were not found");
+            }
+            rhythm::Message::Found(pauses, Ok(found)) => self.rhythm.found(pauses, found),
+            rhythm::Message::Found(_, Err(error)) => {
+                self.rhythm.close();
+                self.fail(&error, language);
+            }
+            rhythm::Message::Toggled(pauses) => {
+                let clips = self.rhythm.proposed_clips();
+                return self.propose_pauses(clips, pauses);
+            }
+            rhythm::Message::Remove => {
+                if let Some(removal) = self.rhythm.accept() {
+                    let rhythm::Removal {
+                        revision,
+                        clips,
+                        pauses,
+                    } = removal;
+                    return self.change(Change::RemovePauses(revision, clips, pauses));
+                }
+            }
+            rhythm::Message::Closed => {
+                self.rhythm.close();
+            }
+        }
+        Task::none()
     }
 
     fn inspect(&mut self) {
@@ -999,6 +1067,7 @@ impl Editor {
             Message::Web(event) => return self.web_event(event, language),
             Message::Voice(message) => return self.voice_changed(message, language),
             Message::Tools(message) => return self.tools_changed(message, language),
+            Message::Rhythm(message) => return self.rhythm_changed(message, language),
             other => return self.work(other, language),
         }
         Task::none()
@@ -1215,6 +1284,7 @@ impl Editor {
     fn export(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ShowExport(shown) => {
+                self.rhythm.close();
                 let current = self.timeline.as_ref().and_then(|timeline| {
                     let size = (timeline.width, timeline.height);
                     FormatDto::ALL
@@ -1733,6 +1803,7 @@ impl Editor {
             Shortcut::Dismiss if self.menu.is_some() => self.menu = None,
             Shortcut::Dismiss if self.toolbox.spot().is_some() => self.toolbox.close(),
             Shortcut::Dismiss if self.exporting.is_some() => self.exporting = None,
+            Shortcut::Dismiss if self.rhythm.close() => {}
             Shortcut::Dismiss if self.outbound.is_some() => self.outbound = None,
             Shortcut::Dismiss => {
                 self.selection.clear();
@@ -1876,6 +1947,8 @@ impl Editor {
         .on_resize(8, Message::PanelResized);
         let mut page = Column::new().spacing(8).padding(8);
         page = page.push(self.bar(language));
+        let proposal = self.rhythm.view(language);
+        page = page.push(proposal.map(|bar| bar.map(Message::Rhythm)));
         if let Some(notice) = &self.notice {
             page = page.push(
                 container(
@@ -2374,6 +2447,7 @@ impl Editor {
                     names: &self.names,
                     waveforms: &self.waveforms,
                     thumbnails: &self.thumbnails,
+                    beats: &self.rhythm.beats,
                     selection: &self.selection,
                     playhead: self.playhead,
                     zoom: self.zoom,

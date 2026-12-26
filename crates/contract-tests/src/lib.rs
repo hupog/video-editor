@@ -4,6 +4,7 @@
 )]
 
 mod fake;
+mod rhythm;
 mod studio;
 mod toolbox;
 

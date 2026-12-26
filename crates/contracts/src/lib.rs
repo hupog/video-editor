@@ -5,6 +5,7 @@ mod examples;
 mod model;
 mod nesting;
 mod options;
+mod rhythm;
 mod services;
 mod voice;
 mod web;
@@ -19,6 +20,7 @@ pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,
     ToolboxService, Words, is_in_use, option, options,
 };
+pub use rhythm::{BeatsDto, FoundPausesDto, PauseCutDto, PausesDto, RhythmService};
 pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,

@@ -181,7 +181,7 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 |---|---|---|
 | `AiProvider`, `AiConnections` | `ai-providers`: API de Claude, Ollama, y Claude Code o Codex con la suscripción del usuario | otros proveedores |
 | `MediaProbe` | `media-io` | |
-| `MediaAnalyzer` | `pipeline`: Whisper, silencios y escenas | caras, ritmo, embeddings |
+| `MediaAnalyzer` | `pipeline`: Whisper, silencios, escenas y ritmo | caras, embeddings |
 | `VideoExporter` | `pipeline`: decodificar, componer y codificar | proxies |
 | `ProjectRepository`, `SettingsRepository` | `storage` (SQLite) | sincronización opcional |
 
@@ -324,6 +324,7 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 - **Transcripción:** Whisper large-v3-turbo como candidato en ambos equipos, con modelos menores como reserva. Vulkan en Windows, para no depender de NVIDIA, y Metal en macOS.
 - **Caras:** `ort` con DirectML o CoreML. Solo detección, sin identificar personas. El modelo debe permitir uso comercial.
 - **Silencios y escenas:** implementación propia en Rust.
+- **Ritmo:** implementación propia en Rust: subidas de energía por bandas, tempo por autocorrelación y seguimiento de golpes. Un análisis antiguo se completa al usar la canción.
 - Los modelos se descargan bajo demanda y se verifica su hash.
 
 ## 13. Datos y almacenamiento

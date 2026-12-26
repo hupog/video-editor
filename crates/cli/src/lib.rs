@@ -1,6 +1,7 @@
 mod examples;
 mod messages;
 mod options;
+mod rhythm;
 mod web;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -8,12 +9,13 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
     JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
+    RhythmService, ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto,
+    TimelineDto, TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
 pub use options::OptionAction;
+pub use rhythm::{Only, RhythmAction};
 use std::io::Write;
 use std::time::Instant;
 use thiserror::Error;
@@ -32,6 +34,7 @@ pub trait Services:
     + VoiceService
     + ExampleService
     + ToolboxService
+    + RhythmService
 {
 }
 
@@ -48,6 +51,7 @@ impl<T> Services for T where
         + VoiceService
         + ExampleService
         + ToolboxService
+        + RhythmService
 {
 }
 
@@ -306,6 +310,11 @@ pub enum Command {
         #[command(subcommand)]
         action: OptionAction,
     },
+    #[command(about = "Trabaja con el ritmo de la música, las muletillas y los silencios")]
+    Rhythm {
+        #[command(subcommand)]
+        action: RhythmAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -403,6 +412,7 @@ pub async fn run<S: Services>(
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Options { action } => options::run(services, action, out).await?,
+        Command::Rhythm { action } => rhythm::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())

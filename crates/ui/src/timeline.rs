@@ -1,4 +1,5 @@
 use crate::nested;
+use crate::rhythm;
 use crate::style::{self, Colors};
 use crate::texts::Language;
 use contracts::{
@@ -17,6 +18,7 @@ pub(crate) const RULER: f32 = 24.0;
 pub(crate) const GAP: f32 = 2.0;
 const EDGE: f32 = 7.0;
 const SNAP: f32 = 9.0;
+const BEAT_GAP: f32 = 6.0;
 pub(crate) const SWITCH: f32 = 22.0;
 pub(crate) const SWITCH_GAP: f32 = 2.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -87,6 +89,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) names: &'a HashMap<Uuid, String>,
     pub(crate) waveforms: &'a HashMap<Uuid, Vec<u8>>,
     pub(crate) thumbnails: &'a HashMap<(Uuid, i64), Handle>,
+    pub(crate) beats: &'a rhythm::Beats,
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) playhead: i64,
     pub(crate) zoom: f32,
@@ -252,6 +255,10 @@ impl Scene<'_> {
             .flat_map(|clip| [clip.start_ticks, end(clip)])
             .chain(self.timeline.markers.iter().map(|marker| marker.at_ticks))
             .chain([0, self.playhead]);
+        let beats = rhythm::beats_heard(self.beats, self.timeline)
+            .filter(|(clip, _)| !moving.contains(&clip.id))
+            .map(|(_, beat)| self.on_frame(beat));
+        let targets = targets.chain(beats);
         let reach = ticks(SNAP / self.zoom);
         targets
             .flat_map(|target| edges.iter().map(move |edge| target - edge))
@@ -596,6 +603,7 @@ impl Scene<'_> {
         {
             if track.kind == TrackType::Audio {
                 self.paint_waveform(frame, clip, *asset_id, *source_start_ticks, body);
+                self.paint_beats(frame, track, clip, (shift, body), faded);
             } else if let Some(handle) = self.thumbnails.get(&(*asset_id, *source_start_ticks))
                 && body.width > 60.0
             {
@@ -653,6 +661,38 @@ impl Scene<'_> {
             (Color::BLACK.scale_alpha(0.4), 1.0)
         };
         frame.stroke(&shape, Stroke::default().with_color(line).with_width(width));
+    }
+
+    fn paint_beats(
+        &self,
+        frame: &mut Frame,
+        track: &TrackDto,
+        clip: &ClipDto,
+        (shift, body): (i64, Rectangle),
+        opacity: f32,
+    ) {
+        let beats = rhythm::beats_in(self.beats, track, clip);
+        let gap = beats
+            .windows(2)
+            .map(|pair| seconds(pair[1] - pair[0]))
+            .next();
+        let room = gap.unwrap_or(1.0) * self.zoom;
+        let Some(step) = [1_u8, 4, 16]
+            .into_iter()
+            .find(|step| room * f32::from(*step) >= BEAT_GAP)
+        else {
+            return;
+        };
+        for beat in beats.into_iter().step_by(usize::from(step)) {
+            let x = self.x(beat + shift);
+            if x >= HEADER && x <= frame.width() {
+                frame.fill_rectangle(
+                    Point::new(x, body.y + body.height * 0.4),
+                    Size::new(1.0, body.height * 0.6),
+                    Color::from_rgb8(255, 206, 84).scale_alpha(0.7 * opacity),
+                );
+            }
+        }
     }
 
     fn label(&self, clip: &ClipDto) -> String {
@@ -1076,6 +1116,7 @@ mod tests {
             names: &HashMap::new(),
             waveforms: &HashMap::new(),
             thumbnails: &HashMap::new(),
+            beats: &HashMap::new(),
             selection: &HashSet::new(),
             playhead: 0,
             zoom: 60.0,
@@ -1106,6 +1147,44 @@ mod tests {
     }
 
     #[test]
+    fn a_dragged_clip_sticks_to_the_beats_of_the_music_and_not_to_its_own() {
+        let second = contracts::TICKS_PER_SECOND;
+        let song = Uuid::now_v7();
+        let mut timeline = long_timeline(song);
+        for (track, start, length) in [(0, 0, second), (1, 10 * second, 5 * second)] {
+            let clips = &mut timeline.tracks[track].clips;
+            clips.truncate(1);
+            clips[0].start_ticks = start;
+            clips[0].duration_ticks = length;
+        }
+        let beats = HashMap::from([(song, vec![0, second * 7 / 10])]);
+        let scene = |snapping| Scene {
+            timeline: &timeline,
+            language: Language::Spanish,
+            names: &HashMap::new(),
+            waveforms: &HashMap::new(),
+            thumbnails: &HashMap::new(),
+            beats: &beats,
+            selection: &HashSet::new(),
+            playhead: 0,
+            zoom: 60.0,
+            scroll: 0.0,
+            tool: Tool::Select,
+            snapping,
+            cache: &Cache::default(),
+        };
+        let picture = [timeline.tracks[0].clips[0].id];
+        let near = Point::new(60.0 * 10.75, 0.0);
+        let moved = |snapping| scene(snapping).move_delta(&picture, Point::ORIGIN, near);
+        assert_eq!(moved(true), second * 107 / 10);
+        assert!((moved(false) - second * 1075 / 100).abs() <= second / 30);
+        let music = [timeline.tracks[1].clips[0].id];
+        let alone = Point::new(60.0 * 0.7, 0.0);
+        let own = scene(true).move_delta(&music, Point::ORIGIN, alone);
+        assert_eq!(own, second * 7 / 10);
+    }
+
+    #[test]
     fn a_double_click_opens_a_nested_clip() {
         let timeline = crate::nested::tests::nested_timeline();
         let scene = Scene {
@@ -1114,6 +1193,7 @@ mod tests {
             names: &HashMap::new(),
             waveforms: &HashMap::new(),
             thumbnails: &HashMap::new(),
+            beats: &HashMap::new(),
             selection: &HashSet::new(),
             playhead: 0,
             zoom: 20.0,
@@ -1148,6 +1228,7 @@ mod tests {
                 names: &names,
                 waveforms: &waveforms,
                 thumbnails: &HashMap::new(),
+                beats: &HashMap::new(),
                 selection: &HashSet::new(),
                 playhead: 0,
                 zoom,

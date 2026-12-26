@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 45] = [
+const REASONS: [(&str, &str, &str); 49] = [
     (
         "example must be a video",
         "El ejemplo tiene que ser un vídeo.",
@@ -203,6 +203,26 @@ const REASONS: [(&str, &str, &str); 45] = [
         "web file is too large",
         "Ese archivo es demasiado grande. Elige otro.",
         "That file is too large. Choose another one.",
+    ),
+    (
+        "no music with a clear beat",
+        "No se oye música con un ritmo claro. Pon una canción en una pista de audio.",
+        "No music with a clear beat is heard. Place a song on an audio track.",
+    ),
+    (
+        "already on the beat",
+        "Los cortes ya coinciden con el ritmo.",
+        "The cuts are already on the beat.",
+    ),
+    (
+        "no cut can move to a beat",
+        "Ningún corte se puede mover: están lejos de un golpe, no queda material o se cortaría una palabra.",
+        "No cut can move: they are far from a beat, there is no material left or a word would be cut.",
+    ),
+    (
+        "no filler words or long silences",
+        "No he encontrado muletillas ni silencios largos.",
+        "No filler words or long silences were found.",
     ),
     (
         "needs two recordings",

@@ -1,4 +1,4 @@
-use super::{AiTask, Core, Shared, blocking, view};
+use super::{AiTask, Core, Shared, blocking, file_name, view};
 use crate::jobs::{JobHandle, Lane};
 use crate::mapping::{self, invalid};
 use crate::{narration, script};
@@ -119,11 +119,6 @@ impl Shared {
             }
         }
     }
-}
-
-fn file_name(asset: &Asset) -> String {
-    let name = asset.path.file_name().unwrap_or_default();
-    name.to_string_lossy().into_owned()
 }
 
 #[async_trait]

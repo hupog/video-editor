@@ -1,4 +1,5 @@
 mod current;
+mod rhythm;
 mod used;
 mod view;
 
@@ -7,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub use used::is_in_use;
 pub use view::{PickedByDto, StartSetDto, ToolDefaultsDto, ToolViewDto, ToolboxService};
 
-const TABLES: &[&[ToolOption]] = &[current::OPTIONS];
+const TABLES: &[&[ToolOption]] = &[current::OPTIONS, rhythm::OPTIONS];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

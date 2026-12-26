@@ -1,4 +1,5 @@
 mod options;
+mod rhythm;
 
 use super::*;
 use domain::{AssetFacts, Canvas, SequenceId, Transcript, TranscriptSegment, TranscriptWord};

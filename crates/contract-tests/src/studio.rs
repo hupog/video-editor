@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
     DictationService, ExportDto, ExportService, JobId, JobOutcome, JobState, MediaLibraryService,
-    PlaybackService, PlaybackStateDto, Result, TICKS_PER_SECOND, ThumbnailDto, VoiceScriptDto,
-    VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
+    PausesDto, PlaybackService, PlaybackStateDto, Result, TICKS_PER_SECOND, ThumbnailDto,
+    VoiceScriptDto, VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
 };
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -17,6 +17,7 @@ pub struct Studio {
     pub exports: Mutex<Vec<ExportDto>>,
     pub playback: Mutex<PlaybackStateDto>,
     pub tools: Mutex<Tools>,
+    pub cleaned: Mutex<Vec<(usize, PausesDto)>>,
 }
 
 impl FakeServices {
