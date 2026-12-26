@@ -252,7 +252,7 @@ impl AiProvider for Script {
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
         if request.tools.iter().any(|tool| tool.name == toolbox::TOOL) {
-            return self.choice_of_options();
+            return self.choice_of_options().await;
         }
         self.seen.lock().unwrap().push(request.clone());
         let read_back = matches!(

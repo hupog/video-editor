@@ -24,9 +24,10 @@ use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
-    CreditDto, Curve, ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto,
-    PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND,
-    ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
+    CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState, JobStatusDto,
+    LutDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError,
+    TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
+    TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -645,10 +646,8 @@ impl Editor {
             toolbox::Message::Loaded(Err(error)) | toolbox::Message::Saved(Err(error)) => {
                 self.fail(error, language);
             }
-            toolbox::Message::Loaded(Ok((view, _))) => {
-                if let Some(picked) = self.toolbox.picked_for_the_user(view.clone()) {
-                    self.replies.push(picked.explained(language.into()));
-                }
+            toolbox::Message::Loaded(Ok((view, _))) if self.toolbox.picked_for_the_user(view) => {
+                self.replies.push(view.explained(language.into()));
             }
             _ => {}
         }
@@ -1659,6 +1658,15 @@ impl Editor {
 
     fn job_changed(&mut self, status: JobStatusDto, language: Language) -> Task<Message> {
         self.jobs.retain(|job| job.id != status.id);
+        if status.kind == JobKind::Draft && matches!(status.state, JobState::Succeeded { .. }) {
+            let suggested = self.toolbox.suggest(&self.services, self.project.id);
+            let done = self.job_finished(status, language);
+            return Task::batch([done, suggested.map(Message::Tools)]);
+        }
+        self.job_finished(status, language)
+    }
+
+    fn job_finished(&mut self, status: JobStatusDto, language: Language) -> Task<Message> {
         match status.state {
             JobState::Queued | JobState::Running { .. } => self.jobs.push(status),
             JobState::Failed { error } => self.fail(&error, language),

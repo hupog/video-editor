@@ -476,3 +476,47 @@ fn pauses_are_counted_before_they_are_removed_and_escape_keeps_them() {
     };
     assert_eq!(cleaned, [(0, pauses)]);
 }
+
+#[test]
+fn the_options_that_the_assistant_picks_after_a_draft_are_told_once() {
+    use contracts::{JobKind, JobOutcome, PickedByDto, StartSetDto, ToolViewDto, option};
+    let mut person = Person::new();
+    let view = |start, picked| ToolViewDto::of(start, picked);
+    person.services.studio.tools.lock().unwrap().view =
+        view(StartSetDto::Basic, PickedByDto::Start);
+    person.tab_to("Demo");
+    person.press(ENTER);
+    let draft = contracts::JobStatusDto {
+        id: person.services.job,
+        kind: JobKind::Draft,
+        state: contracts::JobState::Succeeded {
+            outcome: JobOutcome::TimelineEdited {
+                revision: 1,
+                summary: "Borrador listo".into(),
+            },
+        },
+    };
+    {
+        let mut tools = person.services.studio.tools.lock().unwrap();
+        tools.view = view(StartSetDto::Social, PickedByDto::Rule);
+        let mut suggested = view(StartSetDto::Cinema, PickedByDto::Assistant);
+        suggested.reason = "Es un tráiler.".into();
+        tools.suggested = Some(suggested);
+    }
+    let finished = editor::Message::JobChanged(draft.clone());
+    person.tell(Message::Editor(finished));
+    assert!(person.look().shows("Borrador listo"));
+    assert!(
+        person
+            .look()
+            .shows("La IA ha elegido: Cine. Es un tráiler.")
+    );
+    assert!(!person.look().shows("Elegidas por tu petición"));
+
+    let mut mine = view(StartSetDto::Basic, PickedByDto::Start);
+    mine.pin(option("color.lut").unwrap(), true);
+    person.services.studio.tools.lock().unwrap().view = mine;
+    person.tell(Message::Editor(editor::Message::JobChanged(draft)));
+    let told = person.look().times("La IA ha elegido");
+    assert_eq!(told, 1);
+}

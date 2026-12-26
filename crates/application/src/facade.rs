@@ -137,6 +137,7 @@ struct Shared {
     thumbnails: Semaphore,
     waveforms: Semaphore,
     beats: Mutex<Beats>,
+    choosing: Mutex<CancelFlag>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -164,6 +165,7 @@ impl Core {
                 thumbnails: Semaphore::new(2),
                 waveforms: Semaphore::new(1),
                 beats: Mutex::default(),
+                choosing: Mutex::default(),
                 events,
             }),
         }
@@ -444,6 +446,7 @@ impl Shared {
     }
 
     fn assistant(&self, task: AiTask) -> Result<Arc<dyn AiProvider>> {
+        self.stop_choosing();
         let choices = self.ai_choices()?;
         let choice = match task {
             AiTask::Draft | AiTask::Script => choices.drafts,
@@ -584,10 +587,10 @@ impl Shared {
         .await?;
         let mut extra = self.frame_faces(id, &drafting, &job.cancel).await?;
         let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        let request = brief.text.clone();
+        let request = brief.text.to_lowercase();
         let wants_captions = ["subt", "caption"]
             .iter()
-            .any(|word| request.to_lowercase().contains(word));
+            .any(|word| request.contains(word));
         extra.extend(domain::habitual_edits(
             &self.draft_habits(&examples, choice)?,
             &before,
@@ -620,8 +623,6 @@ impl Shared {
                 },
             )
             .map_err(mapping::storage("project"))?;
-        self.choose_tools(id, provider.as_ref(), &request, &job.cancel)
-            .await;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 

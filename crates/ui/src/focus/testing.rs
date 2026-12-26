@@ -38,6 +38,11 @@ impl Seen {
             .join(" ")
     }
 
+    pub(crate) fn times(&self, wanted: &str) -> usize {
+        let found = self.texts.iter().filter(|(_, text)| text.contains(wanted));
+        found.count()
+    }
+
     pub(crate) fn shows(&self, wanted: &str) -> bool {
         self.texts.iter().any(|(_, text)| text.contains(wanted))
     }
