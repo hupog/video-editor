@@ -6,6 +6,7 @@ use domain::{
     Speed, TimeCode, TrackId, TrackKind, TrackState,
 };
 use render::headless_gpu;
+use std::path::Path;
 
 const SECOND: usize = 48_000;
 
@@ -175,7 +176,7 @@ fn backwards_and_frozen_pictures_are_the_expected_frames() {
             placement: Placement::Strict,
         },
     ]);
-    let mut painter = Painter::new(headless_gpu().unwrap(), (320, 180));
+    let mut painter = Painter::new(headless_gpu().unwrap(), (320, 180), Path::new(""));
     let mut levels = |studio: &Studio, count: i64| -> Vec<u8> {
         let rate = studio.timeline.canvas().frame_rate;
         (0..count)

@@ -122,6 +122,7 @@ pub struct VideoReader {
     next: Option<Picture>,
     draining: bool,
     rewound: Rewound,
+    reach: TimeCode,
 }
 
 impl VideoReader {
@@ -151,6 +152,7 @@ impl VideoReader {
             next: None,
             draining: false,
             rewound: Rewound::default(),
+            reach: TimeCode::ZERO,
             input,
         })
     }
@@ -208,6 +210,41 @@ impl VideoReader {
         } else if !self.draining && far_ahead {
             self.jump(time)?;
         }
+        self.advance(time)
+    }
+
+    pub fn thumbnail_at(
+        &mut self,
+        time: TimeCode,
+        height: u32,
+    ) -> Result<Option<Thumbnail>, MediaError> {
+        self.picture_near(time)?;
+        let picture = self.current();
+        picture
+            .map(|picture| upright(picture, self.rotation, height))
+            .transpose()
+    }
+
+    fn picture_near(&mut self, time: TimeCode) -> Result<(), MediaError> {
+        let is_behind = self.current().is_some_and(|picture| time < picture.time);
+        if is_behind || self.rewound.until.is_some() {
+            self.jump(time)?;
+        }
+        match self.current().map(|picture| picture.time) {
+            None => self.picture_at(time)?,
+            Some(shown) if (time - shown) + (time - shown) <= self.reach => self.advance(time)?,
+            Some(_) => {
+                self.jump(time)?;
+                self.current = self.decode()?;
+                let first = self.current().map_or(time, |picture| picture.time);
+                self.reach = self.reach.max(time - first);
+                self.advance(time)?
+            }
+        };
+        Ok(())
+    }
+
+    fn advance(&mut self, time: TimeCode) -> Result<Option<&Picture>, MediaError> {
         loop {
             if self.next.is_none() {
                 self.next = self.decode()?;
@@ -378,16 +415,6 @@ fn fitted(width: u32, height: u32) -> (u32, u32) {
     }
     let scaled = |side: u32| (side.div_ceil(2) * MAX_SIDE / longest * 2).clamp(2, MAX_SIDE);
     (scaled(width), scaled(height))
-}
-
-pub fn thumbnail(path: &Path, at: TimeCode, height: u32) -> Result<Thumbnail, MediaError> {
-    let mut reader = VideoReader::open(path)?;
-    let rotation = reader.rotation();
-    reader.picture_at(at)?;
-    let picture = reader
-        .current()
-        .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
-    upright(picture, rotation, height)
 }
 
 fn upright(picture: &Picture, rotation: i32, height: u32) -> Result<Thumbnail, MediaError> {

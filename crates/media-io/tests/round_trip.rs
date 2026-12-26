@@ -204,3 +204,48 @@ fn playing_backwards_shows_the_same_frames_as_forwards() {
     drop(reader);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn thumbnails_of_one_reader_are_the_ones_of_a_new_reader() {
+    let folder = folder("thumbnails");
+    let path = folder.join("out.mp4");
+    let mut writer = create(&path);
+    let chroma = vec![128_u8; (SIZE.0 * SIZE.1 / 2) as usize];
+    for frame in 0..360_u32 {
+        let luma: Vec<u8> = (0..SIZE.0 * SIZE.1)
+            .map(|index| if index % SIZE.0 < frame { 235 } else { 16 })
+            .collect();
+        let picture = Nv12 {
+            luma: &luma,
+            chroma: &chroma,
+            stride: SIZE.0 as usize,
+        };
+        writer.write_video(&picture).unwrap();
+    }
+    writer.finish().unwrap();
+    let mut reader = VideoReader::open(&path).unwrap();
+    let times = [
+        0, 400, 1400, 1433, 4900, 5000, 5900, 9100, 9200, 3000, 3100, 11_900, 20_000, 500,
+    ];
+    for time in times.map(TimeCode::from_millis) {
+        let again = reader.thumbnail_at(time, 72).unwrap().unwrap();
+        let mut fresh = VideoReader::open(&path).unwrap();
+        fresh.picture_at(time).unwrap();
+        let shown = fresh.current().unwrap().time;
+        assert_eq!(reader.current().unwrap().time, shown, "{time:?}");
+        let mut fresh = VideoReader::open(&path).unwrap();
+        let expected = fresh.thumbnail_at(time, 72).unwrap().unwrap();
+        assert!(again.rgba == expected.rgba, "{time:?}");
+    }
+    let at = |millis| TimeCode::from_millis(millis);
+    reader.picture_at(at(5000)).unwrap();
+    for millis in [4900, 4800, 4700] {
+        reader.picture_at(at(millis)).unwrap();
+    }
+    let again = reader.thumbnail_at(at(4850), 72).unwrap().unwrap();
+    let mut fresh = VideoReader::open(&path).unwrap();
+    let expected = fresh.thumbnail_at(at(4850), 72).unwrap().unwrap();
+    assert!(again.rgba == expected.rgba, "after playing backwards");
+    drop(reader);
+    std::fs::remove_dir_all(folder).unwrap();
+}
