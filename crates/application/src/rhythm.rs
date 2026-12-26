@@ -177,13 +177,18 @@ fn picture_end(timeline: &Timeline) -> TimeCode {
         .unwrap_or_default()
 }
 
-pub(crate) fn music_ended_with(before: &Timeline, after: &Timeline) -> Vec<EditCommand> {
+pub(crate) fn music_ended_with(
+    before: &Timeline,
+    after: &Timeline,
+    is_music: impl Fn(AssetId) -> bool,
+) -> Vec<EditCommand> {
     let (old, new) = (picture_end(before), picture_end(after));
     let frame = before.canvas().frame_rate.frame_duration();
     if new >= old {
         return Vec::new();
     }
     domain::music(before)
+        .filter(|(_, asset)| is_music(*asset))
         .filter(|(clip, _)| (clip.end() - old).max(old - clip.end()) <= frame)
         .filter_map(|(clip, _)| after.clip(clip.id))
         .filter(|(track, clip)| !track.state.locked && clip.start < new && clip.end() > new)

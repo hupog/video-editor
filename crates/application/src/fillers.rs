@@ -21,12 +21,18 @@ pub(crate) struct Cleaned {
     pub(crate) cuts: Vec<PauseCutDto>,
 }
 
+fn has_beats(analysis: &Analysis) -> bool {
+    let beats = analysis.beats.as_ref();
+    beats.is_some_and(|beats| !beats.is_empty())
+}
+
 fn is_song(clip: &Clip, analysis: &Analysis) -> bool {
-    clip.link.is_none()
-        && analysis
-            .beats
-            .as_ref()
-            .is_some_and(|beats| !beats.is_empty())
+    clip.link.is_none() && has_beats(analysis)
+}
+
+fn is_music(analysis: &Analysis) -> bool {
+    let mut segments = analysis.transcript.segments.iter();
+    has_beats(analysis) || segments.all(|segment| segment.words.is_empty())
 }
 
 fn speakers<'a>(
@@ -258,7 +264,8 @@ pub(crate) fn cleaned(
             silence: cut.silence,
         });
     }
-    let shortened = music_ended_with(timeline, &draft);
+    let is_music = |asset| analyses.get(&asset).is_some_and(is_music);
+    let shortened = music_ended_with(timeline, &draft, is_music);
     if domain::apply(&draft, &shortened, catalog).is_ok() {
         cleaned.commands.extend(shortened);
     }

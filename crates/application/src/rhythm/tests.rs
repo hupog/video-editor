@@ -198,8 +198,9 @@ fn music_that_ended_with_the_picture_still_does_when_it_gets_shorter() {
         mode: TrimMode::Ripple,
     };
     edit(&mut after, &[trim]);
-    let fitted = music_ended_with(&before, &after.timeline);
+    let fitted = music_ended_with(&before, &after.timeline, |_| true);
+    assert_eq!(music_ended_with(&before, &after.timeline, |_| false), []);
     edit(&mut after, &fitted);
     assert_eq!(after.timeline.duration(), ms(7000));
-    assert_eq!(music_ended_with(&before, &after.timeline), []);
+    assert_eq!(music_ended_with(&before, &after.timeline, |_| true), []);
 }

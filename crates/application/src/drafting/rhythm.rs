@@ -253,7 +253,8 @@ impl Drafting {
                 vec![trim]
             }
         } else {
-            music_ended_with(&self.base, &self.timeline)
+            let songs: Vec<_> = self.sounds.music().map(|(_, id, _)| id).collect();
+            music_ended_with(&self.base, &self.timeline, |asset| songs.contains(&asset))
         };
         if commands.is_empty() {
             return Ok(());
