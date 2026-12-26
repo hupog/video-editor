@@ -6,6 +6,7 @@ use uuid::Uuid;
 pub struct Tools {
     pub view: ToolViewDto,
     pub defaults: ToolDefaultsDto,
+    pub suggested: Option<ToolViewDto>,
 }
 
 impl Default for Tools {
@@ -13,6 +14,7 @@ impl Default for Tools {
         Self {
             view: ToolViewDto::of(StartSetDto::All, PickedByDto::User),
             defaults: ToolDefaultsDto::default(),
+            suggested: None,
         }
     }
 }
@@ -26,6 +28,14 @@ impl ToolboxService for FakeServices {
     async fn save_tool_view(&self, _: Uuid, view: ToolViewDto) -> Result<()> {
         self.studio.tools.lock().unwrap().view = view;
         Ok(())
+    }
+
+    async fn suggest_tools(&self, _: Uuid) -> Result<ToolViewDto> {
+        let mut tools = self.studio.tools.lock().unwrap();
+        if let Some(suggested) = tools.suggested.take() {
+            tools.view = suggested;
+        }
+        Ok(tools.view.clone())
     }
 
     async fn tool_defaults(&self) -> Result<ToolDefaultsDto> {

@@ -95,10 +95,10 @@ Espacio reproduce salvo si el marco está en un botón o escribes en un campo de
 El clic derecho, el inspector y los botones de la línea de tiempo enseñan solo las opciones elegidas para cada proyecto. **Más opciones…** está siempre al final: abre la lista completa por zonas, con buscador, y desde ahí se usa cualquiera al momento o se deja a la vista. Lo que un clip ya usa se sigue viendo en ese clip, y los atajos de teclado funcionan aunque la opción esté oculta.
 
 - **Conjuntos:** Básico, YouTube y TikTok, Cine y Todo. **Guardar como mi conjunto** guarda lo que se ve ahora. El conjunto de los proyectos nuevos se elige aparte y al principio es Básico. Los proyectos anteriores se abren con todo a la vista.
-- **La IA elige por ti:** al pedir un borrador escoge las opciones que encajan con la petición y tu perfil, y lo explica en una línea. Si la IA no está o falla, decide una regla sencilla. Lo que eliges tú no se cambia nunca; **Restaurar** vuelve al conjunto de los proyectos nuevos y, si no es el tuyo, deja que la IA elija otra vez.
+- **La IA elige por ti:** después de guardar un borrador, y sin hacerte esperar, escoge las opciones que encajan con la petición y tu perfil, y lo explica en una línea. Si la IA no está o falla, decide una regla sencilla. Lo que eliges tú no se cambia nunca; **Restaurar** vuelve al conjunto de los proyectos nuevos y, si no es el tuyo, deja que la IA elija otra vez.
 - **La IA puede usarlas todas**, se vean o no.
 
-Por línea de comandos: `options list`, `options show <proyecto>`, `options use <proyecto> basic|social|cinema|all`, `options pin|hide <proyecto> <opción>…`, `options restore <proyecto>` y `options default <conjunto>` o `--like <proyecto>`.
+Por línea de comandos: `options list`, `options show <proyecto>`, `options use <proyecto> basic|social|cinema|all`, `options pin|hide <proyecto> <opción>…`, `options restore <proyecto>`, `options suggest <proyecto>` (la IA elige según el último borrador) y `options default <conjunto>` o `--like <proyecto>`.
 
 ## Exportar
 Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está. Si se piden varios y ya existe un archivo con ese nombre, el nuevo lleva un número detrás: no se borra nada.

@@ -5,7 +5,7 @@ use crate::style;
 use crate::texts::Language;
 use contracts::{
     BRAND_EXTENSION, BrandColorDto, BrandFileDto, BrandFileKindDto, BrandKitDto, BrandTemplateDto,
-    CaptionLook, CornerDto, Result, ServiceError, TextStyleDto, TimelineCommandDto,
+    CaptionLook, CornerDto, Result, ServiceError, TextStyleDto, TimelineCommandDto, TimelineDto,
 };
 use iced::widget::{Column, Row, column, container, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill, Task};
@@ -769,27 +769,31 @@ pub(crate) fn no_templates<'a>(language: Language) -> Element<'a, editor::Messag
 
 pub(crate) fn switch<'a>(
     kit: &BrandKitDto,
-    is_branded: bool,
+    timeline: Option<&TimelineDto>,
     language: Language,
 ) -> Element<'a, editor::Message> {
+    let is_branded = timeline.is_some_and(|timeline| timeline.is_branded);
+    let has_clips = timeline.is_some_and(|timeline| timeline.has_brand_clips);
     let title = language.pick("Marca", "Brand");
     let list = column![text(title).size(13).style(style::muted)].spacing(6);
-    if kit.is_empty() {
-        return list
-            .push(note(language.pick(
-                "Crea tu kit de marca en la pantalla inicial, pestaña Marca.",
-                "Create your brand kit on the start screen, Brand tab.",
-            )))
-            .into();
-    }
     let set = |label, branded| {
         button(text(label).size(12))
             .padding([4, 10])
             .style(style::quiet)
             .on_press(editor::Message::Branded(branded))
     };
+    if kit.is_empty() {
+        let remove = has_clips.then(|| set(language.pick("Quitar", "Remove"), false));
+        return list
+            .push(remove)
+            .push(note(language.pick(
+                "Crea tu kit de marca en la pantalla inicial, pestaña Marca.",
+                "Create your brand kit on the start screen, Brand tab.",
+            )))
+            .into();
+    }
     let apply = language.pick("Aplicar mi marca", "Apply my brand");
-    let remove = is_branded.then(|| set(language.pick("Quitar", "Remove"), false));
+    let remove = (is_branded || has_clips).then(|| set(language.pick("Quitar", "Remove"), false));
     list.push(row![set(apply, true), remove].spacing(6))
         .push(note(if is_branded {
             language.pick(

@@ -50,6 +50,7 @@ pub struct ToolDefaultsDto {
 pub trait ToolboxService: Send + Sync {
     async fn tool_view(&self, project: Uuid) -> Result<ToolViewDto>;
     async fn save_tool_view(&self, project: Uuid, view: ToolViewDto) -> Result<()>;
+    async fn suggest_tools(&self, project: Uuid) -> Result<ToolViewDto>;
     async fn tool_defaults(&self) -> Result<ToolDefaultsDto>;
     async fn save_tool_defaults(&self, defaults: ToolDefaultsDto) -> Result<()>;
 }

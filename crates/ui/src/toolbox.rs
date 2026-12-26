@@ -23,6 +23,7 @@ const MARGIN: f32 = 32.0;
 #[derive(Clone, Debug)]
 pub(crate) enum Message {
     Loaded(Result<(ToolViewDto, ToolDefaultsDto)>),
+    Suggested,
     Opened(Spot),
     Closed,
     Typed(String),
@@ -50,7 +51,8 @@ pub(crate) struct Toolbox {
     defaults: ToolDefaultsDto,
     spot: Option<Spot>,
     search: String,
-    is_loaded: bool,
+    told: Option<ToolViewDto>,
+    is_suggesting: bool,
     is_saving: bool,
     is_changed: bool,
 }
@@ -123,13 +125,31 @@ impl Toolbox {
         self.visible.clone()
     }
 
-    pub(crate) fn picked_for_the_user(&mut self, loaded: ToolViewDto) -> Option<ToolViewDto> {
-        let is_new = self.is_loaded
-            && self.visible.view != loaded
-            && matches!(loaded.picked, PickedByDto::Assistant | PickedByDto::Rule);
-        self.visible.view = loaded;
-        self.is_loaded = true;
-        is_new.then(|| self.visible.view.clone())
+    pub(crate) fn suggest(&mut self, services: &SharedServices, project: Uuid) -> Task<Message> {
+        self.is_suggesting = true;
+        let services = Arc::clone(services);
+        Task::perform(
+            async move { services.suggest_tools(project).await },
+            |suggested| {
+                if let Err(error) = suggested {
+                    tracing::debug!(%error, "the options already chosen are kept");
+                }
+                Message::Suggested
+            },
+        )
+    }
+
+    pub(crate) fn is_chosen_by_hand(&self) -> bool {
+        self.visible.view.picked == PickedByDto::User
+    }
+
+    pub(crate) fn picked_for_the_user(&mut self, loaded: &ToolViewDto) -> bool {
+        if self.is_suggesting {
+            return false;
+        }
+        let before = self.told.replace(loaded.clone());
+        before.is_some_and(|before| before != *loaded)
+            && matches!(loaded.picked, PickedByDto::Assistant | PickedByDto::Rule)
     }
 
     pub(crate) fn update(
@@ -193,6 +213,12 @@ impl Toolbox {
                 self.is_saving = false;
                 if self.is_changed {
                     return self.changed(services, project);
+                }
+            }
+            Message::Suggested => {
+                self.is_suggesting = false;
+                if !self.is_chosen_by_hand() {
+                    return Self::load(services, project);
                 }
             }
             Message::Loaded(Err(_)) => {}
@@ -575,10 +601,10 @@ mod tests {
     fn a_choice_made_for_the_user_is_told_once() {
         let mut toolbox = Toolbox::default();
         let before = ToolViewDto::of(StartSetDto::Cinema, PickedByDto::Rule);
-        assert!(toolbox.picked_for_the_user(before).is_none());
+        assert!(!toolbox.picked_for_the_user(&before));
         let picked = ToolViewDto::of(StartSetDto::Social, PickedByDto::Assistant);
-        assert!(toolbox.picked_for_the_user(picked.clone()).is_some());
-        assert!(toolbox.picked_for_the_user(picked).is_none());
+        assert!(toolbox.picked_for_the_user(&picked));
+        assert!(!toolbox.picked_for_the_user(&picked));
     }
 
     fn reachable(kind: ClipKind, track: TrackType, option: Option<&'static ToolOption>) -> usize {

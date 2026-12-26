@@ -298,7 +298,8 @@ impl Context<'_> {
             )
             .of("export.platform"),
         ];
-        let is_branded = self.has_brand && self.timeline.is_branded;
+        let is_branded =
+            self.timeline.has_brand_clips || self.has_brand && self.timeline.is_branded;
         entries.extend([
             item_if(
                 self.has_brand,
@@ -855,6 +856,30 @@ pub(crate) mod tests {
         }
         assert_eq!(actions["speed.constant"].len(), 4);
         assert!(!actions.contains_key(""));
+    }
+
+    #[test]
+    fn a_brand_in_the_video_can_be_removed_without_a_kit() {
+        let removal = |has_brand_clips| {
+            let timeline = TimelineDto {
+                has_brand_clips,
+                ..crate::nested::tests::nested_timeline()
+            };
+            let context = Context {
+                timeline: &timeline,
+                selection: &HashSet::new(),
+                can_paste: false,
+                has_brand: false,
+                keys: &Keys::default(),
+                visible: &Visible::default(),
+                language: Language::Spanish,
+            };
+            let at = 0;
+            let mut actions = context.actions(Spot::Ruler { marker: None, at });
+            actions.remove("timeline.brand").unwrap().pop().unwrap().1
+        };
+        assert!(removal(false).is_none());
+        assert!(matches!(removal(true), Some(Choice::Brand(false))));
     }
 
     #[test]

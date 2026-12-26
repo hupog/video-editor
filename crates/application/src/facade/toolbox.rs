@@ -1,11 +1,13 @@
-use super::{Core, Shared};
+use super::{AiTask, Core, Shared};
 use crate::mapping::{self, toolbox as map};
 use crate::toolbox;
 use async_trait::async_trait;
 use contracts::{
-    PickedByDto, Result, StartSetDto, ToolDefaultsDto, ToolViewDto, ToolboxService, option,
+    PickedByDto, Result, ServiceError, StartSetDto, ToolDefaultsDto, ToolViewDto, ToolboxService,
+    option,
 };
-use domain::{AiProvider, CancelFlag, EditorialProfile, ProjectId};
+use domain::{CancelFlag, EditorialProfile, ProjectId};
+use std::sync::{MutexGuard, PoisonError};
 use uuid::Uuid;
 
 impl Shared {
@@ -50,43 +52,46 @@ impl Shared {
         self.save_tool_view(id, self.tool_defaults()?.view())
     }
 
-    fn pick_tools(&self, id: ProjectId, view: ToolViewDto) -> Result<()> {
-        if self.tool_view(id)?.picked == PickedByDto::User {
-            return Ok(());
-        }
-        self.save_tool_view(id, view)
+    fn choosing(&self) -> MutexGuard<'_, CancelFlag> {
+        self.choosing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn stop_choosing(&self) {
+        self.choosing().cancel();
     }
 
     pub(super) fn suit_tools(&self, id: ProjectId, request: &str) -> Result<()> {
-        let view = toolbox::by_rule(request, self.tool_profile()?.as_ref());
-        self.pick_tools(id, view)
-    }
-
-    pub(super) async fn choose_tools(
-        &self,
-        id: ProjectId,
-        provider: &dyn AiProvider,
-        request: &str,
-        cancel: &CancelFlag,
-    ) {
-        if let Err(error) = self.ask_for_tools(id, provider, request, cancel).await {
-            tracing::debug!(%error, "the options chosen by rule are kept");
-        }
-    }
-
-    async fn ask_for_tools(
-        &self,
-        id: ProjectId,
-        provider: &dyn AiProvider,
-        request: &str,
-        cancel: &CancelFlag,
-    ) -> Result<()> {
+        self.stop_choosing();
         if self.tool_view(id)?.picked == PickedByDto::User {
             return Ok(());
         }
+        let view = toolbox::by_rule(request, self.tool_profile()?.as_ref());
+        self.save_tool_view(id, view)
+    }
+
+    async fn suggest_tools(&self, id: ProjectId) -> Result<ToolViewDto> {
+        let current = self.tool_view(id)?;
+        let brief = self
+            .ports
+            .projects
+            .last_brief(id)
+            .map_err(mapping::storage("project"))?;
+        let Some(brief) = brief.filter(|_| current.picked != PickedByDto::User) else {
+            return Ok(current);
+        };
+        let provider = self.assistant(AiTask::Draft)?;
         let profile = self.tool_profile()?;
-        let view = toolbox::by_assistant(provider, request, profile.as_ref(), cancel).await?;
-        self.pick_tools(id, view)
+        let cancel = CancelFlag::default();
+        self.choosing().clone_from(&cancel);
+        let view = toolbox::by_assistant(provider.as_ref(), &brief.text, profile.as_ref(), &cancel)
+            .await?;
+        let choosing = self.choosing();
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+        self.save_tool_view(id, view)?;
+        drop(choosing);
+        self.tool_view(id)
     }
 }
 
@@ -101,7 +106,17 @@ impl ToolboxService for Core {
     async fn save_tool_view(&self, project: Uuid, view: ToolViewDto) -> Result<()> {
         let id = ProjectId::from_uuid(project);
         self.shared.with_history(id, |_| Ok(()))?;
-        self.shared.save_tool_view(id, view)
+        let choosing = self.shared.choosing();
+        choosing.cancel();
+        let saved = self.shared.save_tool_view(id, view);
+        drop(choosing);
+        saved
+    }
+
+    async fn suggest_tools(&self, project: Uuid) -> Result<ToolViewDto> {
+        let id = ProjectId::from_uuid(project);
+        self.shared.with_history(id, |_| Ok(()))?;
+        self.shared.suggest_tools(id).await
     }
 
     async fn tool_defaults(&self) -> Result<ToolDefaultsDto> {

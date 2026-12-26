@@ -494,6 +494,10 @@ pub enum DownloadDto {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent fact about the edit"
+)]
 pub struct TimelineDto {
     pub project_id: Uuid,
     pub revision: u64,
@@ -510,6 +514,8 @@ pub struct TimelineDto {
     pub nested: Vec<NestedDto>,
     #[serde(default)]
     pub is_branded: bool,
+    #[serde(default)]
+    pub has_brand_clips: bool,
     #[serde(default)]
     pub missing_font: Option<String>,
 }

@@ -14,11 +14,17 @@ use storage::SqliteRepository;
 use tempfile::TempDir;
 use uuid::Uuid;
 
+const SLOW: &str = "never answers";
+
 pub(crate) const TOOL: &str = "choose_options";
 
 impl Script {
-    pub(crate) fn choice_of_options(&self) -> Result<AssistantTurn, AiError> {
+    pub(crate) async fn choice_of_options(&self) -> Result<AssistantTurn, AiError> {
         let input = self.options.lock().unwrap().clone();
+        if input == Some(json!(SLOW)) {
+            self.options.lock().unwrap().take();
+            std::future::pending::<()>().await;
+        }
         let call = |input| ToolCall {
             id: "options".into(),
             name: TOOL.into(),
@@ -52,7 +58,8 @@ async fn the_assistant_picks_the_options_of_a_new_project_and_says_why() {
         finish(core, job).await,
         JobState::Succeeded { .. }
     ));
-    let view = core.tool_view(project).await.unwrap();
+    let view = core.suggest_tools(project).await.unwrap();
+    assert_eq!(core.tool_view(project).await.unwrap(), view);
     assert_eq!(
         (view.start, view.picked),
         (StartSetDto::Social, PickedByDto::Assistant)
@@ -72,6 +79,7 @@ async fn a_rule_picks_them_when_the_assistant_fails_or_is_off() {
         finish(core, job).await,
         JobState::Succeeded { .. }
     ));
+    core.suggest_tools(project).await.unwrap_err();
     let view = core.tool_view(project).await.unwrap();
     assert_eq!(
         (view.start, view.picked),
@@ -100,6 +108,7 @@ async fn the_choice_of_the_user_is_never_replaced() {
     core.save_tool_view(project, mine.clone()).await.unwrap();
     let job = core.generate_draft(project, brief()).await.unwrap();
     finish(core, job).await;
+    assert_eq!(core.suggest_tools(project).await.unwrap(), mine);
     assert_eq!(core.tool_view(project).await.unwrap(), mine);
 }
 
@@ -220,4 +229,55 @@ async fn the_assistant_makes_a_mask_follow_the_face() {
     let mask = layer.mask.unwrap();
     assert!((mask.x - 0.5).abs() > 0.01 || (mask.y - 0.5).abs() > 0.01);
     assert_eq!(core.undo(project).await.unwrap().tracks, before.tracks);
+}
+
+async fn asked(script: &Script) {
+    while script.options.lock().unwrap().is_some() {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_draft_ends_when_it_is_saved_even_if_the_options_take_long() {
+    let script = draft(Some(json!(SLOW)));
+    let setup = setup(Arc::clone(&script)).await;
+    let (core, project) = (&setup.core, setup.project);
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    assert!(matches!(
+        finish(core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    let mut mine = ToolViewDto::of(StartSetDto::Basic, PickedByDto::Start);
+    mine.pin(option("color.lut").unwrap(), true);
+    let choose = async {
+        asked(&script).await;
+        core.save_tool_view(project, mine.clone()).await.unwrap();
+    };
+    let (suggested, ()) = tokio::join!(core.suggest_tools(project), choose);
+    assert_eq!(suggested, Err(ServiceError::Cancelled));
+    assert_eq!(core.tool_view(project).await.unwrap(), mine);
+}
+
+#[tokio::test]
+async fn asking_for_something_else_stops_choosing_the_options() {
+    let script = draft(Some(json!(SLOW)));
+    let setup = setup(Arc::clone(&script)).await;
+    let (core, project) = (&setup.core, setup.project);
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(core, job).await;
+    let ask = async {
+        asked(&script).await;
+        script.turns.lock().unwrap().push(vec![done()]);
+        core.refine(project, "Más corto".into()).await.unwrap()
+    };
+    let (suggested, job) = tokio::join!(core.suggest_tools(project), ask);
+    assert_eq!(suggested, Err(ServiceError::Cancelled));
+    assert!(matches!(
+        finish(core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    assert_eq!(
+        core.tool_view(project).await.unwrap().picked,
+        PickedByDto::Rule
+    );
 }

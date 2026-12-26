@@ -35,6 +35,8 @@ pub enum OptionAction {
         #[arg(required = true, help = "Identificadores de «options list»")]
         ids: Vec<String>,
     },
+    #[command(about = "Pide a la IA que elija según el último borrador")]
+    Suggest { project: Uuid },
     #[command(about = "Vuelve al conjunto de los proyectos nuevos")]
     Restore { project: Uuid },
     #[command(about = "Elige el conjunto de los proyectos nuevos")]
@@ -87,6 +89,11 @@ pub(crate) async fn run<S: Services>(
         OptionAction::Default { set, like } => return default(services, set, like).await,
         OptionAction::Use { project, set } => {
             (project, ToolViewDto::of(set.into(), PickedByDto::User))
+        }
+        OptionAction::Suggest { project } => {
+            let view = services.suggest_tools(project).await?;
+            writeln!(out, "{}", view.explained(LanguageDto::Spanish))?;
+            return Ok(());
         }
         OptionAction::Restore { project } => (project, services.tool_defaults().await?.view()),
         OptionAction::Pin { project, ids } => {
