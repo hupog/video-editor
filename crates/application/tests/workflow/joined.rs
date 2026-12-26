@@ -1,6 +1,6 @@
 use super::brand::complete;
 use super::*;
-use contracts::{BrandService, TICKS_PER_SECOND};
+use contracts::{BrandService, SupportService, TICKS_PER_SECOND};
 
 const MINUTE: i64 = 60 * TICKS_PER_SECOND;
 
@@ -161,4 +161,32 @@ async fn a_mask_covers_the_face_where_the_followed_picture_leaves_it() {
         placed.x,
         expected.x
     );
+}
+
+#[tokio::test]
+async fn freeing_space_never_touches_the_files_of_the_brand() {
+    let setup = setup(Script::new(false, vec![])).await;
+    let core = &setup.core;
+    core.save_brand_kit(complete(core, &setup.folder).await)
+        .await
+        .unwrap();
+    let kept = || {
+        let found = std::fs::read_dir(setup.folder.path().join("brand")).unwrap();
+        let mut names: Vec<_> = found.map(|entry| entry.unwrap().file_name()).collect();
+        names.sort();
+        names
+    };
+    let before = kept();
+    assert_eq!(before.len(), 4);
+    assert_eq!(core.unused_web_media().await.unwrap(), []);
+    let mut ids = Vec::new();
+    for name in &before {
+        let name = name.to_string_lossy();
+        ids.push(format!("brand/{name}"));
+        ids.push(format!("{}/../../brand/{name}", setup.project));
+    }
+    core.remove_web_media(ids).await.unwrap();
+    core.empty_light_copies().await.unwrap();
+    core.tidy();
+    assert_eq!(kept(), before);
 }
