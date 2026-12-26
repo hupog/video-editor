@@ -634,6 +634,7 @@ impl Editor {
             Choice::Title(at) => self.add_title(at, language),
             Choice::Toggle(track, switch) => self.toggle(track, switch),
             Choice::Open(clip) => self.open_nested(clip),
+            Choice::Brand(branded) => self.change(Change::Branded(branded)),
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
@@ -2011,6 +2012,7 @@ impl Editor {
             timeline,
             selection: &self.selection,
             can_paste: self.clipboard.is_some(),
+            has_brand: !self.kit.is_empty(),
             keys,
             visible: self.toolbox.visible(),
             language,
@@ -2357,7 +2359,9 @@ impl Editor {
             content = content.push(container(scrollable(replies).width(Fill)).max_height(140));
         }
         let is_branded = self.timeline.as_ref().is_some_and(|own| own.is_branded);
-        content = content.push(brand::switch(&self.kit, is_branded, language));
+        if is_branded && !self.kit.is_empty() || self.toolbox.shows("timeline.brand") {
+            content = content.push(brand::switch(&self.kit, is_branded, language));
+        }
         let voice = self.voice.view(!self.brief.trim().is_empty(), language);
         scrollable(content.push(voice.map(Message::Voice)).padding(12))
             .height(Fill)

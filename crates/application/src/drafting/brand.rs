@@ -1,6 +1,6 @@
 use super::{Drafting, color, parse, spec};
 use crate::branding;
-use domain::{BrandKit, EditCommand, TextStyle, ToolSpec};
+use domain::{BrandFile, BrandKit, EditCommand, TextStyle, ToolSpec};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -68,7 +68,9 @@ impl Drafting {
 
     pub(crate) fn describe_brand(&self) -> String {
         let kit = &self.kit;
-        if kit.colors.is_empty() && kit.templates.is_empty() && kit.files().next().is_none() {
+        let has_texts =
+            !(kit.colors.is_empty() && kit.fonts.is_empty() && kit.templates.is_empty());
+        if !has_texts && kit.files().next().is_none() {
             return String::new();
         }
         let mut text = String::from(
@@ -78,6 +80,9 @@ impl Drafting {
             let [red, green, blue] = color.value;
             let name = quoted(&color.name);
             let _ = writeln!(text, "color {name}: #{red:02X}{green:02X}{blue:02X}");
+        }
+        for font in &kit.fonts {
+            let _ = writeln!(text, "font {}", quoted(&font.name));
         }
         for template in &kit.templates {
             let _ = writeln!(text, "text template {}", quoted(&template.name));
@@ -112,6 +117,18 @@ impl Drafting {
         named
             .or_else(|| self.kit.color(text))
             .map_or_else(|| color(text), Ok)
+    }
+
+    pub(super) fn font(&self, name: &str) -> Result<Option<BrandFile>, String> {
+        if name.trim().eq_ignore_ascii_case("default") {
+            return Ok(None);
+        }
+        let mut fonts = self.kit.fonts.iter();
+        let found =
+            fonts.find(|font| quoted(&font.name).to_lowercase() == quoted(name).to_lowercase());
+        found
+            .map(|font| Some(font.clone()))
+            .ok_or_else(|| "unknown font, use one of <brand> or default".into())
     }
 
     pub(super) fn use_brand_template(&mut self, input: &Value) -> Result<String, String> {

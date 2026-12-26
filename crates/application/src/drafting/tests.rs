@@ -538,7 +538,7 @@ fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
 
 #[test]
 fn every_tool_says_its_properties_even_without_any() {
-    for tool in tools() {
+    for tool in tools(&kit()) {
         assert!(tool.input_schema["properties"].is_object(), "{}", tool.name);
     }
 }

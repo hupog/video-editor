@@ -81,7 +81,11 @@ impl Visible {
     }
 
     pub(crate) fn shows(&self, id: &str) -> bool {
-        self.view.shows(id) || self.revealed.contains(&id)
+        self.view.shows(id) || self.is_revealed(id)
+    }
+
+    pub(crate) fn is_revealed(&self, id: &str) -> bool {
+        self.revealed.contains(&id)
     }
 }
 
@@ -465,7 +469,9 @@ mod tests {
     use crate::inspector::Inspected;
     use crate::menu::{self, Choice};
     use crate::nested::tests::{clip, nested_timeline};
-    use contracts::{ClipKind, TrackDto, TrackType};
+    use contracts::{
+        BrandKitDto, BrandTemplateDto, CaptionLook, ClipKind, TextStyleDto, TrackDto, TrackType,
+    };
     use iced_test::Simulator;
 
     fn found(id: &str) -> &'static ToolOption {
@@ -571,7 +577,17 @@ mod tests {
         if let Some(option) = option {
             view.pin(option, true);
         }
-        let inspected = Inspected::new(track, &clip, &timeline).showing(Visible::of(view));
+        let kit = BrandKitDto {
+            templates: vec![BrandTemplateDto {
+                name: "Titular".into(),
+                style: TextStyleDto::default(),
+                captions: CaptionLook::Block,
+            }],
+            ..BrandKitDto::default()
+        };
+        let inspected = Inspected::new(track, &clip, &timeline)
+            .with_kit(Arc::new(kit))
+            .showing(Visible::of(view));
         let mut screen = Screen::new(iced::Size::new(420.0, 2400.0));
         let shown = inspected.view(Language::Spanish, 0, None);
         screen.look(shown).reachable
@@ -587,7 +603,7 @@ mod tests {
         let text = String::from("Hola");
         let caption = ClipKind::Caption {
             text: text.clone(),
-            style: contracts::CaptionLook::Block,
+            style: CaptionLook::Block,
         };
         let nested = ClipKind::Nested {
             sequence: id,
@@ -601,8 +617,9 @@ mod tests {
             (ClipType::Adjustment, ClipKind::Adjustment, TrackType::Video),
             (ClipType::Nested, nested, TrackType::Video),
         ];
-        let (_, in_menu) = menu::tests::seen(&Visible::default(), |_| {});
         for (kind, clip, track) in clips {
+            let own = clip.clone();
+            let (_, in_menu) = menu::tests::seen(&Visible::default(), |clip| clip.kind = own);
             let before = reachable(clip.clone(), track, None);
             for option in options().filter(|option| option.clips.contains(&kind)) {
                 let id = option.id;

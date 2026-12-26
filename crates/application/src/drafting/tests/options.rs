@@ -47,7 +47,11 @@ const USED_WITH: &[(&str, &[&str])] = &[
     ("set_mask", &["effect.mask", "effect.mask-face"]),
     ("set_sound", &["sound.clean-voice"]),
     ("set_transition", &["transition.start"]),
-    ("set_text_design", &["title.design"]),
+    ("set_text_design", &["title.design", "title.font"]),
+    ("use_brand_template", &["title.brand-template"]),
+    ("set_brand", &["timeline.brand"]),
+    ("cut_on_beat", &["edit.cut-on-beat"]),
+    ("remove_pauses", &["edit.remove-pauses"]),
     ("set_caption_style", &["title.caption-style"]),
     ("add_title", &["title.add"]),
     ("remove_clip", &["clip.ripple-delete"]),
@@ -90,7 +94,7 @@ const USED_WITH: &[(&str, &[&str])] = &[
 
 #[test]
 fn every_option_of_the_catalogue_has_a_tool_or_a_reason_not_to() {
-    let tools: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
+    let tools: Vec<_> = tools(&kit()).into_iter().map(|tool| tool.name).collect();
     for (tool, _) in USED_WITH {
         assert!(tools.contains(&(*tool).to_owned()), "{tool}");
     }
@@ -113,8 +117,8 @@ fn the_tool_definitions_stay_short_for_a_small_model() {
             })
             .sum()
     };
-    let (all, before) = (size(tools()), size(editing_tools()));
-    println!("tool definitions: {before} characters before, {all} now");
+    let (all, before) = (size(tools(&kit())), size(tools(&BrandKit::default())));
+    println!("tool definitions: {before} characters, {all} with a brand");
     assert!(all < BUDGET, "{all} characters");
 }
 
@@ -273,4 +277,33 @@ fn a_nested_clip_is_changed_from_inside_and_the_format_from_anywhere() {
         &json!({"action": "format_horizontal"}),
     );
     assert_eq!(draft.project.canvas().width, 1920);
+}
+
+#[test]
+fn finishing_is_always_the_last_tool() {
+    for kit in [BrandKit::default(), kit()] {
+        let names: Vec<_> = tools(&kit).into_iter().map(|tool| tool.name).collect();
+        assert_eq!(names.last().map(String::as_str), Some("finish_draft"));
+        let finishes = names.iter().filter(|name| *name == "finish_draft");
+        assert_eq!(finishes.count(), 1);
+    }
+}
+
+#[test]
+fn the_font_of_the_brand_is_chosen_by_name_and_removed() {
+    let mut brand = kit();
+    let file = format!("{}.ttf", "a".repeat(64));
+    brand.fonts.push(domain::BrandFile {
+        name: "Titulares".into(),
+        file: file.clone(),
+    });
+    let mut draft = two_clips().with_brand(brand).unwrap();
+    assert!(draft.describe_brand().contains("font \"Titulares\""));
+    call(&mut draft, "set_text_design", &json!({"font": "titulares"}));
+    let font = draft.timeline.text_style().font.clone().unwrap();
+    assert_eq!(font.file, file);
+    let wrong = json!({"font": "Otra"});
+    assert!(draft.call("set_text_design", &wrong).is_err());
+    call(&mut draft, "set_text_design", &json!({"font": "default"}));
+    assert_eq!(draft.timeline.text_style().font, None);
 }

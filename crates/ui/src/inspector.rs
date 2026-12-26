@@ -145,12 +145,20 @@ impl Inspected {
 
     fn has(&self, option: &str) -> bool {
         let is_used = match option {
-            "title.design" => self.text_style != TextStyleDto::default(),
+            "title.design" => {
+                let usual = TextStyleDto {
+                    font: self.text_style.font.clone(),
+                    ..TextStyleDto::default()
+                };
+                self.text_style != usual
+            }
+            "title.font" => self.text_style.font.is_some(),
             "sound.mixer" => self.mixer.iter().any(|track| track.gain_db.abs() > 0.0),
             _ => is_in_use(&self.source, option),
         };
         is_used || self.visible.shows(option)
     }
+
     pub(crate) fn with_kit(self, kit: Arc<BrandKitDto>) -> Self {
         Self { kit, ..self }
     }
@@ -566,8 +574,8 @@ impl Inspected {
         {
             content = content.push(self.caption_look(language, *style));
         }
-        if self.text.is_some() && self.has("title.design") {
-            content = content.push(self.design(language));
+        if self.text.is_some() {
+            content = content.extend(self.design(language));
         }
         if self.track == TrackType::Video && self.source.kind != ClipKind::Adjustment {
             content = content.extend(self.look(language, playhead));
@@ -794,40 +802,49 @@ impl Inspected {
             .collect()
     }
 
-    fn design(&self, language: Language) -> Element<'_, Message> {
+    fn design(&self, language: Language) -> Vec<Element<'_, Message>> {
         let style = &self.text_style;
         let restyled = |style| Message::Edit(TimelineCommandDto::SetTextStyle { style });
-        column![
-            heading(language.pick("Diseño de todos los textos", "Design of every text")),
-            brand::template_choice(&self.kit, language),
-            brand::font_choice(&self.kit, style, language, restyled),
-            brand::colors_of(&self.kit, style, language, restyled),
-            control(
+        let mut content = Vec::new();
+        if self.has("title.brand-template") {
+            let missing = self
+                .visible
+                .is_revealed("title.brand-template")
+                .then(|| brand::no_templates(language));
+            content.extend(brand::template_choice(&self.kit, language).or(missing));
+        }
+        if self.has("title.font") {
+            content.push(brand::font_choice(&self.kit, style, language, restyled));
+        }
+        if self.has("title.design") {
+            content.push(brand::colors_of(&self.kit, style, language, restyled));
+            content.push(control(
                 language.pick("Tamaño", "Size"),
                 Property::TextSize,
                 40.0..=250.0,
                 style.size * 100.0,
-                5.0
-            ),
-            control(
+                5.0,
+            ));
+            content.push(control(
                 language.pick("Altura subt.", "Caption height"),
                 Property::CaptionHeight,
                 5.0..=95.0,
                 (1.0 - style.caption_height) * 100.0,
-                1.0
-            ),
-            button(
-                text(language.pick(
-                    "Usar este diseño en los vídeos nuevos",
-                    "Use this design in new videos",
-                ))
-                .size(12)
-            )
-            .style(style::quiet)
-            .on_press(Message::SaveBrand),
-        ]
-        .spacing(6)
-        .into()
+                1.0,
+            ));
+            let keep = language.pick(
+                "Usar este diseño en los vídeos nuevos",
+                "Use this design in new videos",
+            );
+            let keep = button(text(keep).size(12))
+                .style(style::quiet)
+                .on_press(Message::SaveBrand);
+            content.push(keep.into());
+        }
+        titled(
+            language.pick("Diseño de todos los textos", "Design of every text"),
+            content,
+        )
     }
 
     pub(crate) fn text_style(&self) -> TextStyleDto {
