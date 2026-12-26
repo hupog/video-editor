@@ -15,6 +15,7 @@ const USUAL_FAMILY: &str = "Poppins";
 const SINGLE_WORD_RAISE: f32 = 0.04;
 const CACHED: usize = 64;
 const KEPT_SHAPES: usize = 16;
+const KEPT_BYTES: usize = 128 << 20;
 const LINE: f32 = 1.18;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +140,16 @@ fn shown_letters(text: &str, reveal: Reveal) -> Option<usize> {
 
 const fn color([red, green, blue]: [u8; 3]) -> Color {
     Color::rgb(red, green, blue)
+}
+
+fn keep_within<Known>(images: &mut Vec<(Known, Arc<TextImage>)>, most: usize) {
+    let mut used = 0;
+    let kept = images.iter().rev().take_while(|(_, image)| {
+        used += image.pixels.len();
+        used <= most
+    });
+    let gone = images.len() - kept.count().max(1);
+    images.drain(..gone);
 }
 
 pub struct TextEngine {
@@ -324,6 +335,7 @@ impl TextEngine {
         });
         self.shapes
             .push(((shape.clone(), canvas), Arc::clone(&image)));
+        keep_within(&mut self.shapes, KEPT_BYTES);
         image
     }
 
@@ -346,6 +358,7 @@ impl TextEngine {
         }
         let image = Arc::new(self.drawn(&request));
         self.images.push((request, Arc::clone(&image)));
+        keep_within(&mut self.images, KEPT_BYTES);
         image
     }
 
@@ -637,6 +650,29 @@ mod tests {
             let image = engine.title(text, usual(&design), CANVAS);
             assert!(image.width > 0 && image.height > 0);
         }
+    }
+
+    #[test]
+    fn the_latest_pictures_are_kept_within_a_limit_of_memory() {
+        let picture = |bytes| {
+            Arc::new(TextImage {
+                width: 1,
+                height: 1,
+                pixels: Arc::new(vec![0; bytes]),
+                center_x: 0,
+                center_y: 0,
+            })
+        };
+        let mut images = Vec::new();
+        for number in 0..10 {
+            images.push((number, picture(400)));
+            keep_within(&mut images, 1000);
+        }
+        let kept: Vec<_> = images.iter().map(|(number, _)| *number).collect();
+        assert_eq!(kept, [8, 9]);
+        images.push((10, picture(5000)));
+        keep_within(&mut images, 1000);
+        assert_eq!((images.len(), images[0].0), (1, 10));
     }
 
     #[test]
