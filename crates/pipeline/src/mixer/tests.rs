@@ -76,7 +76,6 @@ fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Asset {
 
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     reason = "a synthetic voice needs no exact values"
 )]
 fn vowels(folder: &Path, rate: u32, seconds: u32) -> Asset {
@@ -84,7 +83,7 @@ fn vowels(folder: &Path, rate: u32, seconds: u32) -> Asset {
         .map(|index| {
             let time = f64::from(index) / f64::from(rate);
             let turn = std::f64::consts::TAU * time;
-            let speaking = if (time * 10.0) as u32 % 23 < 14 {
+            let speaking = if index / (rate / 10) % 23 < 14 {
                 (turn * 1.5).sin().abs()
             } else {
                 0.0
@@ -335,7 +334,7 @@ fn a_voice_cleaned_from_the_middle_sounds_like_the_whole() {
 
 #[test]
 fn forty_pieces_of_a_lowered_sequence_do_not_mix_it_forty_times() {
-    let (mut studio, assets) = Studio::new(|folder| vec![talk(folder, 48_000, 2, 100)]);
+    let (mut studio, assets) = Studio::new(|folder| vec![asset(&flashing_source(folder, 100))]);
     let mut music = clip(&assets[0], 0, 80_000, 4000, (1, 1));
     music.sound.duck_db = 6.0;
     let voice = clip(&assets[0], 0, 80_000, 0, (1, 1));
