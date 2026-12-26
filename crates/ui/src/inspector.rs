@@ -11,8 +11,8 @@ use crate::style;
 use crate::texts::Language;
 use contracts::{
     CaptionLook, ClipDto, ClipKind, ColorDto, Curve, EffectChangeDto, EffectParameterDto, KeyDto,
-    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND,
-    TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, VolumeDto,
+    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TextStyleDto,
+    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, VolumeDto,
 };
 use iced::widget::{Column, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
@@ -1031,6 +1031,7 @@ fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use contracts::TICKS_PER_SECOND;
     use iced_test::Simulator;
 
     const FRAME: i64 = TICKS_PER_SECOND / 30;

@@ -40,15 +40,12 @@ const fn said(words: Words, language: Language) -> &'static str {
     language.pick(words.spanish, words.english)
 }
 
-fn small<'a>(
-    label: &'a str,
-    active: bool,
-    message: Option<Message>,
-) -> crate::focus::Button<'a, Message> {
+fn small(label: &str, active: bool, message: Option<Message>) -> Element<'_, Message> {
     button(text(label).size(12))
         .padding([4, 8])
         .style(style::toggle(active))
         .on_press_maybe(message)
+        .into()
 }
 
 fn list<'a>(buttons: impl Iterator<Item = Element<'a, Message>>) -> Element<'a, Message> {
@@ -71,7 +68,7 @@ pub(super) fn curve_choices<'a>(
     ];
     let buttons = options
         .into_iter()
-        .map(|(label, curve)| small(label, current == curve, Some(chosen(curve))).into());
+        .map(|(label, curve)| small(label, current == curve, Some(chosen(curve))));
     choices(list(buttons)).into()
 }
 
@@ -156,7 +153,7 @@ impl Inspected {
             let kinds = kinds.filter(|kind| is_media || *kind != EffectKindDto::BackgroundFill);
             content = content.push(list(kinds.map(|kind| {
                 let add = self.change_effect(EffectChangeDto::Add { kind });
-                small(said(kind.name(), language), false, Some(add)).into()
+                small(said(kind.name(), language), false, Some(add))
             })));
         }
         content.into()
@@ -325,7 +322,7 @@ impl Inspected {
                     at_ticks,
                 };
                 let label = said(style.name(), language);
-                small(label, false, Some(Message::Edit(command))).into()
+                small(label, false, Some(Message::Edit(command)))
             })))
             .push(text(hint).size(11).style(style::muted))
             .into()
@@ -343,7 +340,7 @@ impl Inspected {
                 let clip = self.clip;
                 let command = TimelineCommandDto::SetBlend { clip, blend };
                 let label = said(blend.name(), language);
-                small(label, current == blend, Some(Message::Edit(command))).into()
+                small(label, current == blend, Some(Message::Edit(command)))
             });
             content = content.push(choices(list(modes)));
         }
@@ -377,7 +374,7 @@ impl Inspected {
                 };
                 let is_chosen = self.transition.is_some_and(|known| known.style == style);
                 let command = Message::Edit(self.transition_command(Some(next)));
-                small(said(style.name(), language), is_chosen, Some(command)).into()
+                small(said(style.name(), language), is_chosen, Some(command))
             });
             let none = Message::Edit(self.transition_command(None));
             let none = small(
@@ -385,7 +382,7 @@ impl Inspected {
                 self.transition.is_none(),
                 Some(none),
             );
-            content = content.push(choices(list(std::iter::once(none.into()).chain(styles))));
+            content = content.push(choices(list(std::iter::once(none).chain(styles))));
         }
         let Some(transition) = self.transition else {
             return content.into();
