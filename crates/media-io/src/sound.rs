@@ -5,6 +5,7 @@ use ffmpeg::format::sample::{Sample, Type};
 use ffmpeg_next as ffmpeg;
 use std::path::Path;
 
+const FILTER_ROOM: usize = 1024;
 const PREROLL: TimeCode = TimeCode::from_millis(200);
 const LONGEST: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 const MAX_DRIFT_MS: i64 = 20;
@@ -132,7 +133,7 @@ impl SoundReader {
                 .map_err(failed("prepare the audio converter"))?,
             ),
         };
-        let mut converted = ffmpeg::frame::Audio::empty();
+        let mut converted = room_for(decoded, self.format);
         resampler
             .run(decoded, &mut converted)
             .map_err(failed("convert the audio"))?;
@@ -206,6 +207,13 @@ pub fn visit_audio(
 
 fn too_long() -> MediaError {
     MediaError::Unsupported("the sound is too long".into())
+}
+
+fn room_for(decoded: &ffmpeg::frame::Audio, format: AudioFormat) -> ffmpeg::frame::Audio {
+    let rate = u64::from(decoded.rate().max(1));
+    let longest = decoded.samples() as u64 * u64::from(format.sample_rate) / rate;
+    let samples = usize::try_from(longest).unwrap_or(0) + FILTER_ROOM;
+    ffmpeg::frame::Audio::new(Sample::F32(Type::Packed), samples, format.layout())
 }
 
 fn lengthen(samples: &mut Vec<f32>, length: usize) -> Result<(), MediaError> {
