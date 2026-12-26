@@ -32,7 +32,8 @@ impl Shared {
         mut commands: Vec<EditCommand>,
         cancel: &CancelFlag,
     ) -> Result<Followings> {
-        let followed = drafting.followed().to_vec();
+        let mut followed = drafting.followed().to_vec();
+        followed.sort_by_key(|asked| asked.following == Following::Mask);
         if followed.is_empty() {
             return Ok(Followings {
                 commands,

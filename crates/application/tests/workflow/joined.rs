@@ -128,3 +128,37 @@ async fn a_change_inside_a_nested_clip_can_follow_a_face_and_remove_the_brand() 
     assert_eq!(undone.tracks, nested.tracks);
     assert_eq!(undone.nested, nested.nested);
 }
+
+#[tokio::test]
+async fn a_mask_covers_the_face_where_the_followed_picture_leaves_it() {
+    let turns = vec![
+        vec![clip("c1", 0, 4000), done()],
+        hidden_face("x1"),
+        vec![done()],
+    ];
+    let setup = setup(Script::new(false, turns)).await;
+    let (core, project) = (&setup.core, setup.project);
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    succeeded(&finish(core, job).await);
+    let draft = core.snapshot(project).await.unwrap();
+    let talk = clips(&draft, TrackType::Video)[0].id;
+    let look = LookDto::default();
+    let centered = vec![TimelineCommandDto::SetLook { clip: talk, look }];
+    core.apply(project, draft.revision, centered).await.unwrap();
+    let job = core.refine(project, "Tapa la cara".into()).await.unwrap();
+    succeeded(&finish(core, job).await);
+    let refined = core.snapshot(project).await.unwrap();
+    assert!(by_id(&refined, talk).look.x > 0.1);
+    let placed = adjustment(&refined).mask.unwrap();
+    let again = core
+        .mask_face(project, adjustment(&refined).id)
+        .await
+        .unwrap();
+    let expected = adjustment(&again).mask.unwrap();
+    assert!(
+        (placed.x - expected.x).abs() < 0.01,
+        "{} is not {}",
+        placed.x,
+        expected.x
+    );
+}
