@@ -120,6 +120,12 @@ impl SoundReader {
         if decoded.channel_layout().is_empty() {
             decoded.set_channel_layout(ChannelLayout::default(i32::from(decoded.channels())));
         }
+        self.resampler = self.resampler.take().filter(|resampler| {
+            let input = resampler.input();
+            input.format == decoded.format()
+                && input.channel_layout == decoded.channel_layout()
+                && input.rate == decoded.rate()
+        });
         let resampler = match &mut self.resampler {
             Some(resampler) => resampler,
             empty => empty.insert(

@@ -179,6 +179,47 @@ fn sound_of_one_sample_per_second(folder: &Path) -> PathBuf {
     path
 }
 
+fn mp2(rate: i32, level: i16) -> Vec<u8> {
+    const LENGTH: usize = 1152;
+    ffmpeg::init().unwrap();
+    let codec = ffmpeg::encoder::find(ffmpeg::codec::Id::MP2).unwrap();
+    let context = ffmpeg::codec::context::Context::new_with_codec(codec);
+    let mut encoder = context.encoder().audio().unwrap();
+    let stored = ffmpeg::format::Sample::I16(ffmpeg::format::sample::Type::Packed);
+    encoder.set_rate(rate);
+    encoder.set_time_base((1, rate));
+    encoder.set_format(stored);
+    encoder.set_channel_layout(ffmpeg::ChannelLayout::MONO);
+    encoder.set_bit_rate(64_000);
+    let mut encoder = encoder.open().unwrap();
+    let mut frame = ffmpeg::frame::Audio::new(stored, LENGTH, ffmpeg::ChannelLayout::MONO);
+    frame.set_rate(u32::try_from(rate).unwrap());
+    for (index, bytes) in (0_i16..).zip(frame.data_mut(0).as_chunks_mut::<2>().0) {
+        *bytes = (if index % 48 < 24 { level } else { -level }).to_ne_bytes();
+    }
+    let mut packet = ffmpeg::Packet::empty();
+    let mut stream = Vec::new();
+    for index in 0..40 {
+        frame.set_pts(Some(index * i64::try_from(LENGTH).unwrap()));
+        encoder.send_frame(&frame).unwrap();
+        while encoder.receive_packet(&mut packet).is_ok() {
+            stream.extend_from_slice(packet.data().unwrap());
+        }
+    }
+    stream
+}
+
+#[test]
+fn a_sound_that_changes_its_sample_rate_is_heard_to_the_end() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("changes.mp2");
+    std::fs::write(&path, [mp2(48_000, 8000), mp2(44_100, 8000)].concat()).unwrap();
+    let heard = read_audio(&path, None, MONO, &CancelFlag::default()).unwrap();
+    let last = &heard[heard.len() - 4000..heard.len() - 1000];
+    assert!(heard.len() > 15_000, "{}", heard.len());
+    assert!(last.iter().any(|sample| sample.abs() > 0.1));
+}
+
 #[test]
 fn a_sound_with_an_impossible_sample_rate_is_refused_without_reserving_its_length() {
     let folder = TempDir::new().unwrap();
