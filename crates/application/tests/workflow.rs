@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[path = "workflow/brand.rs"]
+mod brand;
 #[path = "workflow/examples.rs"]
 mod examples;
 #[path = "workflow/nesting.rs"]
@@ -22,10 +24,10 @@ use contracts::{
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
-    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder, LightCopies,
-    MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe, ModelChoice,
-    PlaybackEngine, PlaybackState, SoundMatcher, Thumbnail, TimeCode, TimeRange, Timeline,
-    ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage, VideoExporter,
+    ChatMessage, ChatRequest, Connection, Dictation, ExportRequest, Face, FaceFinder, FontReader,
+    LightCopies, MediaAnalyzer, MediaError, MediaInfo, MediaKind, MediaPreview, MediaProbe,
+    ModelChoice, PlaybackEngine, PlaybackState, SoundMatcher, Thumbnail, TimeCode, TimeRange,
+    Timeline, ToolCall, Transcript, TranscriptSegment, TranscriptWord, Usage, VideoExporter,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -58,6 +60,9 @@ impl MediaProbe for FakeMedia {
                 is_hdr: false,
             });
         }
+        if path.extension().is_some_and(|extension| extension == "png") {
+            return Ok(brand::LOGO);
+        }
         let is_large = path.ends_with("large.mp4");
         let (width, height) = if is_large { (3840, 2160) } else { (1920, 1080) };
         let is_sound = path.extension().is_some_and(|extension| extension == "wav");
@@ -75,6 +80,12 @@ impl MediaProbe for FakeMedia {
             has_audio: true,
             is_hdr: false,
         })
+    }
+}
+
+impl FontReader for FakeMedia {
+    fn font_name(&self, data: &[u8]) -> Option<String> {
+        data.ends_with(b"good").then(|| "Prueba Bold".into())
     }
 }
 
@@ -336,6 +347,8 @@ fn core_seeing(
         light_copies: folder.path().join("light-copies"),
         web: Arc::new(web::FakeLibrary),
         web_folder: folder.path().join("web-media"),
+        fonts: Arc::new(FakeMedia),
+        brand_folder: folder.path().join("brand"),
     })
 }
 
@@ -1228,11 +1241,14 @@ async fn a_saved_design_is_used_by_new_projects_and_can_be_undone() {
         ..TextStyleDto::default()
     };
     let change = |style| vec![TimelineCommandDto::SetTextStyle { style }];
-    let edited = core.apply(project, 0, change(style)).await.unwrap();
+    let edited = core.apply(project, 0, change(style.clone())).await.unwrap();
     assert_eq!(edited.text_style, style);
-    let huge = TextStyleDto { size: 9.0, ..style };
+    let huge = TextStyleDto {
+        size: 9.0,
+        ..style.clone()
+    };
     assert!(core.apply(project, 1, change(huge)).await.is_err());
-    core.save_brand(style).await.unwrap();
+    core.save_brand(style.clone()).await.unwrap();
     let new = core.create("Otro".into()).await.unwrap().id;
     assert_eq!(core.snapshot(new).await.unwrap().text_style, style);
     let undone = core.undo(project).await.unwrap();

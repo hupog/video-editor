@@ -1,4 +1,4 @@
-use domain::{Animated, Easing, Face, Fit, Keyframe, TimeCode, Transform};
+use domain::{Animated, Corner, Easing, Face, Fit, Keyframe, TimeCode, Transform};
 
 const COMFORT: f32 = 0.12;
 const CUT: f32 = 0.35;
@@ -7,6 +7,10 @@ const SAME_PERSON: f32 = 0.15;
 const LEAD: TimeCode = TimeCode::from_millis(250);
 const TRAVEL: TimeCode = TimeCode::from_millis(700);
 const SETTLED: usize = 6;
+const MARGIN: f32 = 0.05;
+const TALL_MARGINS: (f32, f32) = (0.08, 0.2);
+const CENTERED: f32 = 0.01;
+const OVERLAY: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Shown {
@@ -49,6 +53,86 @@ fn rescaled(property: &Animated, from: f32, to: f32) -> Animated {
     }
 }
 
+fn contained(picture: (f32, f32), canvas: (f32, f32)) -> f32 {
+    (canvas.0 / picture.0).min(canvas.1 / picture.1)
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "picture sizes stay below the f32 integer limit"
+)]
+const fn size((width, height): (u32, u32)) -> (f32, f32) {
+    (at_least_one(width) as f32, at_least_one(height) as f32)
+}
+
+const fn at_least_one(side: u32) -> u32 {
+    if side == 0 { 1 } else { side }
+}
+
+pub(crate) fn overlay(
+    picture: (u32, u32),
+    canvas: (u32, u32),
+    share: f32,
+    corner: Corner,
+) -> Transform {
+    let (picture, canvas) = (size(picture), size(canvas));
+    let side = canvas.0.min(canvas.1) * share;
+    let factor = contained(picture, (side, side));
+    let (top, bottom) = if canvas.1 > canvas.0 {
+        TALL_MARGINS
+    } else {
+        (MARGIN, MARGIN)
+    };
+    let half = (
+        picture.0 * factor / canvas.0 / 2.0,
+        picture.1 * factor / canvas.1 / 2.0,
+    );
+    let (left, right) = (half.0 + MARGIN - 0.5, 0.5 - MARGIN - half.0);
+    let (above, below) = (half.1 + top - 0.5, 0.5 - bottom - half.1);
+    let (x, y) = match corner {
+        Corner::TopLeft => (left, above),
+        Corner::TopRight => (right, above),
+        Corner::BottomLeft => (left, below),
+        Corner::BottomRight => (right, below),
+    };
+    Transform {
+        fit: Fit::Contain,
+        x: Animated::Fixed(x),
+        y: Animated::Fixed(y),
+        scale: Animated::Fixed(factor / contained(picture, canvas)),
+        ..Transform::default()
+    }
+}
+
+fn reframed_overlay(
+    transform: &Transform,
+    picture: (u32, u32),
+    from: (u32, u32),
+    to: (u32, u32),
+) -> Option<Transform> {
+    let (Animated::Fixed(x), Animated::Fixed(y), Animated::Fixed(scale)) =
+        (&transform.x, &transform.y, &transform.scale)
+    else {
+        return None;
+    };
+    let (picture, from, to) = (size(picture), size(from), size(to));
+    let before = contained(picture, from) * scale;
+    let after = before * to.0.min(to.1) / from.0.min(from.1);
+    let kept = |place: f32, length: f32, from: f32, to: f32| {
+        if place.abs() < CENTERED {
+            return place;
+        }
+        let margin = 0.5 - place.abs() - length * before / from / 2.0;
+        (0.5 - margin - length * after / to / 2.0).copysign(place)
+    };
+    Some(Transform {
+        x: Animated::Fixed(kept(*x, picture.0, from.0, to.0)),
+        y: Animated::Fixed(kept(*y, picture.1, from.1, to.1)),
+        scale: Animated::Fixed(after / contained(picture, to)),
+        ..transform.clone()
+    })
+}
+
 pub(crate) fn reframed(
     transform: &Transform,
     picture: (u32, u32),
@@ -56,6 +140,9 @@ pub(crate) fn reframed(
     to: (u32, u32),
 ) -> Option<Transform> {
     let scale = transform.scale.sample(TimeCode::ZERO);
+    if transform.fit == Fit::Contain && scale < OVERLAY {
+        return reframed_overlay(transform, picture, from, to);
+    }
     if transform.fit != Fit::Cover || scale < 1.0 {
         return None;
     }

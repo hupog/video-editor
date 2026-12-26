@@ -144,6 +144,7 @@ fn check_names<'a>(names: impl Iterator<Item = &'a str>) -> Result<(), BrandErro
 }
 
 impl BrandKit {
+    #[must_use]
     pub fn with_style(mut self, style: TextStyle) -> Self {
         if let Some(first) = self.templates.first_mut() {
             first.style = style;

@@ -1,4 +1,5 @@
 mod angles;
+mod brand;
 mod error;
 mod events;
 mod examples;
@@ -10,6 +11,10 @@ mod voice;
 mod web;
 
 pub use angles::AngleDto;
+pub use brand::{
+    BRAND_EXTENSION, BrandColorDto, BrandFileDto, BrandFileKindDto, BrandKitDto, BrandService,
+    BrandTemplateDto, CornerDto,
+};
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService};

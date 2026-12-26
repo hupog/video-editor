@@ -1,3 +1,4 @@
+pub(crate) mod brand;
 pub(crate) mod examples;
 pub(crate) mod web;
 
@@ -361,21 +362,23 @@ fn track(track: &Track) -> TrackDto {
     }
 }
 
-const fn text_style(style: &TextStyle) -> TextStyleDto {
+pub(crate) fn text_style(style: &TextStyle) -> TextStyleDto {
     TextStyleDto {
         fill: style.fill,
         accent: style.accent,
         size: style.size,
         caption_height: style.caption_height,
+        font: style.font.as_ref().map(brand::file),
     }
 }
 
-pub(crate) const fn text_style_from(style: TextStyleDto) -> TextStyle {
+pub(crate) fn text_style_from(style: TextStyleDto) -> TextStyle {
     TextStyle {
         fill: style.fill,
         accent: style.accent,
         size: style.size,
         caption_height: style.caption_height,
+        font: style.font.map(brand::file_from),
     }
 }
 
@@ -411,6 +414,8 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
                 markers: sequence.markers().iter().map(marker).collect(),
             })
             .collect(),
+        is_branded: timeline.is_branded(),
+        missing_font: None,
     }
 }
 

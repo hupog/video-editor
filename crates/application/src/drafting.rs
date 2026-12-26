@@ -1,11 +1,13 @@
+mod brand;
 mod nesting;
 
+use crate::branding::is_logo_track;
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
-    Analysis, Animated, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
-    EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId, TimeCode,
-    TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
+    Analysis, Animated, AssetCatalog, AssetId, BrandKit, Brief, Clip, ClipId, Content, Easing,
+    Edge, EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId,
+    TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
     TransitionKind, TrimMode, apply,
 };
 use schemars::{JsonSchema, schema_for};
@@ -99,10 +101,14 @@ struct SetCaptionStyle {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetTextDesign {
-    #[schemars(description = "Color of titles and captions as #RRGGBB. Omit to keep it.")]
+    #[schemars(
+        description = "Color of titles and captions as #RRGGBB or the name of a brand color. Omit to keep it."
+    )]
     #[serde(default)]
     text_color: Option<String>,
-    #[schemars(description = "Color of the spoken word in karaoke captions as #RRGGBB.")]
+    #[schemars(
+        description = "Color of the spoken word in karaoke captions as #RRGGBB or the name of a brand color."
+    )]
     #[serde(default)]
     highlight_color: Option<String>,
     #[schemars(description = "100 is the normal size. From 40 to 250.")]
@@ -236,7 +242,7 @@ fn remove_number_formats(schema: &mut Value) {
     }
 }
 
-pub(crate) fn tools() -> Vec<ToolSpec> {
+fn tools() -> Vec<ToolSpec> {
     vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
@@ -330,6 +336,8 @@ pub(crate) struct Drafting {
     limits: Option<TimeRange>,
     read_back: bool,
     summary: Option<String>,
+    kit: BrandKit,
+    brand_choice: Option<bool>,
 }
 
 impl Drafting {
@@ -364,12 +372,20 @@ impl Drafting {
             limits: brief.map(|brief| brief.duration),
             read_back: false,
             summary: None,
+            kit: BrandKit::default(),
+            brand_choice: None,
         };
         if brief.is_some() {
             draft.clear()?;
         }
         draft.enter(scope)?;
         Ok(draft)
+    }
+
+    pub(crate) fn tools(&self) -> Vec<ToolSpec> {
+        let mut tools = tools();
+        tools.extend(brand::tools(&self.kit));
+        tools
     }
 
     fn clear(&mut self) -> Result<(), String> {
@@ -393,7 +409,7 @@ impl Drafting {
             self.timeline
                 .tracks()
                 .iter()
-                .filter(|track| track.kind == kind)
+                .filter(|track| track.kind == kind && !is_logo_track(track))
                 .nth(position)
                 .map(|track| track.id)
         };
@@ -586,18 +602,20 @@ impl Drafting {
                 let CloseNested {} = parse(input)?;
                 self.close_nested()
             }
+            "use_brand_template" => self.use_brand_template(input),
+            "set_brand" => self.set_brand(input),
             "finish_draft" => self.finish(parse(input)?),
             _ => Err(format!("unknown tool {name}")),
         }
     }
 
     fn set_text_design(&mut self, request: &SetTextDesign) -> Result<String, String> {
-        let mut style = *self.timeline.text_style();
+        let mut style = self.timeline.text_style().clone();
         if let Some(text) = &request.text_color {
-            style.fill = color(text)?;
+            style.fill = self.color(text)?;
         }
         if let Some(text) = &request.highlight_color {
-            style.accent = color(text)?;
+            style.accent = self.color(text)?;
         }
         if let Some(size) = request.size_percent {
             style.size = f32::from(size) / 100.0;

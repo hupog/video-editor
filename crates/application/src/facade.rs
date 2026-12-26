@@ -1,3 +1,4 @@
+mod brand;
 mod examples;
 mod voice;
 mod web;
@@ -13,20 +14,20 @@ use crate::multicam;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
-    AnalysisService, AssetDto, BoxStream, BriefDto, CONTRACT_VERSION, DictationService,
-    EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto, ExportService,
-    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto,
-    MediaLibraryService, PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService,
-    ProjectSummary, Result, SegmentDto, ServiceError, SettingsService, TextStyleDto, ThumbnailDto,
-    TimelineCommandDto, TimelineDto, TimelineService,
+    AnalysisService, AssetDto, BoxStream, BrandService, BriefDto, CONTRACT_VERSION,
+    DictationService, EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto,
+    ExportService, HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService,
+    JobStatusDto, MediaLibraryService, PlaybackService, PlaybackStateDto, PreferenceDto,
+    ProjectService, ProjectSummary, Result, SegmentDto, ServiceError, SettingsService,
+    TextStyleDto, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
     ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError, Example, ExampleRepository,
-    ExportRequest, FaceFinder, Habit, History, HistoryChange, LightCopies, MediaAnalyzer,
-    MediaKind, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Preference,
-    Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher,
-    TimeCode, Timeline, Transform, VideoExporter, WebLibrary,
+    ExportRequest, FaceFinder, FontReader, Habit, History, HistoryChange, LightCopies,
+    MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState,
+    Preference, Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository,
+    SoundMatcher, TimeCode, Timeline, Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -58,6 +59,8 @@ pub struct Ports {
     pub examples: Arc<dyn ExampleRepository>,
     pub web: Arc<dyn WebLibrary>,
     pub web_folder: PathBuf,
+    pub fonts: Arc<dyn FontReader>,
+    pub brand_folder: PathBuf,
 }
 
 pub(crate) struct Events {
@@ -344,15 +347,17 @@ impl Shared {
         commands: &[EditCommand],
         origin: Origin,
     ) -> Result<Arc<TimelineDto>> {
-        let catalog = catalog(&self.assets(id)?);
+        let assets = self.assets(id)?;
+        let catalog = catalog(&assets);
         self.with_history(id, |history| {
             if history.revision() != expected {
                 return Err(ServiceError::Conflict {
                     current_revision: history.revision().0,
                 });
             }
+            let commands = self.completed(history.timeline(), commands, &assets, &catalog);
             let step = history
-                .apply(commands, &catalog)
+                .apply(&commands, &catalog)
                 .map_err(|error| mapping::edit(&error))?;
             if let Some((forward, backward)) = step {
                 self.save(
@@ -366,7 +371,7 @@ impl Shared {
                     },
                 )?;
             }
-            Ok(Arc::new(mapping::timeline(id, history)))
+            Ok(self.described(id, history))
         })
     }
 
@@ -376,7 +381,7 @@ impl Shared {
             if advance(history) {
                 self.save(id, expected, history, &HistoryChange::CursorMoved)?;
             }
-            Ok(Arc::new(mapping::timeline(id, history)))
+            Ok(self.described(id, history))
         })
     }
 
@@ -431,7 +436,7 @@ impl Shared {
                 .analysis(asset.id)
                 .map_err(mapping::storage("asset"))?;
             let facts = asset.facts();
-            if !facts.has_video {
+            if !facts.has_video || self.is_of_brand(asset) {
                 continue;
             }
             sources.push((
@@ -452,10 +457,12 @@ impl Shared {
         if sources.iter().all(|(_, source)| source.analysis.is_none()) {
             return Err(mapping::invalid("analyze at least one video first"));
         }
+        let kit = self.brand()?;
         let (base, revision) = self.with_history(id, |history| {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
+            .and_then(|drafting| drafting.with_brand(kit))
             .map_err(mapping::invalid)?;
         Ok((drafting, revision))
     }
@@ -507,9 +514,10 @@ impl Shared {
     ) -> Result<JobOutcome> {
         let provider = self.assistant(AiTask::Draft)?;
         let started = Instant::now();
-        let (mut drafting, base) = self.drafting(id, Some(&brief))?;
+        let planned = self.within_brand(id, &brief)?;
+        let (mut drafting, base) = self.drafting(id, Some(&planned))?;
         let examples = self.examples_for(id, &brief.text, choice)?;
-        let message = self.draft_message(&drafting, &brief, &examples, choice)?;
+        let message = self.draft_message(&drafting, &planned, &examples, choice)?;
         let usage = assistant::run(
             provider.as_ref(),
             &mut drafting,
@@ -530,6 +538,8 @@ impl Shared {
             drafting.timeline(),
             wants_captions,
         ));
+        let branded = drafting.brand_choice().unwrap_or(before.is_branded());
+        extra.extend(self.brand_after(id, &drafting, &extra, Some(branded)));
         let (revision, summary) = self.accept(id, base, drafting, extra)?;
         let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         self.ports
@@ -567,7 +577,8 @@ impl Shared {
         )
         .await?;
         let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
-        let framing = EditCommand::inside(scope, framing);
+        let mut framing = EditCommand::inside(scope, framing);
+        framing.extend(self.brand_after(id, &drafting, &framing, drafting.brand_choice()));
         let (revision, summary) = self.accept(id, base, drafting, framing)?;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
@@ -864,20 +875,21 @@ impl ProjectService for Core {
             id: ProjectId::generate(),
             name,
         };
-        let brand = self
-            .shared
-            .ports
-            .settings
-            .brand()
-            .map_err(mapping::storage("settings"))?;
+        let style = self.shared.brand()?.templates.into_iter().next();
         let timeline = Timeline::new(SequenceId::generate(), Canvas::VERTICAL)
             .map_err(|error| mapping::internal(&error))?
-            .with_text_style(brand.unwrap_or_default());
+            .with_text_style(style.map_or_default(|template| template.style));
         self.shared
             .ports
             .projects
             .create(&project, &timeline)
             .map_err(mapping::storage("project"))?;
+        let (shared, id) = (Arc::clone(&self.shared), project.id);
+        blocking(move || {
+            shared.start_branded(id);
+            Ok(())
+        })
+        .await?;
         Ok(summary(project))
     }
 
@@ -990,7 +1002,8 @@ impl PlaybackService for Core {
                 project: Some(id),
                 ..Shown::default()
             };
-            self.shared.show(id, history)
+            self.shared.show(id, history)?;
+            self.shared.start_after_intro(id, history.timeline())
         })
     }
 
@@ -1146,6 +1159,7 @@ impl AiEditService for Core {
             AiRequestDto::Draft { brief } => {
                 let choice = brief.example;
                 let brief = mapping::brief(brief)?;
+                let brief = self.shared.within_brand(id, &brief)?;
                 let (drafting, _) = self.shared.drafting(id, Some(&brief))?;
                 let examples = self.shared.examples_for(id, &brief.text, choice)?;
                 self.shared
@@ -1167,7 +1181,7 @@ impl TimelineService for Core {
     async fn snapshot(&self, project: Uuid) -> Result<Arc<TimelineDto>> {
         let id = ProjectId::from_uuid(project);
         self.shared
-            .with_history(id, |history| Ok(Arc::new(mapping::timeline(id, history))))
+            .with_history(id, |history| Ok(self.shared.described(id, history)))
     }
 
     async fn apply(
@@ -1272,7 +1286,9 @@ impl ExportService for Core {
                     tracing::warn!(%error, "the corrections were not remembered");
                 }
                 if let Some(request) = requests.first()
-                    && let Err(error) = shared.remember_style(id, &request.timeline)
+                    && let Err(error) = shared
+                        .without_brand(id, &request.timeline)
+                        .and_then(|plain| shared.remember_style(id, &plain))
                 {
                     tracing::warn!(%error, "the style was not remembered");
                 }
@@ -1359,11 +1375,9 @@ impl SettingsService for Core {
     }
 
     async fn save_brand(&self, style: TextStyleDto) -> Result<()> {
-        self.shared
-            .ports
-            .settings
-            .save_brand(&mapping::text_style_from(style))
-            .map_err(mapping::storage("settings"))
+        let kit = self.shared.brand()?;
+        let kit = kit.with_style(mapping::text_style_from(style));
+        self.save_brand_kit(mapping::brand::kit(&kit)).await
     }
 
     async fn preferences(&self) -> Result<Vec<PreferenceDto>> {

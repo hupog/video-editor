@@ -1,4 +1,6 @@
 mod assistant;
+mod brand_store;
+mod branding;
 mod captions;
 mod drafting;
 mod facade;

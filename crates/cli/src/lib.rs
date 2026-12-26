@@ -1,14 +1,16 @@
+mod brand;
 mod examples;
 mod messages;
 mod web;
 
+pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
-    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
-    EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
-    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, VoiceService, WebMediaService,
+    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
+    BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
+    ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
+    MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
@@ -29,6 +31,7 @@ pub trait Services:
     + WebMediaService
     + VoiceService
     + ExampleService
+    + BrandService
 {
 }
 
@@ -44,6 +47,7 @@ impl<T> Services for T where
         + WebMediaService
         + VoiceService
         + ExampleService
+        + BrandService
 {
 }
 
@@ -297,6 +301,11 @@ pub enum Command {
         #[command(subcommand)]
         action: ExampleAction,
     },
+    #[command(about = "Gestiona el kit de marca y lo pone o quita en un proyecto")]
+    Brand {
+        #[command(subcommand)]
+        action: BrandAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -393,6 +402,7 @@ pub async fn run<S: Services>(
         Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
+        Command::Brand { action } => brand::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())
@@ -472,6 +482,9 @@ async fn export<S: Services>(
     options: ExportDto,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
+    if let Some(font) = &services.snapshot(project).await?.missing_font {
+        writeln!(out, "Aviso: falta la letra «{font}» y se usa la del editor")?;
+    }
     let job = services.export(project, options).await?;
     finish(services, job, "Exportación", out).await?;
     web::remind(services, project, out).await
@@ -724,6 +737,9 @@ fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliE
         timeline.height,
         clock(timeline.duration_ticks)
     )?;
+    if let Some(font) = &timeline.missing_font {
+        writeln!(out, "Aviso: falta la letra «{font}» y se usa la del editor")?;
+    }
     show_tracks(timeline, &timeline.tracks, out)?;
     for nested in timeline
         .nested

@@ -1,8 +1,9 @@
+mod brand;
 mod current;
 
 use serde::{Deserialize, Serialize};
 
-const TABLES: &[&[ToolOption]] = &[current::OPTIONS];
+const TABLES: &[&[ToolOption]] = &[current::OPTIONS, brand::OPTIONS];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
