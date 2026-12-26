@@ -9,7 +9,8 @@ use contracts::{
     TimelineDto, VersionDto,
 };
 use domain::{
-    ClipId, Content, EditCommand, Origin, Project, ProjectId, TimeCode, Version, VersionId,
+    ClipId, Content, EditCommand, Origin, Project, ProjectId, Still, TimeCode, Timeline, Version,
+    VersionId,
 };
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -135,6 +136,18 @@ impl Shared {
             .map_err(mapping::storage("version"))
     }
 
+    fn saved_versions(&self, id: ProjectId) -> Result<Vec<(Version, Timeline)>> {
+        let mut saved = Vec::new();
+        for version in self.known_versions(id)? {
+            let timeline = self.ports.settings.version(version.id);
+            if let Some(timeline) = timeline.map_err(mapping::storage("version"))? {
+                let id = VersionId::generate();
+                saved.push((Version { id, ..version }, timeline));
+            }
+        }
+        Ok(saved)
+    }
+
     fn known_version(&self, id: ProjectId, version: Uuid) -> Result<VersionId> {
         let version = VersionId::from_uuid(version);
         if self.known_versions(id)?.iter().any(|own| own.id == version) {
@@ -170,6 +183,11 @@ impl Shared {
         };
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         let failed = mapping::storage("project");
+        let settings = &self.ports.settings;
+        let script = settings.voice_script(id).map_err(&failed)?;
+        let tools = settings.tool_view(id).map_err(&failed)?;
+        let stills = settings.stills(id).map_err(&failed)?;
+        let versions = self.saved_versions(id)?;
         self.ports
             .projects
             .create(&project, &timeline)
@@ -180,11 +198,28 @@ impl Shared {
                 .add_asset(project.id, &asset)
                 .map_err(&failed)?;
         }
-        let script = self.ports.settings.voice_script(id).map_err(&failed)?;
         if let Some(script) = script {
-            self.ports
-                .settings
+            settings
                 .save_voice_script(project.id, &script)
+                .map_err(&failed)?;
+        }
+        if let Some(tools) = tools {
+            settings
+                .save_tool_view(project.id, &tools)
+                .map_err(&failed)?;
+        }
+        if !stills.is_empty() {
+            let mut keep = |own: &mut Vec<Still>| {
+                own.clone_from(&stills);
+                true
+            };
+            settings
+                .change_stills(project.id, &mut keep)
+                .map_err(&failed)?;
+        }
+        for (version, timeline) in versions {
+            settings
+                .save_version(project.id, &version, &timeline)
                 .map_err(&failed)?;
         }
         Ok(super::summary(project))

@@ -1,7 +1,8 @@
 use super::*;
 use contracts::{
-    AttributeGroup, BlendDto, EffectChangeDto, EffectKindDto, LimitDto, MontageDto, MontageService,
-    RatePointDto, SoundEffectDto, SoundEffectsDto, TintDto, TransitionDto, TransitionStyle,
+    AttributeGroup, BlendDto, ColorService, EffectChangeDto, EffectKindDto, LimitDto, MontageDto,
+    MontageService, PickedByDto, RatePointDto, SoundEffectDto, SoundEffectsDto, StartSetDto,
+    TintDto, ToolViewDto, ToolboxService, TransitionDto, TransitionStyle, VersionDto,
 };
 
 const SECOND: i64 = contracts::TICKS_PER_SECOND;
@@ -307,6 +308,42 @@ async fn a_copy_of_the_project_is_independent() {
         .unwrap();
     let original = setup.core.snapshot(setup.project).await.unwrap();
     assert_eq!(original.tracks, before.tracks);
+}
+
+#[tokio::test]
+async fn a_copy_keeps_the_chosen_tools_the_stills_and_the_versions() {
+    let (setup, before) = draft(Vec::new()).await;
+    let (core, project) = (&setup.core, setup.project);
+    let mut view = ToolViewDto::of(StartSetDto::Basic, PickedByDto::User);
+    view.shown.insert("clip.nest".into());
+    core.save_tool_view(project, view).await.unwrap();
+    core.save_still(project, "Frío".into(), SECOND)
+        .await
+        .unwrap();
+    for name in ["Larga", "Corta"] {
+        core.save_version(project, name.into()).await.unwrap();
+    }
+    let copy = core.duplicate(project, "Copia".into()).await.unwrap().id;
+    assert_eq!(
+        core.tool_view(copy).await.unwrap(),
+        core.tool_view(project).await.unwrap()
+    );
+    assert_eq!(
+        core.stills(copy).await.unwrap(),
+        core.stills(project).await.unwrap()
+    );
+    let named = |known: &[VersionDto]| -> Vec<_> {
+        let shown = known.iter().map(|own| (own.name.clone(), own.saved_ms));
+        shown.collect()
+    };
+    let own = core.versions(project).await.unwrap();
+    let copied = core.versions(copy).await.unwrap();
+    assert_eq!(named(&copied), named(&own));
+    for version in own {
+        core.forget_version(project, version.id).await.unwrap();
+    }
+    let opened = core.open_version(copy, copied[0].id).await.unwrap();
+    assert_eq!(opened.tracks, before.tracks);
 }
 
 fn protected(before: &TimelineDto, after: &TimelineDto, changed: &[Uuid], end: i64) {

@@ -328,7 +328,7 @@ Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de lo
 
 **Versiones y copias**
 - **Versiones** guarda el montaje con un nombre. Al abrir una se puede deshacer, así que no pierdes lo que tenías.
-- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje y los medios, pero no las versiones ni el historial de deshacer.
+- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje, los medios, las opciones elegidas, las imágenes fijas y las versiones, pero no el historial de deshacer.
 
 Un clip anidado con velocidad variable o al revés no se puede desanidar hasta que vuelva a su velocidad normal.
 

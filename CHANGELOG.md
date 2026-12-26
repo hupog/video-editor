@@ -26,7 +26,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Edición profesional:** velocidad variable con puntos, reproducir al revés, congelar una imagen, ajustar a una duración y conservar el tono de voz.
 - **Pegar o quitar ajustes** por grupos, cerrar todos los huecos, levantar y extraer entre marcas, edición en tres puntos, sustituir un clip y cortar por escenas.
 - **Grupos, nombres y colores** de clip, y marcadores con color, nota y lista.
-- **Versiones del montaje** con nombre y duplicado de proyectos.
+- **Versiones del montaje** con nombre y duplicado de proyectos, con sus opciones elegidas, imágenes fijas y versiones.
 - **Cambios de la IA solo en una parte:** en los clips elegidos o entre dos marcas, sin tocar el resto.
 - **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
 - **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
