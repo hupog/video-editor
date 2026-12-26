@@ -15,7 +15,9 @@ concurrency:
 env:
   VULKAN_VERSION: 1.4.328.1
   VULKAN_SHA256: a8675df6d538079c2a719a9373994948091db785b48f142e024254e76348d16c
-  FFMPEG_BUILD: ffmpeg-n9.1-latest-win64-lgpl-shared-9.1
+  FFMPEG_RELEASE: autobuild-2026-11-30-12-45
+  FFMPEG_BUILD: ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1
+  FFMPEG_SHA256: 6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7
 
 jobs:
   windows:
@@ -60,11 +62,10 @@ jobs:
       - name: Get FFmpeg
         shell: pwsh
         run: |
-          $release = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest'
+          $release = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/$env:FFMPEG_RELEASE"
           $archive = "$env:RUNNER_TEMP\ffmpeg.zip"
           curl.exe -fsSL --retry 3 -o $archive "$release/$env:FFMPEG_BUILD.zip"
-          $line = (curl.exe -fsSL --retry 3 "$release/checksums.sha256") | Where-Object { $_.EndsWith("$env:FFMPEG_BUILD.zip") }
-          if (-not $line -or (Get-FileHash $archive -Algorithm SHA256).Hash -ne $line.Split(' ')[0]) { throw 'FFmpeg does not match its checksum' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:FFMPEG_SHA256) { throw 'FFmpeg does not match its checksum' }
           Expand-Archive $archive $env:RUNNER_TEMP
           "FFMPEG_DIR=$env:RUNNER_TEMP\$env:FFMPEG_BUILD" >> $env:GITHUB_ENV
           "$env:RUNNER_TEMP\$env:FFMPEG_BUILD\bin" >> $env:GITHUB_PATH
