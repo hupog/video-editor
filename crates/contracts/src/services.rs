@@ -1,5 +1,6 @@
 use crate::error::{Result, SetupError};
 use crate::events::EventEnvelope;
+use crate::formats::FileFormatDto;
 use crate::model::{
     AiConnectionDto, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto, AssetDto, BriefDto,
     DownloadDto, EditorialProfileDto, ExportDto, HabitDto, JobId, JobStatusDto, PlaybackStateDto,
@@ -74,6 +75,7 @@ pub trait TimelineService: Send + Sync {
 #[async_trait]
 pub trait ExportService: Send + Sync {
     async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId>;
+    async fn export_formats(&self) -> Result<Vec<FileFormatDto>>;
 }
 
 #[async_trait]

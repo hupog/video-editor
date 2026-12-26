@@ -1,6 +1,7 @@
 use crate::brand::BrandFileDto;
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
+use crate::formats::{ExportSettingsDto, FrameRateDto};
 use crate::nesting::NestedDto;
 use crate::platforms::PlatformDto;
 use crate::posts::PostDto;
@@ -298,6 +299,8 @@ pub struct ExportDto {
     pub social_loudness: bool,
     #[serde(default)]
     pub platform: Option<PlatformDto>,
+    #[serde(default)]
+    pub settings: ExportSettingsDto,
 }
 
 impl FormatDto {
@@ -639,6 +642,11 @@ pub enum TimelineCommandDto {
     },
     SetFormat {
         format: FormatDto,
+    },
+    SetCanvas {
+        width: u32,
+        height: u32,
+        frame_rate: Option<FrameRateDto>,
     },
     SetColor {
         clip: Uuid,

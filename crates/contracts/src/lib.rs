@@ -3,6 +3,8 @@ mod brand;
 mod error;
 mod events;
 mod examples;
+mod exchange;
+mod formats;
 mod model;
 mod nesting;
 mod options;
@@ -22,13 +24,18 @@ pub use brand::{
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
+pub use exchange::{
+    ExchangeKindDto, ExchangeReportDto, ExchangeService, ImportEditDto, LossDto, LossKindDto,
+    MediaReferenceDto,
+};
+pub use formats::{ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto};
 pub use model::*;
 pub use nesting::NestedDto;
 pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,
     ToolboxService, Words, is_in_use, option, options,
 };
-pub use platforms::{ContainerDto, LengthNotice, PlatformDto, Preset, VideoCodecDto};
+pub use platforms::{LengthNotice, PlatformDto, Preset};
 pub use posts::{PostDto, PostService, hashtags, letters};
 pub use rhythm::{BeatsDto, FoundPausesDto, PauseCutDto, PausesDto, RhythmService};
 pub use services::{

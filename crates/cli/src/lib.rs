@@ -12,10 +12,10 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
     BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
-    ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
-    MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError, SettingsService,
-    SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
-    ToolboxService, TrackDto, VoiceService, WebMediaService,
+    ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome, JobService, JobState,
+    LanguageDto, MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError,
+    SettingsService, SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
+    TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
@@ -539,6 +539,7 @@ fn export_options(output: String, formats: &[String], social_loudness: bool) -> 
         formats: chosen.collect(),
         social_loudness,
         platform: None,
+        settings: ExportSettingsDto::default(),
     }
 }
 
@@ -681,6 +682,7 @@ async fn make<S: Services>(
         formats: Vec::new(),
         social_loudness: true,
         platform: None,
+        settings: ExportSettingsDto::default(),
     };
     export(services, project, options, out).await
 }

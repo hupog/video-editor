@@ -3,9 +3,9 @@
 use bootstrap::{Config, Core, start};
 use contracts::{
     BrandFileKindDto, BrandKitDto, BrandService, BrandTemplateDto, CaptionLook, CornerDto,
-    ExportDto, ExportService, JobId, JobOutcome, JobService, JobState, MediaLibraryService,
-    PlaceMode, ProjectService, TICKS_PER_SECOND, TextStyleDto, ThumbnailDto, TimelineCommandDto,
-    TimelineService,
+    ExportDto, ExportService, ExportSettingsDto, JobId, JobOutcome, JobService, JobState,
+    MediaLibraryService, PlaceMode, ProjectService, TICKS_PER_SECOND, TextStyleDto, ThumbnailDto,
+    TimelineCommandDto, TimelineService,
 };
 use domain::FrameRate;
 use media_io::{Mp4Writer, Nv12, VideoFormat};

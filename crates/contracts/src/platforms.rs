@@ -1,3 +1,4 @@
+use crate::formats::FileFormatDto;
 use crate::model::{FormatDto, LanguageDto, TICKS_PER_SECOND};
 use serde::{Deserialize, Serialize};
 
@@ -9,18 +10,6 @@ pub enum PlatformDto {
     YouTubeShorts,
     LinkedIn,
     YouTube,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContainerDto {
-    Mp4,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VideoCodecDto {
-    H264,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,8 +25,7 @@ pub struct Preset {
     pub slug: &'static str,
     pub format: FormatDto,
     pub frames_per_second: u32,
-    pub container: ContainerDto,
-    pub codec: VideoCodecDto,
+    pub file: FileFormatDto,
     pub video_bit_rate: usize,
     pub loudness_lufs: f64,
     pub lengths: &'static [LengthNotice],
@@ -51,8 +39,7 @@ const VERTICAL: Preset = Preset {
     slug: "",
     format: FormatDto::Vertical,
     frames_per_second: 30,
-    container: ContainerDto::Mp4,
-    codec: VideoCodecDto::H264,
+    file: FileFormatDto::H264,
     video_bit_rate: 12_000_000,
     loudness_lufs: -14.0,
     lengths: &[],

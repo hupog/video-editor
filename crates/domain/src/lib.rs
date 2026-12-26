@@ -27,7 +27,7 @@ pub use brand::{
 };
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
-pub use encoding::{Container, Encoding, VideoCodec};
+pub use encoding::{Container, DnxHr, Encoding, ProRes, VideoCodec};
 pub use examples::{Example, closest, resembling};
 pub use fillers::{Filler, KEPT_PAUSE, fillers, long_silences};
 pub use fingerprint::{Analyses, CaptionUse, Fingerprint, audible, spoken};

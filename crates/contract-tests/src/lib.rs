@@ -3,6 +3,7 @@
     reason = "this crate only runs inside tests, where a broken rule must stop the test"
 )]
 
+mod exchange;
 mod fake;
 mod rhythm;
 mod studio;
