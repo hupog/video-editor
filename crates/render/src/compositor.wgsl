@@ -224,17 +224,22 @@ fn mask_amount(uv: vec2<f32>) -> f32 {
     return mix(inside, 1.0 - inside, layer.mask_look.z);
 }
 
-fn taken(source: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+fn source_of(shown: vec2<f32>) -> vec2<f32> {
+    return layer.uv_origin + layer.uv_x * shown.x + layer.uv_y * shown.y;
+}
+
+fn taken(source: texture_2d<f32>, shown: vec2<f32>) -> vec4<f32> {
     if (layer.tone.w <= 0.0) {
-        return textureSampleLevel(source, linear_sampler, uv, 0.0);
+        return textureSampleLevel(source, linear_sampler, source_of(shown), 0.0);
     }
-    let size = vec2<f32>(textureDimensions(first));
+    let stored = vec2<f32>(textureDimensions(first));
+    let size = select(stored, stored.yx, abs(layer.uv_x.y) > abs(layer.uv_x.x));
     let block = max(layer.tone.w * 0.1 * min(size.x, size.y), 1.0) / size;
-    let corner = floor(uv / block) * block;
+    let corner = floor(shown / block) * block;
     var total = vec4<f32>(0.0);
     for (var index = 0; index < 16; index++) {
         let place = (vec2<f32>(f32(index % 4), f32(index / 4)) + 0.5) / 4.0;
-        total += textureSampleLevel(source, linear_sampler, corner + place * block, 0.0);
+        total += textureSampleLevel(source, linear_sampler, source_of(corner + place * block), 0.0);
     }
     return total / 16.0;
 }
@@ -246,7 +251,7 @@ fn finished(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn adjusted(in: Varying) -> @location(0) vec4<f32> {
-    let below = taken(first, in.uv);
+    let below = taken(first, in.shown);
     let color = below.rgb / max(below.a, 0.0001);
     let opacity = layer.opacity * mask_amount(in.uv);
     return vec4<f32>(finished(color, in.uv) * below.a * opacity, opacity);
@@ -254,7 +259,7 @@ fn adjusted(in: Varying) -> @location(0) vec4<f32> {
 
 @fragment
 fn nested(in: Varying) -> @location(0) vec4<f32> {
-    let inner = taken(first, in.uv);
+    let inner = taken(first, in.shown);
     var color = inner.rgb / max(inner.a, 0.0001);
     var opacity = layer.opacity * inner.a * mask_amount(in.uv);
     if (layer.key.x > 0.5) {
@@ -268,9 +273,9 @@ fn nested(in: Varying) -> @location(0) vec4<f32> {
 @fragment
 fn video(in: Varying) -> @location(0) vec4<f32> {
     let raw = vec3<f32>(
-        taken(first, in.uv).r,
-        taken(second, in.uv).r,
-        taken(third, in.uv).r,
+        taken(first, in.shown).r,
+        taken(second, in.shown).r,
+        taken(third, in.shown).r,
     );
     let limited = vec3<f32>(
         (raw.x - 16.0 / 255.0) * (255.0 / 219.0),
@@ -312,7 +317,7 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
         color = roll_off(color);
     }
     opacity = opacity * mask_amount(in.shown);
-    return vec4<f32>(finished(color, in.uv) * opacity, opacity);
+    return vec4<f32>(finished(color, in.shown) * opacity, opacity);
 }
 
 @fragment

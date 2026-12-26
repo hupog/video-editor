@@ -269,6 +269,7 @@ impl<'a> Ready<'a> {
                 let planes = planes(reader.current()?, reader.rotation());
                 Pixels::Video(Planes {
                     transfer: recorded(layer.camera).unwrap_or(planes.transfer),
+                    steady: layer.steady,
                     ..planes
                 })
             }
@@ -410,5 +411,6 @@ fn planes(picture: &Picture, rotation_degrees: i32) -> Planes<'_> {
         full_range: picture.full_range,
         rotation_degrees,
         version: picture.time.ticks(),
+        steady: None,
     }
 }

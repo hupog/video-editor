@@ -70,6 +70,7 @@ impl Source {
                 full_range: false,
                 rotation_degrees,
                 version: 0,
+                steady: None,
             }),
             fit: Fit::Contain,
             x: 0.0,

@@ -44,6 +44,7 @@ impl Picture {
                 full_range: false,
                 rotation_degrees: 0,
                 version: 0,
+                steady: None,
             }),
             fit: Fit::Contain,
             x: 0.0,

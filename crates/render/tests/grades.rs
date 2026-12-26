@@ -70,6 +70,7 @@ impl Picture {
                 full_range: false,
                 rotation_degrees: 0,
                 version: 0,
+                steady: None,
             }),
             fit: Fit::Cover,
             x: 0.0,
@@ -87,7 +88,7 @@ impl Picture {
 }
 
 fn steps(steps: &[ColorStep]) -> Vec<ActiveEffect> {
-    let active = |step| ActiveEffect::graded(step, TimeCode::ZERO);
+    let active = |step| ActiveEffect::graded(step, TimeCode::ZERO, None);
     steps.iter().map(active).collect()
 }
 

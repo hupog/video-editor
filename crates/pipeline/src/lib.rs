@@ -1,4 +1,5 @@
 mod analyzer;
+mod camera;
 #[cfg(test)]
 mod colors;
 mod dictation;
@@ -14,6 +15,7 @@ mod sounds;
 mod soundtrack;
 
 pub use analyzer::LocalAnalyzer;
+pub use camera::LocalCamera;
 pub use dictation::LocalDictation;
 pub use exporter::GpuExporter;
 pub use faces::LocalFaces;

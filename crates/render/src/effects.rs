@@ -1,7 +1,7 @@
 use crate::grades::{ActiveStep, GradePass};
 use bytemuck::{Pod, Zeroable};
 use domain::{
-    BlendMode, ColorStep, ColorStepId, Effect, EffectKind, EffectParameter, TimeCode,
+    BlendMode, ColorStep, ColorStepId, Effect, EffectKind, EffectParameter, Steadied, TimeCode,
     TransitionKind,
 };
 use std::f32::consts::TAU;
@@ -25,8 +25,8 @@ impl ActiveEffect {
         Self::Drawn(DrawnEffect::at(effect, elapsed))
     }
 
-    pub fn graded(step: &ColorStep, elapsed: TimeCode) -> Self {
-        Self::Graded(Box::new(ActiveStep::at(step, elapsed)))
+    pub fn graded(step: &ColorStep, elapsed: TimeCode, steadied: Option<Steadied>) -> Self {
+        Self::Graded(Box::new(ActiveStep::at(step, elapsed, steadied)))
     }
 
     pub(crate) fn is_seen(&self) -> bool {

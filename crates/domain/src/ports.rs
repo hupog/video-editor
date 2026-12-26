@@ -12,6 +12,7 @@ use crate::project::{
     Project, StoredProject, Version, VoiceScript,
 };
 use crate::publishing::Post;
+use crate::steady::CameraPath;
 use crate::time::{TimeCode, TimeRange};
 use crate::timeline::Timeline;
 use crate::toolbox::{ToolDefaults, ToolView};
@@ -203,6 +204,16 @@ pub trait FaceFinder: Send + Sync {
         times: &[TimeCode],
         cancel: &CancelFlag,
     ) -> Result<Vec<Vec<Face>>, MediaError>;
+}
+
+pub trait CameraMeter: Send + Sync {
+    fn camera_path(
+        &self,
+        asset: &Asset,
+        range: TimeRange,
+        cancel: &CancelFlag,
+        progress: &dyn Fn(f32),
+    ) -> Result<CameraPath, MediaError>;
 }
 
 pub trait SoundMatcher: Send + Sync {

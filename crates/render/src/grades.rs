@@ -1,7 +1,7 @@
 use crate::effects::Frame;
 use crate::scene::MaskArea;
 use bytemuck::{Pod, Zeroable};
-use domain::{ColorCurves, ColorStep, ColorStepId, MaskShape, TimeCode, Tone};
+use domain::{ColorCurves, ColorStep, ColorStepId, MaskShape, Steadied, TimeCode, Tone};
 use half::f16;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -52,9 +52,12 @@ const fn with([red, green, blue]: [f32; 3], last: bool) -> [f32; 4] {
 }
 
 impl ActiveStep {
-    pub(crate) fn at(step: &ColorStep, elapsed: TimeCode) -> Self {
+    pub(crate) fn at(step: &ColorStep, elapsed: TimeCode, steadied: Option<Steadied>) -> Self {
         Self {
-            mask: step.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
+            mask: step
+                .mask
+                .as_ref()
+                .map(|mask| MaskArea::at(mask, elapsed, steadied)),
             curves: mark(&step.curves),
             step: step.clone(),
             reveals: false,

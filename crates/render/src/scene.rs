@@ -1,8 +1,8 @@
 use crate::effects::ActiveEffect;
 use domain::{
     Animated, AssetId, BlendMode, CameraLog, Clip, ClipId, ColorAdjust, ColorStepId, Content,
-    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode,
-    Timeline, Track, TrackKind, Transform, TransitionKind, Word,
+    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, Steadied, SteadyView,
+    StyleId, TextStyle, TimeCode, Timeline, Track, TrackKind, Transform, TransitionKind, Word,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -56,13 +56,17 @@ pub struct MaskArea {
 }
 
 impl MaskArea {
-    pub(crate) fn at(mask: &Mask, elapsed: TimeCode) -> Self {
+    pub(crate) fn at(mask: &Mask, elapsed: TimeCode, steadied: Option<Steadied>) -> Self {
+        let place = [mask.x.sample(elapsed), mask.y.sample(elapsed)];
+        let shown = steadied.filter(|_| mask.follows);
+        let zoom = shown.map_or(1.0, |shown| shown.view.zoom);
+        let [x, y] = shown.map_or(place, |shown| shown.view.shown_at(place, shown.tallness));
         Self {
             shape: mask.shape,
-            x: mask.x.sample(elapsed),
-            y: mask.y.sample(elapsed),
-            width: mask.width.sample(elapsed),
-            height: mask.height.sample(elapsed),
+            x,
+            y,
+            width: mask.width.sample(elapsed) * zoom,
+            height: mask.height.sample(elapsed) * zoom,
             feather: mask.feather,
             inverted: mask.inverted,
         }
@@ -85,6 +89,7 @@ pub struct Layer<'a> {
     pub effects: Vec<ActiveEffect>,
     pub blend: BlendMode,
     pub camera: CameraLog,
+    pub steady: Option<SteadyView>,
 }
 
 impl Layer<'_> {
@@ -320,6 +325,10 @@ impl<'a> Scope<'a> {
                 reveal: pose.reveal,
             },
         };
+        let steadied = match source {
+            LayerSource::Media { time, .. } => self.timeline.steadied(clip, time),
+            _ => None,
+        };
         let transform = &clip.transform;
         let shown = || clip.effects.iter().filter(|effect| effect.enabled);
         let is_whole = shown().any(|effect| effect.kind == EffectKind::BackgroundFill);
@@ -338,16 +347,20 @@ impl<'a> Scope<'a> {
             opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0) * pose.opacity,
             color: clip.color,
             lut: clip.lut.as_ref(),
-            mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
+            mask: clip
+                .mask
+                .as_ref()
+                .map(|mask| MaskArea::at(mask, elapsed, steadied)),
             effects: clip
                 .color_steps
                 .iter()
                 .filter(|step| step.enabled)
-                .map(|step| ActiveEffect::graded(step, elapsed))
+                .map(|step| ActiveEffect::graded(step, elapsed, steadied))
                 .chain(shown().map(|effect| ActiveEffect::at(effect, elapsed)))
                 .collect(),
             blend: clip.blend,
             camera: clip.camera,
+            steady: steadied.map(|own| own.view),
         }
     }
 }
@@ -392,6 +405,7 @@ fn swapped<'a>(
         effects: Vec::new(),
         blend: blend?,
         camera: CameraLog::None,
+        steady: None,
     })
 }
 

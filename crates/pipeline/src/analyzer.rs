@@ -3,7 +3,8 @@ use domain::{
     Analysis, Asset, CancelFlag, MediaAnalyzer, MediaError, MediaKind, TimeCode, TimeRange,
 };
 use media_analysis::{SAMPLE_RATE, SceneDetector, Transcriber, align, pauses, silences};
-use media_io::{AudioFormat, Depth, VideoReader, read_audio};
+use media_io::{AudioFormat, Depth, Picture, VideoReader, read_audio};
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -92,6 +93,19 @@ fn rhythm(samples: &[f32], cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaEr
     beats(samples, cancel).ok_or(MediaError::Cancelled)
 }
 
+pub(crate) fn brightness(picture: &Picture) -> (Cow<'_, [u8]>, usize) {
+    match picture.depth {
+        Depth::Eight => (picture.plane(0).into(), picture.stride(0)),
+        Depth::Ten => {
+            let samples = picture.plane(0).as_chunks::<2>().0.iter();
+            let reduced: Vec<u8> = samples
+                .map(|sample| (u16::from_le_bytes(*sample) >> 2).to_le_bytes()[0])
+                .collect();
+            (reduced.into(), picture.stride(0) / 2)
+        }
+    }
+}
+
 fn watch(path: &Path, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
     let started = Instant::now();
     let mut reader = VideoReader::open(path)?;
@@ -101,21 +115,8 @@ fn watch(path: &Path, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> 
             return Err(MediaError::Cancelled);
         }
         let width = picture.width() as usize;
-        match picture.depth {
-            Depth::Eight => {
-                detector.push(picture.time, picture.plane(0), picture.stride(0), width);
-            }
-            Depth::Ten => {
-                let reduced: Vec<u8> = picture
-                    .plane(0)
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|sample| (u16::from_le_bytes(*sample) >> 2).to_le_bytes()[0])
-                    .collect();
-                detector.push(picture.time, &reduced, picture.stride(0) / 2, width);
-            }
-        }
+        let (light, stride) = brightness(picture);
+        detector.push(picture.time, &light, stride, width);
     }
     tracing::info!(total = ?started.elapsed(), "scenes analyzed");
     Ok(detector.finish())

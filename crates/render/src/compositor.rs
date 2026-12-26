@@ -4,7 +4,9 @@ use crate::passes::{Passes, Work};
 use crate::scene::MaskArea;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
-use domain::{BlendMode, ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape, TransitionKind};
+use domain::{
+    BlendMode, ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape, SteadyView, TransitionKind,
+};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -52,6 +54,7 @@ pub struct Planes<'a> {
     pub full_range: bool,
     pub rotation_degrees: i32,
     pub version: i64,
+    pub steady: Option<SteadyView>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1177,6 +1180,33 @@ fn frame(shown: &Uniforms, canvas: [f32; 2]) -> Frame {
     }
 }
 
+fn taken_from(planes: &Planes<'_>) -> ([f32; 2], [f32; 2], [f32; 2]) {
+    let [width, height] = lengths(planes.size);
+    let tallness = if planes.rotation_degrees % 180 == 0 {
+        height / width
+    } else {
+        width / height
+    };
+    let place = |shown: [f32; 2]| {
+        let [x, y] = planes
+            .steady
+            .map_or(shown, |view| view.source_of(shown, tallness));
+        match planes.rotation_degrees {
+            90 => [y, 1.0 - x],
+            180 => [1.0 - x, 1.0 - y],
+            270 => [1.0 - y, x],
+            _ => [x, y],
+        }
+    };
+    let origin = place([0.0, 0.0]);
+    let from_origin = |[x, y]: [f32; 2]| [x - origin[0], y - origin[1]];
+    (
+        origin,
+        from_origin(place([1.0, 0.0])),
+        from_origin(place([0.0, 1.0])),
+    )
+}
+
 #[expect(
     clippy::cast_precision_loss,
     reason = "picture sizes stay far below the f32 integer limit"
@@ -1198,12 +1228,7 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
         ),
         Pixels::Video(planes) => {
             let (width, height) = (planes.size.0 as f32, planes.size.1 as f32);
-            (result.uv_origin, result.uv_x, result.uv_y) = match planes.rotation_degrees {
-                90 => ([0.0, 1.0], [0.0, -1.0], [1.0, 0.0]),
-                180 => ([1.0, 1.0], [-1.0, 0.0], [0.0, -1.0]),
-                270 => ([1.0, 0.0], [0.0, 1.0], [-1.0, 0.0]),
-                _ => ([0.0, 0.0], [1.0, 0.0], [0.0, 1.0]),
-            };
+            (result.uv_origin, result.uv_x, result.uv_y) = taken_from(&planes);
             (result.red_weight, result.blue_weight) = match planes.matrix {
                 Matrix::Bt601 => (0.299, 0.114),
                 Matrix::Bt709 => (0.2126, 0.0722),
