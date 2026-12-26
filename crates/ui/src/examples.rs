@@ -3,7 +3,8 @@ use crate::focus::button;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    ExampleChoiceDto, ExampleDto, JobId, JobOutcome, JobState, JobStatusDto, Result, ServiceError,
+    ExampleChoiceDto, ExampleDto, JobId, JobOutcome, JobState, JobStatusDto, RatingDto, Result,
+    ServiceError,
 };
 use iced::widget::{Column, column, container, progress_bar, row, scrollable, text};
 use iced::{Center, Element, Fill, Task};
@@ -25,6 +26,8 @@ pub(crate) enum Message {
     Advanced(JobStatusDto),
     Stop(JobId),
     Forget(Uuid),
+    Rated(Uuid, Option<RatingDto>),
+    RatingClosed,
 }
 
 #[derive(Default)]
@@ -34,6 +37,7 @@ pub(crate) struct Examples {
     is_open: bool,
     adding: Option<(JobId, f32)>,
     failure: Option<ServiceError>,
+    is_asking: bool,
 }
 
 impl Examples {
@@ -48,7 +52,9 @@ impl Examples {
 
     fn show(&mut self, known: Vec<ExampleDto>) {
         if let ExampleChoiceDto::Like(chosen) = self.choice
-            && !known.iter().any(|example| example.id == chosen)
+            && !known
+                .iter()
+                .any(|example| example.id == chosen && is_model(example))
         {
             self.choice = ExampleChoiceDto::Similar;
         }
@@ -94,9 +100,54 @@ impl Examples {
                 };
                 return Task::perform(change, Message::Loaded);
             }
+            Message::RatingClosed => self.is_asking = false,
+            Message::Rated(example, rating) => {
+                self.failure = None;
+                let change = async move {
+                    services.rate_example(example, rating).await?;
+                    services.examples().await
+                };
+                return Task::perform(change, Message::Loaded);
+            }
             Message::Loaded(Err(error)) | Message::Adding(Err(error)) => self.failed(error),
         }
         Task::none()
+    }
+
+    pub(crate) const fn ask_rating(&mut self) {
+        self.is_asking = true;
+    }
+
+    pub(crate) fn question(
+        &self,
+        project: Uuid,
+        language: Language,
+    ) -> Option<Element<'_, Message>> {
+        let exported = self.known.iter().find(|example| example.id == project)?;
+        let told = match exported.rating {
+            None => language.pick(
+                "¿Te gusta cómo ha quedado? Es opcional y enseña a la IA.",
+                "Do you like the result? It is optional and teaches the assistant.",
+            ),
+            Some(RatingDto::Liked) => language.pick(
+                "Contará más en los próximos borradores. Pulsa otra vez para quitarlo.",
+                "It will count more in the next drafts. Press again to remove it.",
+            ),
+            Some(RatingDto::Disliked) => language.pick(
+                "No servirá de ejemplo para otros borradores. Pulsa otra vez para quitarlo.",
+                "It will not be an example for other drafts. Press again to remove it.",
+            ),
+        };
+        self.is_asking.then(|| {
+            row![
+                text(told).size(12).style(style::muted),
+                thumbs(exported, language),
+                action("✕", Message::RatingClosed),
+            ]
+            .spacing(8)
+            .align_y(Center)
+            .into()
+        })
     }
 
     fn failed(&mut self, error: ServiceError) {
@@ -234,7 +285,7 @@ impl Examples {
             language.pick("añadido", "added")
         };
         let mut actions = row![].spacing(6);
-        if can_choose {
+        if can_choose && is_model(example) {
             actions = actions.push(
                 button(text(language.pick("Hazlo como este", "Make it like this")).size(12))
                     .padding([4, 10])
@@ -242,10 +293,13 @@ impl Examples {
                     .on_press(Message::Chosen(ExampleChoiceDto::Like(example.id))),
             );
         }
-        let actions = actions.push(action(
+        actions = actions.push(action(
             language.pick("Borrar", "Delete"),
             Message::Forget(example.id),
         ));
+        if example.is_project {
+            actions = actions.push(thumbs(example, language));
+        }
         let mut content = column![
             text(format!("{} ({origin})", example.name)).size(13),
             text(example.measures(language.into()))
@@ -262,6 +316,26 @@ impl Examples {
         }
         content.push(actions).into()
     }
+}
+
+fn is_model(example: &ExampleDto) -> bool {
+    example.rating != Some(RatingDto::Disliked)
+}
+
+fn thumbs<'a>(example: &ExampleDto, language: Language) -> Element<'a, Message> {
+    let thumb = |label: &'static str, rating| {
+        let is_given = example.rating == Some(rating);
+        button(text(label).size(12))
+            .padding([4, 10])
+            .style(style::toggle(is_given))
+            .on_press(Message::Rated(example.id, (!is_given).then_some(rating)))
+    };
+    row![
+        thumb(language.pick("Me gusta", "Like"), RatingDto::Liked),
+        thumb(language.pick("No me gusta", "Dislike"), RatingDto::Disliked),
+    ]
+    .spacing(6)
+    .into()
 }
 
 fn shortened(request: &str) -> String {
@@ -324,6 +398,7 @@ mod tests {
             transitions: None,
             words_per_minute: None,
             tempo: None,
+            rating: None,
         }
     }
 
@@ -375,6 +450,47 @@ mod tests {
         drop(screen);
         examples.show(Vec::new());
         assert_eq!(examples.choice(), ExampleChoiceDto::Similar);
+    }
+
+    #[test]
+    fn an_exported_video_is_asked_once_and_its_rating_can_be_changed_or_removed() {
+        let mut project = example("Demo", true);
+        let mut examples = known(std::slice::from_ref(&project));
+        assert!(examples.question(project.id, Language::Spanish).is_none());
+        examples.ask_rating();
+        let press = |examples: &Examples, label| {
+            let bar = examples.question(project.id, Language::Spanish).unwrap();
+            clicked(bar, label)
+        };
+        assert!(matches!(
+            press(&examples, "Me gusta")[..],
+            [Message::Rated(id, Some(RatingDto::Liked))] if id == project.id
+        ));
+        project.rating = Some(RatingDto::Liked);
+        examples.show(vec![project.clone()]);
+        assert!(matches!(
+            press(&examples, "Me gusta")[..],
+            [Message::Rated(_, None)]
+        ));
+        assert!(matches!(
+            press(&examples, "No me gusta")[..],
+            [Message::Rated(_, Some(RatingDto::Disliked))]
+        ));
+        assert!(matches!(press(&examples, "✕")[..], [Message::RatingClosed]));
+    }
+
+    #[test]
+    fn a_disliked_video_cannot_be_chosen_as_an_example() {
+        let mut project = example("Demo", true);
+        let mut examples = known(std::slice::from_ref(&project));
+        examples.choice = ExampleChoiceDto::Like(project.id);
+        examples.is_open = true;
+        project.rating = Some(RatingDto::Disliked);
+        examples.show(vec![project]);
+        assert_eq!(examples.choice(), ExampleChoiceDto::Similar);
+        let mut screen = simulator(examples.picker(Language::Spanish));
+        assert!(screen.find("Hazlo como este").is_err());
+        assert!(screen.find("No me gusta").is_ok());
     }
 
     #[test]

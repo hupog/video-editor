@@ -2,7 +2,9 @@ use super::*;
 use crate::focus::testing::{Screen, Seen, pressed, released};
 use async_trait::async_trait;
 use contract_tests::FakeServices;
-use contracts::{BoxStream, DownloadDto, FormatDto, LanguageDto, SetupError, SetupService};
+use contracts::{
+    BoxStream, DownloadDto, FormatDto, LanguageDto, SetupError, SetupService, TimelineService,
+};
 use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 use iced::mouse;
@@ -250,6 +252,53 @@ fn a_video_is_made_and_exported_with_the_keyboard_only() {
     assert_eq!(exports.len(), 1);
     assert!(exports[0].formats.contains(&FormatDto::Square));
     assert!(person.look().shows("viaje.mp4"));
+}
+
+#[test]
+fn a_video_is_exported_for_a_platform_rated_and_given_a_text_with_the_keyboard() {
+    let mut person = Person::new();
+    person.tab_to("Demo");
+    person.press(ENTER);
+    person.tab_to("Exportar");
+    person.press(ENTER);
+    person.tab_to("LinkedIn");
+    person.press(SPACE);
+    person.tab_to("Guardar como…");
+    let path = Some(PathBuf::from("demo.mp4"));
+    person.tell(Message::Editor(editor::Message::ExportChosen(path)));
+    let wanted = person.services.studio.exports.lock().unwrap()[0].clone();
+    assert_eq!(wanted.platform, Some(contracts::PlatformDto::LinkedIn));
+    assert_eq!(wanted.formats, [FormatDto::Square]);
+
+    person.tab_to("Me gusta");
+    person.press(ENTER);
+    let rating = person.services.studio.examples.lock().unwrap()[0].rating;
+    assert_eq!(rating, Some(contracts::RatingDto::Liked));
+
+    person.tab_to("Escribir texto con IA");
+    person.press(ENTER);
+    let posts = person.services.studio.posts.lock().unwrap().clone();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].platform, contracts::PlatformDto::LinkedIn);
+}
+
+#[test]
+fn a_video_too_long_for_a_platform_is_told_and_can_still_be_exported() {
+    let mut person = Person::new();
+    person.tab_to("Demo");
+    person.press(ENTER);
+    let mut long = block_on(person.services.snapshot(person.services.project));
+    let timeline = Arc::make_mut(long.as_mut().unwrap());
+    timeline.duration_ticks = 200 * contracts::TICKS_PER_SECOND;
+    person.tell(Message::Editor(editor::Message::Loaded(long)));
+    person.tab_to("Exportar");
+    person.press(ENTER);
+    person.tab_to("Instagram Reels");
+    person.press(SPACE);
+    assert!(person.look().shows("más de 3 minutos"));
+    person.tab_to("Guardar como…");
+    person.press(ENTER);
+    assert!(person.asked_where);
 }
 
 #[test]

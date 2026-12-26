@@ -15,7 +15,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 contract-tests.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
 workspace = true

@@ -1,5 +1,5 @@
 use crate::error::Result;
-use crate::model::JobId;
+use crate::model::{JobId, LanguageDto};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -42,6 +42,15 @@ impl CreditDto {
         .collect::<Vec<_>>()
         .join(" · ")
     }
+}
+
+pub fn credits_block(lines: impl Iterator<Item = String>, language: LanguageDto) -> Option<String> {
+    let title = match language {
+        LanguageDto::Spanish => "Material de otros autores, editado para este vídeo:",
+        LanguageDto::English => "Material by other authors, edited for this video:",
+    };
+    let lines: Vec<_> = lines.collect();
+    (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

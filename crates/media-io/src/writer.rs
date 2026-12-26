@@ -1,5 +1,5 @@
 use crate::failed;
-use domain::{FrameRate, MediaError};
+use domain::{Container, Encoding, FrameRate, MediaError, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::format::sample::{Sample, Type};
 use ffmpeg::util::color;
@@ -8,14 +8,13 @@ use ffmpeg_next as ffmpeg;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-const VIDEO_ENCODERS: [&str; 5] = [
+const H264_ENCODERS: [&str; 5] = [
     "h264_nvenc",
     "h264_qsv",
     "h264_amf",
     "h264_mf",
     "h264_videotoolbox",
 ];
-const VIDEO_BIT_RATE: usize = 12_000_000;
 const AUDIO_BIT_RATE: usize = 192_000;
 const AUDIO_RATE: i32 = 48_000;
 const VIDEO_STREAM: usize = 0;
@@ -26,6 +25,19 @@ pub struct VideoFormat {
     pub width: u32,
     pub height: u32,
     pub frame_rate: FrameRate,
+    pub encoding: Encoding,
+}
+
+const fn muxer(container: Container) -> &'static str {
+    match container {
+        Container::Mp4 => "mp4",
+    }
+}
+
+const fn encoders(codec: VideoCodec) -> &'static [&'static str] {
+    match codec {
+        VideoCodec::H264 => &H264_ENCODERS,
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -53,8 +65,8 @@ impl Mp4Writer {
     pub fn create(target: &Path, format: VideoFormat) -> Result<Self, MediaError> {
         ffmpeg::init().map_err(failed("start the media library"))?;
         let partial = partial_path(target);
-        let mut container =
-            ffmpeg::format::output_as(&partial, "mp4").map_err(failed("create the output file"))?;
+        let mut container = ffmpeg::format::output_as(&partial, muxer(format.encoding.container))
+            .map_err(failed("create the output file"))?;
         let opened = Self::open(&mut container, format);
         match opened {
             Ok((video, audio, encoder_name, frame_time)) => Ok(Self {
@@ -261,7 +273,8 @@ fn open_video(
     let part = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
     let rate = Rational(part(format.frame_rate.num()), part(format.frame_rate.den()));
     let mut last = ffmpeg::Error::EncoderNotFound;
-    for name in VIDEO_ENCODERS {
+    let bit_rate = format.encoding.video_bit_rate;
+    for name in encoders(format.encoding.codec) {
         let Some(found) = ffmpeg::encoder::find_by_name(name) else {
             continue;
         };
@@ -274,8 +287,8 @@ fn open_video(
                 encoder.set_format(Pixel::NV12);
                 encoder.set_time_base(rate.invert());
                 encoder.set_frame_rate(Some(rate));
-                encoder.set_bit_rate(VIDEO_BIT_RATE);
-                encoder.set_max_bit_rate(VIDEO_BIT_RATE * 3 / 2);
+                encoder.set_bit_rate(bit_rate);
+                encoder.set_max_bit_rate(bit_rate * 3 / 2);
                 encoder.set_gop(60);
                 encoder.set_max_b_frames(0);
                 encoder.set_colorspace(color::Space::BT709);

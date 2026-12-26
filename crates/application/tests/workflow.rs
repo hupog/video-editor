@@ -6,6 +6,8 @@ mod brand;
 mod examples;
 #[path = "workflow/nesting.rs"]
 mod nesting;
+#[path = "workflow/publishing.rs"]
+mod publishing;
 #[path = "workflow/rhythm.rs"]
 mod rhythm;
 #[path = "workflow/support.rs"]
@@ -347,8 +349,18 @@ fn core_seeing(
     exporter: Arc<dyn VideoExporter>,
     faces: Arc<dyn FaceFinder>,
 ) -> Core {
+    Core::new(ports(folder, assistant, player, exporter, faces))
+}
+
+fn ports(
+    folder: &TempDir,
+    assistant: Arc<Script>,
+    player: Option<Arc<dyn PlaybackEngine>>,
+    exporter: Arc<dyn VideoExporter>,
+    faces: Arc<dyn FaceFinder>,
+) -> Ports {
     let storage = Arc::new(SqliteRepository::open(&folder.path().join("db.sqlite")).unwrap());
-    Core::new(Ports {
+    Ports {
         projects: storage.clone(),
         settings: storage.clone(),
         examples: storage.clone(),
@@ -370,7 +382,7 @@ fn core_seeing(
         machine: Arc::new(support::FakeMachine),
         fonts: Arc::new(FakeMedia),
         brand_folder: folder.path().join("brand"),
-    })
+    }
 }
 
 fn options(output: String) -> ExportDto {
@@ -378,6 +390,7 @@ fn options(output: String) -> ExportDto {
         output,
         formats: Vec::new(),
         social_loudness: true,
+        platform: None,
     }
 }
 
@@ -393,6 +406,7 @@ async fn setup(assistant: Arc<Script>) -> Setup {
     let chosen = AiSettingsDto {
         drafts: Some(model.clone()),
         changes: Some(model),
+        posts: None,
     };
     core.save_ai_settings(chosen).await.unwrap();
     let project = core.create("Demo".into()).await.unwrap().id;
@@ -1199,6 +1213,7 @@ async fn five_exports_with_the_same_correction_teach_the_next_draft() {
     let chosen = AiSettingsDto {
         drafts: Some(model.clone()),
         changes: Some(model),
+        posts: None,
     };
     core.save_ai_settings(chosen).await.unwrap();
     let mut styles = Vec::new();

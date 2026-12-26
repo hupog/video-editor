@@ -2,12 +2,14 @@ use crate::fingerprint::Fingerprint;
 use crate::habits::Habit;
 use crate::ids::{ExampleId, ProjectId};
 use crate::project::EditorialProfile;
+use crate::publishing::Rating;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 const CLOSE_ENOUGH: f64 = 0.05;
 const SUBJECT: f64 = 0.7;
 const TITLE_WEIGHT: f64 = 3.0;
+const LIKED: f64 = 1.5;
 const SHORTEST_WORD: usize = 3;
 const STEM: usize = 6;
 const COMMON: &str = "\
@@ -25,6 +27,14 @@ pub struct Example {
     pub profile: EditorialProfile,
     pub spoken: String,
     pub fingerprint: Fingerprint,
+    #[serde(default)]
+    pub rating: Option<Rating>,
+}
+
+impl Example {
+    pub fn is_model(&self) -> bool {
+        self.rating != Some(Rating::Disliked)
+    }
 }
 
 fn plain(letter: char) -> char {
@@ -125,7 +135,11 @@ pub fn closest<'a>(
             let score = likeness(wanted, text) * SUBJECT + known * (1.0 - SUBJECT);
             (score, example)
         })
-        .filter(|(score, _)| *score >= CLOSE_ENOUGH)
+        .filter(|(score, example)| *score >= CLOSE_ENOUGH && example.is_model())
+        .map(|(score, example)| match example.rating {
+            Some(Rating::Liked) => (score * LIKED, example),
+            _ => (score, example),
+        })
         .collect();
     scored.sort_by(|(one, _), (other, _)| other.total_cmp(one));
     scored

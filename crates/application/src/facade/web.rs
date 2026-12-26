@@ -37,7 +37,7 @@ impl Shared {
             .map_err(mapping::storage("asset"))
     }
 
-    fn used_credits(&self, id: ProjectId) -> Result<Vec<CreditDto>> {
+    pub(super) fn used_credits(&self, id: ProjectId) -> Result<Vec<CreditDto>> {
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         let used: HashSet<AssetId> = timeline
             .unnested()

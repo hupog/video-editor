@@ -2,6 +2,7 @@ mod brand;
 mod examples;
 mod messages;
 mod options;
+mod publishing;
 mod rhythm;
 mod support;
 mod web;
@@ -12,13 +13,14 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
     BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
     ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
-    MediaLibraryService, ProjectService, RhythmService, ServiceError, SettingsService,
+    MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError, SettingsService,
     SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
     ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
 pub use options::OptionAction;
+pub use publishing::{Opinion, Platform, PostAction, PostLanguage};
 pub use rhythm::{Only, RhythmAction};
 use std::io::Write;
 use std::time::Instant;
@@ -42,6 +44,7 @@ pub trait Services:
     + RhythmService
     + SupportService
     + BrandService
+    + PostService
 {
 }
 
@@ -61,6 +64,7 @@ impl<T> Services for T where
         + RhythmService
         + SupportService
         + BrandService
+        + PostService
 {
 }
 
@@ -148,6 +152,10 @@ impl From<Connection> for AiConnectionDto {
 pub enum Task {
     Drafts,
     Changes,
+    #[value(
+        help = "Título, descripción y hashtags; sin elegir, usa la de los borradores con un modelo más ligero"
+    )]
+    Posts,
     All,
 }
 
@@ -279,6 +287,21 @@ pub enum Command {
         formats: Vec<String>,
         #[arg(long, help = "Deja el volumen como está en el montaje")]
         keep_loudness: bool,
+        #[arg(
+            long,
+            value_enum,
+            help = "Ajusta el vídeo a una plataforma; con --format se cambia solo el formato"
+        )]
+        platform: Option<Platform>,
+    },
+    #[command(
+        about = "Di si te gusta el último vídeo exportado de un proyecto, para que la IA aprenda"
+    )]
+    Rate { project: Uuid, opinion: Opinion },
+    #[command(about = "Texto para publicar: título, descripción y hashtags")]
+    Post {
+        #[command(subcommand)]
+        action: PostAction,
     },
     #[command(about = "Busca material libre en internet")]
     WebSearch(web::Search),
@@ -403,8 +426,12 @@ pub async fn run<S: Services>(
             output,
             formats,
             keep_loudness,
+            platform,
         } => {
-            let options = export_options(output, &formats, !keep_loudness);
+            let options = ExportDto {
+                platform: platform.map(Into::into),
+                ..export_options(output, &formats, !keep_loudness)
+            };
             export(services, project, options, out).await?;
         }
         Command::Profile {
@@ -432,6 +459,8 @@ pub async fn run<S: Services>(
             search,
         } => web::add(services, project, number, search, out).await?,
         Command::Credits { project } => web::credits(services, project, out).await?,
+        Command::Rate { project, opinion } => publishing::rate(services, project, opinion).await?,
+        Command::Post { action } => publishing::run(services, action, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Options { action } => options::run(services, action, out).await?,
@@ -509,6 +538,7 @@ fn export_options(output: String, formats: &[String], social_loudness: bool) -> 
         output,
         formats: chosen.collect(),
         social_loudness,
+        platform: None,
     }
 }
 
@@ -521,9 +551,14 @@ async fn export<S: Services>(
     if let Some(font) = &services.snapshot(project).await?.missing_font {
         writeln!(out, "Aviso: falta la letra «{font}» y se usa la del editor")?;
     }
+    publishing::warn_about_length(services, project, options.platform, out).await?;
     let job = services.export(project, options).await?;
     finish(services, job, "Exportación", out).await?;
     web::remind(services, project, out).await
+}
+
+fn described(chosen: &AiModelDto) -> String {
+    format!("{:?} {}", chosen.connection, chosen.model)
 }
 
 async fn ai<S: Services>(
@@ -535,15 +570,17 @@ async fn ai<S: Services>(
         AiAction::Show => {
             let settings = services.ai_settings().await?;
             for (name, chosen) in [
-                ("Borradores", settings.drafts),
-                ("Cambios", settings.changes),
+                ("Borradores", settings.drafts.as_ref()),
+                ("Cambios", settings.changes.as_ref()),
             ] {
-                let chosen = chosen.map_or_else(
-                    || "sin IA".into(),
-                    |chosen| format!("{:?} {}", chosen.connection, chosen.model),
-                );
+                let chosen = chosen.map_or_else(|| "sin IA".into(), described);
                 writeln!(out, "{name}: {chosen}")?;
             }
+            let posts = settings.posts.as_ref().map_or_else(
+                || "la de los borradores, con un modelo más ligero si lo hay".into(),
+                described,
+            );
+            writeln!(out, "Textos para publicar: {posts}")?;
             return Ok(());
         }
         AiAction::Log => return support::log(services, out).await,
@@ -570,11 +607,15 @@ async fn ai<S: Services>(
         }
     };
     let mut settings = services.ai_settings().await?;
-    if task != Task::Changes {
-        settings.drafts.clone_from(&chosen);
-    }
-    if task != Task::Drafts {
-        settings.changes = chosen;
+    match task {
+        Task::Drafts => settings.drafts = chosen,
+        Task::Changes => settings.changes = chosen,
+        Task::Posts => settings.posts = chosen,
+        Task::All => {
+            settings.drafts.clone_from(&chosen);
+            settings.changes = chosen;
+            settings.posts = None;
+        }
     }
     Ok(services.save_ai_settings(settings).await?)
 }
@@ -639,6 +680,7 @@ async fn make<S: Services>(
         output,
         formats: Vec::new(),
         social_loudness: true,
+        platform: None,
     };
     export(services, project, options, out).await
 }

@@ -19,6 +19,13 @@ pub struct CaptionUseDto {
     pub per_minute: f64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RatingDto {
+    Liked,
+    Disliked,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ExampleDto {
     pub id: Uuid,
@@ -35,6 +42,8 @@ pub struct ExampleDto {
     pub words_per_minute: Option<f64>,
     #[serde(default)]
     pub tempo: Option<f64>,
+    #[serde(default)]
+    pub rating: Option<RatingDto>,
 }
 
 #[async_trait]
@@ -42,6 +51,7 @@ pub trait ExampleService: Send + Sync {
     async fn examples(&self) -> Result<Vec<ExampleDto>>;
     async fn add_example(&self, path: String) -> Result<JobId>;
     async fn forget_example(&self, id: Uuid) -> Result<()>;
+    async fn rate_example(&self, id: Uuid, rating: Option<RatingDto>) -> Result<()>;
 }
 
 impl ExampleDto {
@@ -138,6 +148,7 @@ mod tests {
             }),
             titles: Some(2),
             transitions: Some(vec![(TransitionStyle::Dissolve, 3)]),
+            rating: None,
             words_per_minute: Some(155.2),
             tempo: Some(123.98),
         };

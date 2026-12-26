@@ -1,6 +1,7 @@
 mod brand;
 mod examples;
 mod following;
+mod posts;
 mod rhythm;
 mod support;
 mod toolbox;
@@ -23,19 +24,19 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
     AnalysisService, AssetDto, BoxStream, BrandService, BriefDto, CONTRACT_VERSION,
     DictationService, EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto,
-    ExportService, HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService,
-    JobStatusDto, MediaLibraryService, PlaybackService, PlaybackStateDto, PreferenceDto,
-    ProjectService, ProjectSummary, Result, SegmentDto, ServiceError, SettingsService,
-    TextStyleDto, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    ExportService, FormatDto, HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService,
+    JobStatusDto, MediaLibraryService, PlatformDto, PlaybackService, PlaybackStateDto,
+    PreferenceDto, Preset, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
+    SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
     AiCallLog, AiChoices, AiConnections, AiProvider, AiPurpose, Asset, AssetCatalog, AssetId,
     Brief, CancelFlag, Canvas, ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError,
-    Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, Habit, History,
-    HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe,
-    ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline,
-    Transform, VideoExporter, WebLibrary,
+    Encoding, Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, FrameRate, Habit,
+    History, HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview,
+    MediaProbe, ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project,
+    ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode,
+    Timeline, Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -112,6 +113,7 @@ enum AiTask {
     Draft,
     Change,
     Script,
+    Post,
 }
 
 impl From<AiTask> for AiPurpose {
@@ -120,6 +122,7 @@ impl From<AiTask> for AiPurpose {
             AiTask::Draft => Self::Draft,
             AiTask::Change => Self::Change,
             AiTask::Script => Self::Script,
+            AiTask::Post => Self::Post,
         }
     }
 }
@@ -445,6 +448,10 @@ impl Shared {
         let choice = match task {
             AiTask::Draft | AiTask::Script => choices.drafts,
             AiTask::Change => choices.changes,
+            AiTask::Post => choices.posts.or_else(|| {
+                let usual = choices.drafts.or(choices.changes);
+                usual.map(|usual| self.ports.ai.lighter(usual))
+            }),
         }
         .ok_or(ServiceError::AssistantOff)?;
         let provider = self.connect(&choice, task.into())?;
@@ -652,9 +659,10 @@ impl Shared {
     }
 
     fn active_habits(&self) -> Result<Vec<Habit>> {
+        let ratings = self.ratings()?;
         let preferences = self.preferences()?.into_iter();
         Ok(preferences
-            .filter(Preference::is_active)
+            .filter(|preference| preference.is_active(&ratings))
             .map(|preference| preference.habit)
             .collect())
     }
@@ -789,6 +797,7 @@ impl Shared {
             assets: HashMap::from([(asset.id, silent)]),
             output: self.light_copy(asset),
             loudness: None,
+            encoding: Encoding::default(),
         };
         self.ports
             .exporter
@@ -827,7 +836,12 @@ impl Shared {
         if timeline.clips().next().is_none() {
             return Err(invalid("the timeline is empty"));
         }
-        let loudness = options.social_loudness.then_some(SOCIAL_LOUDNESS);
+        let preset = options.platform.map(PlatformDto::preset);
+        let target = preset.map_or(SOCIAL_LOUDNESS, |preset| preset.loudness_lufs);
+        let loudness = options.social_loudness.then_some(target);
+        let encoding = preset.map_or_else(Encoding::default, mapping::posts::encoding);
+        let usual = preset.filter(|_| options.formats.is_empty());
+        let formats = usual.map_or_else(|| options.formats.clone(), |preset| vec![preset.format]);
         let known = catalog(&assets);
         let request = |timeline, output| ExportRequest {
             timeline,
@@ -837,14 +851,18 @@ impl Shared {
                 .collect(),
             output,
             loudness,
+            encoding,
         };
         let mut requests = Vec::new();
-        for format in &options.formats {
-            let commands = manual::change_format(&timeline, &assets, *format);
+        for format in &formats {
+            let mut commands = manual::change_format(&timeline, &assets, *format);
+            commands.extend(preset.and_then(|preset| at_rate(&timeline, *format, preset)));
             let changed = domain::apply(&timeline, &commands, &known)
                 .map_err(|error| mapping::edit(&error))?;
-            let file = if options.formats.len() > 1 {
+            let file = if formats.len() > 1 {
                 named(&output, format.file_suffix())
+            } else if preset.is_some() {
+                unused(&output)
             } else {
                 output.clone()
             };
@@ -883,12 +901,26 @@ fn speaks(request: &TimelineCommandDto) -> bool {
     }
 }
 
+fn at_rate(timeline: &Timeline, format: FormatDto, preset: &Preset) -> Option<EditCommand> {
+    let (width, height) = format.size();
+    let canvas = Canvas {
+        frame_rate: FrameRate::new(preset.frames_per_second, 1).ok()?,
+        ..timeline.canvas().with_size(width, height)
+    };
+    Some(EditCommand::SetCanvas { canvas })
+}
+
 fn named(output: &Path, suffix: &str) -> PathBuf {
     let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    let mut free = output.with_file_name(format!("{stem}-{suffix}.mp4"));
+    unused(&output.with_file_name(format!("{stem}-{suffix}.mp4")))
+}
+
+fn unused(output: &Path) -> PathBuf {
+    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
+    let mut free = output.to_owned();
     let mut copy = 2;
     while free.exists() {
-        free = output.with_file_name(format!("{stem}-{suffix} ({copy}).mp4"));
+        free = output.with_file_name(format!("{stem} ({copy}).mp4"));
         copy += 1;
     }
     free
@@ -1247,6 +1279,10 @@ impl AiEditService for Core {
             AiRequestDto::Script { brief } => {
                 self.shared.script_message(id, &mapping::brief(brief)?)
             }
+            AiRequestDto::Post { platform, language } => {
+                let (message, _) = self.shared.post_message(id, platform, language)?;
+                Ok(message)
+            }
         }
     }
 }
@@ -1456,14 +1492,17 @@ impl SettingsService for Core {
     }
 
     async fn preferences(&self) -> Result<Vec<PreferenceDto>> {
-        let known = self.shared.preferences()?;
-        Ok(known.iter().map(mapping::preference).collect())
+        let (known, ratings) = (self.shared.preferences()?, self.shared.ratings()?);
+        let known = known.iter();
+        Ok(known
+            .map(|preference| mapping::preference(preference, &ratings))
+            .collect())
     }
 
     async fn use_preference(&self, habit: HabitDto) -> Result<()> {
         self.shared.change_preferences(|known| {
             for preference in known {
-                if mapping::preference(preference).habit == habit {
+                if mapping::habit(&preference.habit) == habit {
                     preference.chosen = true;
                 }
             }
@@ -1472,7 +1511,7 @@ impl SettingsService for Core {
 
     async fn forget_preference(&self, habit: HabitDto) -> Result<()> {
         self.shared
-            .change_preferences(|known| known.retain(|own| mapping::preference(own).habit != habit))
+            .change_preferences(|known| known.retain(|own| mapping::habit(&own.habit) != habit))
     }
 
     async fn test_ai(&self, model: AiModelDto) -> Result<u64> {

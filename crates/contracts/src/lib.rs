@@ -6,6 +6,8 @@ mod examples;
 mod model;
 mod nesting;
 mod options;
+mod platforms;
+mod posts;
 mod rhythm;
 mod services;
 mod support;
@@ -19,13 +21,15 @@ pub use brand::{
 };
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
-pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService};
+pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
 pub use model::*;
 pub use nesting::NestedDto;
 pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,
     ToolboxService, Words, is_in_use, option, options,
 };
+pub use platforms::{ContainerDto, LengthNotice, PlatformDto, Preset, VideoCodecDto};
+pub use posts::{PostDto, PostService, hashtags, letters};
 pub use rhythm::{BeatsDto, FoundPausesDto, PauseCutDto, PausesDto, RhythmService};
 pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
@@ -39,7 +43,7 @@ pub use support::{
 pub use voice::VoiceScriptDto;
 pub use web::{
     CreditDto, LicenseTermsDto, WebItemDto, WebKindDto, WebMediaService, WebPageDto, WebQueryDto,
-    WebSourceDto,
+    WebSourceDto, credits_block,
 };
 
 pub const CONTRACT_VERSION: u32 = 1;

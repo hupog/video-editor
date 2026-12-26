@@ -60,7 +60,10 @@ impl WebLibrary for FakeLibrary {
     }
 }
 
-async fn found(core: &application::Core, text: &str) -> Result<WebItemDto, ServiceError> {
+pub(super) async fn found(
+    core: &application::Core,
+    text: &str,
+) -> Result<WebItemDto, ServiceError> {
     let query = WebQueryDto {
         text: text.into(),
         kind: WebKindDto::Video,

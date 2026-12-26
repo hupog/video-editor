@@ -6,6 +6,7 @@ const fn purpose(purpose: AiPurpose) -> AiPurposeDto {
         AiPurpose::Draft => AiPurposeDto::Draft,
         AiPurpose::Change => AiPurposeDto::Change,
         AiPurpose::Script => AiPurposeDto::Script,
+        AiPurpose::Post => AiPurposeDto::Post,
         AiPurpose::Test => AiPurposeDto::Test,
     }
 }

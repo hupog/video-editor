@@ -1,13 +1,14 @@
 use super::{Core, Shared, blocking};
 use crate::jobs::{JobHandle, Lane};
-use crate::mapping::{self, examples as example_mapping, invalid};
+use crate::mapping::{self, examples as example_mapping, invalid, posts};
 use async_trait::async_trait;
 use contracts::{
-    ExampleChoiceDto, ExampleDto, ExampleService, JobId, JobKind, JobOutcome, Result, ServiceError,
+    ExampleChoiceDto, ExampleDto, ExampleService, JobId, JobKind, JobOutcome, RatingDto, Result,
+    ServiceError,
 };
 use domain::{
     Analyses, Asset, CancelFlag, EditorialProfile, Example, ExampleId, Fingerprint, Habit,
-    MediaError, MediaKind, ProjectId, Timeline, Transcript,
+    MediaError, MediaKind, ProjectId, Ratings, Timeline, Transcript,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -23,6 +24,12 @@ fn id_of(asset: &Asset) -> Result<ExampleId> {
     Ok(ExampleId::from_uuid(id))
 }
 
+fn missing() -> ServiceError {
+    ServiceError::NotFound {
+        entity: "example".into(),
+    }
+}
+
 fn spoken(speech: &Transcript) -> String {
     let segments = speech.segments.iter();
     let texts: Vec<_> = segments.map(|segment| segment.text.trim()).collect();
@@ -35,6 +42,23 @@ impl Shared {
             .examples
             .examples()
             .map_err(mapping::storage("example"))
+    }
+
+    pub(super) fn ratings(&self) -> Result<Ratings> {
+        let known = self.stored_examples()?.into_iter();
+        Ok(known
+            .filter_map(|example| Some((example.project?, example.rating?)))
+            .collect())
+    }
+
+    fn rate_example(&self, id: Uuid, rating: Option<RatingDto>) -> Result<()> {
+        let mut known = self.stored_examples()?;
+        let example = known
+            .iter_mut()
+            .find(|example| *example.id.as_uuid() == id)
+            .ok_or_else(missing)?;
+        example.rating = rating.map(posts::rating_from);
+        self.save_example(example)
     }
 
     fn save_example(&self, example: &Example) -> Result<()> {
@@ -64,9 +88,10 @@ impl Shared {
         if let ExampleChoiceDto::Like(chosen) = choice {
             known.retain(|example| *example.id.as_uuid() == chosen);
             if known.is_empty() {
-                return Err(ServiceError::NotFound {
-                    entity: "example".into(),
-                });
+                return Err(missing());
+            }
+            if !known.iter().all(Example::is_model) {
+                return Err(invalid("you marked that example as disliked"));
             }
             return Ok(known);
         }
@@ -106,8 +131,12 @@ impl Shared {
         }
         let projects = self.ports.projects.list().map_err(storage())?;
         let brief = self.ports.projects.last_brief(id).map_err(storage())?;
+        let own = ExampleId::from_uuid(*id.as_uuid());
+        let known = self.stored_examples()?;
+        let known = known.into_iter().find(|example| example.id == own);
         self.save_example(&Example {
-            id: ExampleId::from_uuid(*id.as_uuid()),
+            id: own,
+            rating: known.and_then(|example| example.rating),
             name: projects
                 .into_iter()
                 .find(|project| project.id == id)
@@ -152,6 +181,7 @@ impl Shared {
         let id = id_of(&asset)?;
         self.save_example(&Example {
             id,
+            rating: None,
             name: Path::new(path)
                 .file_name()
                 .unwrap_or_default()
@@ -190,5 +220,9 @@ impl ExampleService for Core {
             .examples
             .forget_example(ExampleId::from_uuid(id))
             .map_err(mapping::storage("example"))
+    }
+
+    async fn rate_example(&self, id: Uuid, rating: Option<RatingDto>) -> Result<()> {
+        self.shared.rate_example(id, rating)
     }
 }

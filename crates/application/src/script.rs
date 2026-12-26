@@ -1,17 +1,13 @@
-use crate::assistant::{limited, profile_text};
+use crate::assistant::profile_text;
+use crate::delivery::{Order, deliver};
 use crate::drafting::spec;
-use crate::mapping;
 use contracts::{ServiceError, VoiceScriptDto};
-use domain::{
-    AiProvider, Brief, CancelFlag, ChatMessage, ChatRequest, EditorialProfile, ToolResult,
-    Transcript,
-};
+use domain::{AiProvider, Brief, CancelFlag, EditorialProfile, Transcript};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
 use std::fmt::Write;
 
-const MAX_CORRECTIONS: usize = 2;
 const TOOL: &str = "write_voice_script";
 const WORDS_IN_TEN_SECONDS: i64 = 25;
 const TOLERANCE_PERCENT: i64 = 10;
@@ -98,62 +94,22 @@ pub(crate) async fn write(
     cancel: &CancelFlag,
     progress: impl Fn(f32) + Send,
 ) -> Result<VoiceScriptDto, ServiceError> {
-    limited(cancel, converse(provider, brief, message, progress)).await
-}
-
-async fn converse(
-    provider: &dyn AiProvider,
-    brief: &Brief,
-    message: String,
-    progress: impl Fn(f32) + Send,
-) -> Result<VoiceScriptDto, ServiceError> {
-    let mut request = ChatRequest {
-        system: SYSTEM.into(),
-        tools: vec![spec::<WriteVoiceScript>(
+    let length = Length::of(brief);
+    let order = Order {
+        system: SYSTEM,
+        tool: spec::<WriteVoiceScript>(
             TOOL,
             "Delivers the finished script and the directions for the voice.",
-        )],
-        messages: vec![ChatMessage::User(message)],
+        ),
+        message,
     };
-    let length = Length::of(brief);
-    let mut last_error = format!("{TOOL} was not called");
-    for round in 0..=MAX_CORRECTIONS {
-        progress(f32::from(u8::try_from(round).unwrap_or(u8::MAX)) / 4.0);
-        let turn = provider
-            .converse(&request)
-            .await
-            .map_err(|error| mapping::provider(&error))?;
-        let calls = turn.calls.clone();
-        request.messages.push(ChatMessage::Assistant(turn));
-        let mut results = Vec::with_capacity(calls.len());
-        for call in calls {
-            match accepted(&call.name, call.input, &length) {
-                Ok(voice) => return Ok(voice),
-                Err(error) => {
-                    tracing::debug!(tool = call.name, "script rejected");
-                    last_error.clone_from(&error);
-                    results.push(ToolResult {
-                        call_id: call.id,
-                        name: call.name,
-                        content: error,
-                        is_error: true,
-                    });
-                }
-            }
-        }
-        request.messages.push(if results.is_empty() {
-            ChatMessage::User(format!("Deliver the script by calling {TOOL}."))
-        } else {
-            ChatMessage::ToolResults(results)
-        });
-    }
-    Err(ServiceError::AssistantFailed { reason: last_error })
+    deliver(provider, order, cancel, progress, |input| {
+        accepted(input, &length)
+    })
+    .await
 }
 
-fn accepted(tool: &str, input: Value, length: &Length) -> Result<VoiceScriptDto, String> {
-    if tool != TOOL {
-        return Err(format!("unknown tool; call {TOOL}"));
-    }
+fn accepted(input: Value, length: &Length) -> Result<VoiceScriptDto, String> {
     let written: WriteVoiceScript =
         serde_json::from_value(input).map_err(|error| error.to_string())?;
     let voice = VoiceScriptDto {

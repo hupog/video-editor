@@ -1,7 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
 use domain::{
-    Asset, AssetId, CancelFlag, FrameRate, MediaError, MediaProbe, SoundMatcher, TimeCode,
+    Asset, AssetId, CancelFlag, Encoding, FrameRate, MediaError, MediaProbe, SoundMatcher, TimeCode,
 };
 use media_io::{Mp4Writer, Nv12, Probe, VideoFormat};
 use pipeline::LocalSounds;
@@ -32,6 +32,7 @@ fn record(folder: &Path, name: &str, seed: u64, frames: (usize, usize), gain: f3
         width: u32::try_from(SIZE.0).unwrap(),
         height: u32::try_from(SIZE.1).unwrap(),
         frame_rate: FrameRate::FPS_30,
+        encoding: Encoding::default(),
     };
     let mut writer = Mp4Writer::create(&path, format).unwrap();
     let (luma, chroma) = (vec![90; SIZE.0 * SIZE.1], vec![128; SIZE.0 * SIZE.1 / 2]);

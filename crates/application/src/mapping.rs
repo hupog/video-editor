@@ -1,5 +1,6 @@
 pub(crate) mod brand;
 pub(crate) mod examples;
+pub(crate) mod posts;
 pub(crate) mod support;
 pub(crate) mod toolbox;
 pub(crate) mod web;
@@ -13,8 +14,8 @@ use contracts::{
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
     EXPORTS_TO_LEARN, Easing, EditError, EditorialProfile, Habit, History, KeyScreen, Marker,
-    MaskShape, MediaError, MediaKind, ModelChoice, Preference, ProjectId, StorageError, StyleId,
-    TextStyle, TimeCode, TimeRange, Track, TrackKind, TransitionKind, VoiceScript,
+    MaskShape, MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError,
+    StyleId, TextStyle, TimeCode, TimeRange, Track, TrackKind, TransitionKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -196,21 +197,25 @@ pub(crate) const fn transition_kind(style: TransitionStyle) -> TransitionKind {
     }
 }
 
-pub(crate) fn preference(preference: &Preference) -> PreferenceDto {
-    PreferenceDto {
-        habit: match &preference.habit {
-            Habit::CaptionStyle(style) => HabitDto::CaptionStyle(caption_look(style)),
-            Habit::NoCaptions => HabitDto::NoCaptions,
-            Habit::NoTitles => HabitDto::NoTitles,
-            Habit::Spelling { heard, written } => HabitDto::Spelling {
-                heard: heard.clone(),
-                written: written.clone(),
-            },
-            Habit::Transition(kind) => HabitDto::Transition(transition_style(*kind)),
+pub(crate) fn habit(habit: &Habit) -> HabitDto {
+    match habit {
+        Habit::CaptionStyle(style) => HabitDto::CaptionStyle(caption_look(style)),
+        Habit::NoCaptions => HabitDto::NoCaptions,
+        Habit::NoTitles => HabitDto::NoTitles,
+        Habit::Spelling { heard, written } => HabitDto::Spelling {
+            heard: heard.clone(),
+            written: written.clone(),
         },
-        seen: preference.seen.len(),
+        Habit::Transition(kind) => HabitDto::Transition(transition_style(*kind)),
+    }
+}
+
+pub(crate) fn preference(preference: &Preference, ratings: &Ratings) -> PreferenceDto {
+    PreferenceDto {
+        habit: habit(&preference.habit),
+        seen: preference.times(ratings),
         needed: EXPORTS_TO_LEARN,
-        active: preference.is_active(),
+        active: preference.is_active(ratings),
     }
 }
 
@@ -455,6 +460,7 @@ pub(crate) fn ai_choices(dto: &AiSettingsDto) -> Result<AiChoices, ServiceError>
     Ok(AiChoices {
         drafts: dto.drafts.as_ref().map(model_from).transpose()?,
         changes: dto.changes.as_ref().map(model_from).transpose()?,
+        posts: dto.posts.as_ref().map(model_from).transpose()?,
     })
 }
 
@@ -466,5 +472,6 @@ pub(crate) fn ai_settings(choices: AiChoices) -> AiSettingsDto {
     AiSettingsDto {
         drafts: choices.drafts.map(model),
         changes: choices.changes.map(model),
+        posts: choices.posts.map(model),
     }
 }

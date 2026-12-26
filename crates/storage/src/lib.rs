@@ -5,8 +5,8 @@ pub use files::DataFolder;
 
 use domain::{
     AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, Credit, Delta, DraftRecord,
-    EditorialProfile, Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference,
-    Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
+    EditorialProfile, Example, ExampleId, ExampleRepository, HistoryChange, Origin, Post,
+    Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
     StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
 };
 use rusqlite::{
@@ -238,6 +238,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_tool_defaults(&self, defaults: &ToolDefaults) -> Result<()> {
         self.write_setting("tool_defaults", defaults)
+    }
+    fn posts(&self, project: ProjectId) -> Result<Vec<Post>> {
+        let posts = self.read_setting(&format!("posts/{project}"))?;
+        Ok(posts.unwrap_or_default())
+    }
+
+    fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<()> {
+        self.write_setting(&format!("posts/{project}"), &posts)
     }
 }
 

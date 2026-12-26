@@ -42,6 +42,7 @@ pub enum AiPurposeDto {
     Draft,
     Change,
     Script,
+    Post,
     Test,
 }
 
@@ -76,6 +77,7 @@ impl AiPurposeDto {
             Self::Draft => language.pick("Borrador", "Draft"),
             Self::Change => language.pick("Cambio", "Change"),
             Self::Script => language.pick("Guion", "Script"),
+            Self::Post => language.pick("Texto para publicar", "Text to publish"),
             Self::Test => language.pick("Prueba", "Test"),
         }
     }

@@ -1,6 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
-use domain::{CancelFlag, FrameRate, MediaKind, MediaProbe, TimeCode, TimeRange};
+use domain::{CancelFlag, Encoding, FrameRate, MediaKind, MediaProbe, TimeCode, TimeRange};
 use media_io::{AudioFormat, Mp4Writer, Nv12, Probe, VideoFormat, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
 
@@ -41,6 +41,7 @@ fn create(path: &Path) -> Mp4Writer {
             width: SIZE.0,
             height: SIZE.1,
             frame_rate: FrameRate::FPS_30,
+            encoding: Encoding::default(),
         },
     )
     .unwrap()

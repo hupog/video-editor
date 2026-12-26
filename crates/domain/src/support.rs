@@ -40,6 +40,7 @@ pub enum AiPurpose {
     Draft,
     Change,
     Script,
+    Post,
     Test,
 }
 

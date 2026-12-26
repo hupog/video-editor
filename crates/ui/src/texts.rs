@@ -8,7 +8,22 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 60] = [
+const REASONS: [(&str, &str, &str); 63] = [
+    (
+        "nothing to write about",
+        "Todavía no hay nada que contar: añade al montaje un vídeo analizado o un título.",
+        "There is nothing to tell yet: add an analyzed video or a title to the timeline.",
+    ),
+    (
+        "text to publish is too long",
+        "El texto para publicar es demasiado largo y no se ha guardado.",
+        "The text to publish is too long and was not saved.",
+    ),
+    (
+        "example as disliked",
+        "Marcaste ese vídeo con «No me gusta», así que no se usa como ejemplo.",
+        "You marked that video as disliked, so it is not used as an example.",
+    ),
     (
         "example must be a video",
         "El ejemplo tiene que ser un vídeo.",
@@ -358,6 +373,7 @@ impl Language {
             }
             JobKind::Script => self.pick("Escribiendo el guion", "Writing the script"),
             JobKind::Example => self.pick("Midiendo el ejemplo", "Measuring the example"),
+            JobKind::Post => self.pick("Escribiendo el texto", "Writing the text"),
             JobKind::Voice => self.pick("Añadiendo la voz", "Adding the voice"),
         }
     }

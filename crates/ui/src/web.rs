@@ -5,7 +5,7 @@ use crate::texts::Language;
 use crate::timeline::clock;
 use contracts::{
     AssetDto, CreditDto, JobId, LicenseTermsDto, Result, WebItemDto, WebKindDto, WebPageDto,
-    WebQueryDto, WebSourceDto,
+    WebQueryDto, WebSourceDto, credits_block,
 };
 use iced::widget::image::Handle;
 use iced::widget::{Column, Space, column, row, scrollable, text, text_input};
@@ -351,12 +351,7 @@ pub(crate) fn credit_line(credit: &CreditDto) -> String {
 }
 
 pub(crate) fn credits_text(credits: &[CreditDto], language: Language) -> Option<String> {
-    let lines: Vec<_> = credits.iter().map(CreditDto::line).collect();
-    let title = language.pick(
-        "Material de otros autores, editado para este vídeo:",
-        "Material by other authors, edited for this video:",
-    );
-    (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")))
+    credits_block(credits.iter().map(CreditDto::line), language.into())
 }
 
 pub(crate) fn export_duty(credits: &[CreditDto], language: Language) -> Option<&'static str> {

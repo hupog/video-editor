@@ -12,6 +12,7 @@ mod menu;
 mod monitor;
 mod multicam;
 mod nested;
+mod posts;
 mod profile;
 mod rhythm;
 mod scopes;
@@ -28,9 +29,9 @@ mod web;
 
 use contracts::{
     AiEditService, AnalysisService, BrandService, DictationService, EventStream, ExampleService,
-    ExportService, JobService, MediaLibraryService, PlaybackService, ProjectService, RhythmService,
-    SettingsService, SetupService, SupportService, TimelineService, ToolboxService, VoiceService,
-    WebMediaService,
+    ExportService, JobService, MediaLibraryService, PlaybackService, PostService, ProjectService,
+    RhythmService, SettingsService, SetupService, SupportService, TimelineService, ToolboxService,
+    VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -54,6 +55,7 @@ pub trait Services:
     + RhythmService
     + SupportService
     + BrandService
+    + PostService
 {
 }
 
@@ -76,6 +78,7 @@ impl<T> Services for T where
         + RhythmService
         + SupportService
         + BrandService
+        + PostService
 {
 }
 

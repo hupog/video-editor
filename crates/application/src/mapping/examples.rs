@@ -27,5 +27,6 @@ pub(crate) fn example(example: &Example) -> ExampleDto {
         transitions: style.transitions.as_ref().map(joined),
         words_per_minute: style.words_per_minute,
         tempo: style.tempo,
+        rating: example.rating.map(super::posts::rating),
     }
 }
