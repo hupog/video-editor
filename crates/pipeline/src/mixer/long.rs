@@ -1,11 +1,13 @@
 use super::*;
+use crate::exporter::GpuExporter;
 use crate::exporter::common::ms;
 use domain::{
-    AssetCatalog, Canvas, Clip, ClipId, EditCommand, FrameRate, MediaProbe, Placement, SequenceId,
-    Speed, TrackId, TrackKind, apply,
+    AssetCatalog, Canvas, Clip, ClipId, EditCommand, ExportRequest, FrameRate, MediaProbe,
+    Placement, SequenceId, Speed, TrackId, TrackKind, VideoExporter, apply,
 };
 use media_io::{Mp4Writer, Nv12, Probe, VideoFormat};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Instant;
 
 const MINUTES: i64 = 10;
@@ -86,10 +88,14 @@ fn talk_with_music(asset: &Asset, hours: i64) -> Timeline {
     .unwrap()
 }
 
+fn hours() -> i64 {
+    std::env::var("VIDEO_EDITOR_TEST_HOURS").map_or(1, |hours| hours.parse().unwrap())
+}
+
 #[test]
 #[ignore = "measures memory and time; VIDEO_EDITOR_TEST_HOURS sets the length"]
 fn the_sound_of_a_long_timeline() {
-    let hours = std::env::var("VIDEO_EDITOR_TEST_HOURS").map_or(1, |hours| hours.parse().unwrap());
+    let hours = hours();
     let folder = tempfile::TempDir::new().unwrap();
     let asset = recording(folder.path());
     let timeline = talk_with_music(&asset, hours);
@@ -124,4 +130,30 @@ fn the_sound_of_a_long_timeline() {
         Ok::<_, MediaError>(meter.level())
     };
     println!("the gain is {:?}", audio::gain_for(-14.0, mix).unwrap());
+}
+
+#[test]
+#[ignore = "exports hours of video; VIDEO_EDITOR_TEST_HOURS sets the length"]
+fn a_long_timeline_is_exported() {
+    let hours = hours();
+    let folder = tempfile::TempDir::new().unwrap();
+    let asset = recording(folder.path());
+    let timeline = talk_with_music(&asset, hours);
+    let small = EditCommand::SetCanvas {
+        canvas: timeline.canvas().with_size(320, 180),
+    };
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    let request = ExportRequest {
+        timeline: Arc::new(apply(&timeline, &[small], &catalog).unwrap()),
+        assets: HashMap::from([(asset.id, asset)]),
+        output: folder.path().join("out.mp4"),
+        loudness: Some(-14.0),
+    };
+    let started = Instant::now();
+    GpuExporter
+        .export(&request, &CancelFlag::default(), &|_| {})
+        .unwrap();
+    println!("{hours} h exported in {:?}", started.elapsed());
+    let length = Probe.probe(&request.output).unwrap().duration.unwrap();
+    assert!((length - ms(hours * 3_600_000)).as_millis().abs() <= 40);
 }
