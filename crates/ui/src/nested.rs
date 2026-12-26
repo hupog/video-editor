@@ -26,20 +26,9 @@ pub(crate) const fn sequence_of(clip: &ClipDto) -> Option<Uuid> {
     }
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "a moment of the timeline stays far below the limit"
-)]
 fn moment_inside(clip: &ClipDto, playhead: i64) -> i64 {
-    let ClipKind::Nested {
-        source_start_ticks, ..
-    } = clip.kind
-    else {
-        return 0;
-    };
     let elapsed = (playhead - clip.start_ticks).clamp(0, clip.duration_ticks);
-    source_start_ticks + (elapsed as f64 * f64::from(clip.speed_percent) / 100.0) as i64
+    clip.source_at(elapsed).unwrap_or_default()
 }
 
 impl Nested {
@@ -231,6 +220,8 @@ pub(crate) mod tests {
             timeline: &timeline,
             selection: &selection,
             can_paste: false,
+            has_source: false,
+            is_marked: false,
             keys: &Keys::default(),
             language: Language::Spanish,
         };

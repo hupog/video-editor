@@ -8,6 +8,7 @@ use domain::{
 };
 use uuid::Uuid;
 
+const PATH_STEPS: i64 = 64;
 const RATES: std::ops::RangeInclusive<f32> = 10.0..=1000.0;
 
 const fn time(ticks: i64) -> TimeCode {
@@ -52,6 +53,20 @@ const fn curve(easing: Easing) -> Curve {
     }
 }
 
+fn path(clip: &Clip) -> Vec<(i64, i64)> {
+    let steps = if clip.pace.ramp.is_some() {
+        PATH_STEPS
+    } else {
+        1
+    };
+    (0..=steps)
+        .filter_map(|step| {
+            let at = clip.duration.ticks() / steps * step;
+            Some((at, clip.source_at(time(at))?.ticks()))
+        })
+        .collect()
+}
+
 pub(crate) fn details(clip: &Clip) -> ClipDetailsDto {
     ClipDetailsDto {
         backward: clip.pace.direction == Direction::Backward,
@@ -66,6 +81,7 @@ pub(crate) fn details(clip: &Clip) -> ClipDetailsDto {
                 curve: curve(point.easing),
             })
             .collect(),
+        path: path(clip),
         group: clip.group.map(|group| *group.as_uuid()),
         name: clip.name.clone(),
         tint: clip.tint.map(tint_to),
@@ -176,6 +192,14 @@ fn single(request: MontageDto, timeline: &Timeline) -> Result<EditCommand> {
             clips: ids(clips),
             tint: tint.map(tint_from),
         },
+        MontageDto::Mark {
+            at_ticks,
+            label,
+            note,
+            tint,
+        } => EditCommand::AddMarker {
+            marker: marker(MarkerId::generate(), at_ticks, &label, &note, tint),
+        },
         MontageDto::SetMarker {
             marker,
             at_ticks,
@@ -183,18 +207,22 @@ fn single(request: MontageDto, timeline: &Timeline) -> Result<EditCommand> {
             note,
             tint,
         } => EditCommand::SetMarker {
-            marker: Marker {
-                id: MarkerId::from_uuid(marker),
-                at: time(at_ticks).max(TimeCode::ZERO),
-                label: label.trim().to_owned(),
-                note: note.trim().to_owned(),
-                tint: tint.map(tint_from),
-            },
+            marker: self::marker(MarkerId::from_uuid(marker), at_ticks, &label, &note, tint),
         },
         MontageDto::PasteAttributes { .. }
         | MontageDto::ClearAttributes { .. }
         | MontageDto::Replace { .. } => return Err(edit(&EditError::NotApplicable)),
     })
+}
+
+fn marker(id: MarkerId, at_ticks: i64, label: &str, note: &str, tint: Option<TintDto>) -> Marker {
+    Marker {
+        id,
+        at: time(at_ticks).max(TimeCode::ZERO),
+        label: label.trim().to_owned(),
+        note: note.trim().to_owned(),
+        tint: tint.map(tint_from),
+    }
 }
 
 fn rate_point(point: RatePointDto) -> RatePoint {

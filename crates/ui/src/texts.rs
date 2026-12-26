@@ -185,6 +185,56 @@ const REASONS: [(&str, &str, &str); 45] = [
         "The speed must be between 10 % and 1000 %.",
     ),
     (
+        "analyze this video first",
+        "Este vídeo aún no está analizado.",
+        "This video is not analyzed yet.",
+    ),
+    (
+        "no change of shot",
+        "En este clip no hay cambios de plano.",
+        "This clip has no change of shot.",
+    ),
+    (
+        "version needs a name",
+        "Escribe un nombre de hasta 80 letras.",
+        "Write a name of up to 80 letters.",
+    ),
+    (
+        "cannot receive those settings",
+        "Esos ajustes no sirven para los clips elegidos.",
+        "Those settings do not apply to the chosen clips.",
+    ),
+    (
+        "media does not fit in the track",
+        "Ese medio no sirve para esta pista.",
+        "That media does not suit this track.",
+    ),
+    (
+        "clip has no source media",
+        "Este clip no viene de un archivo.",
+        "This clip does not come from a file.",
+    ),
+    (
+        "choose at least one clip",
+        "Elige al menos un clip.",
+        "Choose at least one clip.",
+    ),
+    (
+        "only the chosen part can change",
+        "Ese cambio tocaría algo fuera de lo elegido. No se ha cambiado nada.",
+        "That change would touch something outside the chosen part. Nothing changed.",
+    ),
+    (
+        "do not share their edges",
+        "El vídeo y su audio no empiezan y acaban a la vez. Sepáralos primero.",
+        "The picture and its sound do not start and end together. Unlink them first.",
+    ),
+    (
+        "there is no gap",
+        "No hay huecos que cerrar.",
+        "There are no gaps to close.",
+    ),
+    (
         "text is empty",
         "El texto está vacío.",
         "The text is empty.",

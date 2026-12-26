@@ -1,3 +1,5 @@
+mod montage;
+
 use crate::editor::Message;
 use crate::focus::{self, button};
 use crate::keys::{Keys, Shortcut};
@@ -29,6 +31,7 @@ pub(crate) enum Choice {
     SelectFrom(i64),
     Toggle(Uuid, Switch),
     Open(Uuid),
+    Montage(crate::montage::Message),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -51,6 +54,8 @@ pub(crate) struct Context<'a> {
     pub(crate) timeline: &'a TimelineDto,
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) can_paste: bool,
+    pub(crate) has_source: bool,
+    pub(crate) is_marked: bool,
     pub(crate) keys: &'a Keys,
     pub(crate) language: Language,
 }
@@ -244,12 +249,13 @@ impl Context<'_> {
             ),
         ];
         entries.extend(self.paste(at));
+        entries.extend([item(
+            pick("Duplicar", "Duplicate"),
+            self.keys(Shortcut::Duplicate),
+            Choice::Duplicate,
+        )]);
+        entries.extend(self.settings());
         entries.extend([
-            item(
-                pick("Duplicar", "Duplicate"),
-                self.keys(Shortcut::Duplicate),
-                Choice::Duplicate,
-            ),
             Entry::Separator,
             item(
                 pick("Borrar", "Delete"),
@@ -264,11 +270,13 @@ impl Context<'_> {
             Entry::Separator,
         ]);
         entries.extend(self.states(&ids));
+        entries.extend(self.grouping(&ids));
         entries.push(Entry::Separator);
         entries.extend(self.nesting(clip, ids));
         if matches!(clip.kind, ClipKind::Asset { .. } | ClipKind::Nested { .. }) {
             entries.push(Entry::Separator);
             entries.extend(self.speeds(clip));
+            entries.extend(self.sources(track, clip, at));
         }
         if track.kind == TrackType::Video {
             entries.push(self.transition(clip));
@@ -447,14 +455,16 @@ impl Context<'_> {
                 "",
                 Choice::SelectFrom(at),
             ),
-            Entry::Separator,
         ]);
+        entries.extend(self.gaps(id));
+        entries.push(Entry::Separator);
         entries.extend(self.insertions(at));
         entries
     }
 
     fn ruler(&self, marker: Option<Uuid>, at: i64) -> Vec<Entry> {
-        let mut entries = self.insertions(at).to_vec();
+        let mut entries = self.marks(marker);
+        entries.extend(self.insertions(at));
         if let Some(marker) = marker {
             entries.insert(
                 0,

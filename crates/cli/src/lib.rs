@@ -1,17 +1,19 @@
 mod examples;
 mod messages;
+mod montage;
 mod web;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
-    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, VoiceService, WebMediaService,
+    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, MontageService,
+    ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto,
+    TimelineDto, TimelineService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
+pub use montage::MontageAction;
 use std::io::Write;
 use std::time::Instant;
 use thiserror::Error;
@@ -23,6 +25,7 @@ pub trait Services:
     + AnalysisService
     + AiEditService
     + TimelineService
+    + MontageService
     + ExportService
     + JobService
     + SettingsService
@@ -38,6 +41,7 @@ impl<T> Services for T where
         + AnalysisService
         + AiEditService
         + TimelineService
+        + MontageService
         + ExportService
         + JobService
         + SettingsService
@@ -248,6 +252,14 @@ pub enum Command {
         #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
         inside: Option<Uuid>,
     },
+    #[command(about = "Edición profesional: huecos, velocidad, ajustes, marcadores y versiones")]
+    Montage {
+        project: Uuid,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
+        #[command(subcommand)]
+        action: MontageAction,
+    },
     #[command(about = "Deshace el último cambio")]
     Undo { project: Uuid },
     #[command(about = "Rehace el último cambio")]
@@ -392,6 +404,11 @@ pub async fn run<S: Services>(
         } => web::add(services, project, number, search, out).await?,
         Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
+        Command::Montage {
+            project,
+            inside,
+            action,
+        } => montage::run(services, project, inside, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
@@ -452,7 +469,7 @@ async fn change_clips<S: Services>(
         } => (project, inside, TimelineCommandDto::Unnest { clip }),
         other => unreachable!("{other:?} does not change clips"),
     };
-    edit(services, project, inside, command, out).await
+    edit(services, project, inside, vec![command], out).await
 }
 
 fn export_options(output: String, formats: &[String], social_loudness: bool) -> ExportDto {
@@ -626,11 +643,11 @@ async fn edit<S: Services>(
     services: &S,
     project: Uuid,
     inside: Option<Uuid>,
-    command: TimelineCommandDto,
+    commands: Vec<TimelineCommandDto>,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
     let revision = services.snapshot(project).await?.revision;
-    let commands = TimelineCommandDto::inside(inside, vec![command]);
+    let commands = TimelineCommandDto::inside(inside, commands);
     show(&*services.apply(project, revision, commands).await?, out)
 }
 

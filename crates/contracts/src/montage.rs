@@ -1,5 +1,7 @@
 use crate::error::Result;
-use crate::model::{Curve, JobId, ProjectSummary, TimelineCommandDto, TimelineDto};
+use crate::model::{
+    ClipDto, ClipKind, Curve, JobId, ProjectSummary, TimelineCommandDto, TimelineDto,
+};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -45,9 +47,45 @@ pub struct ClipDetailsDto {
     pub still: bool,
     pub keep_pitch: bool,
     pub ramp: Vec<RatePointDto>,
+    pub path: Vec<(i64, i64)>,
     pub group: Option<Uuid>,
     pub name: Option<String>,
     pub tint: Option<TintDto>,
+}
+
+impl ClipDetailsDto {
+    pub fn is_steady(&self) -> bool {
+        !self.backward && !self.still && self.ramp.is_empty()
+    }
+}
+
+impl ClipDto {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "a moment of the timeline stays far below the f64 integer limit"
+    )]
+    pub fn source_at(&self, elapsed_ticks: i64) -> Option<i64> {
+        let (ClipKind::Asset {
+            source_start_ticks, ..
+        }
+        | ClipKind::Nested {
+            source_start_ticks, ..
+        }) = self.kind
+        else {
+            return None;
+        };
+        let path = &self.details.path;
+        let next = path
+            .partition_point(|(at, _)| *at <= elapsed_ticks)
+            .clamp(1, path.len().max(2) - 1);
+        let (Some(from), Some(to)) = (path.get(next - 1), path.get(next)) else {
+            let played = elapsed_ticks as f64 * f64::from(self.speed_percent) / 100.0;
+            return Some(source_start_ticks + played as i64);
+        };
+        let part = (elapsed_ticks - from.0) as f64 / (to.0 - from.0).max(1) as f64;
+        Some(from.1 + ((to.1 - from.1) as f64 * part) as i64)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -138,6 +176,12 @@ pub enum MontageDto {
     },
     Tint {
         clips: Vec<Uuid>,
+        tint: Option<TintDto>,
+    },
+    Mark {
+        at_ticks: i64,
+        label: String,
+        note: String,
         tint: Option<TintDto>,
     },
     SetMarker {

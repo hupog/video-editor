@@ -3,8 +3,7 @@ use crate::manual::{Transcripts, copy};
 use crate::montage;
 use contracts::{AttributeGroup, MontageDto, TintDto};
 use domain::{
-    Clip, Content, Direction, Easing, EditCommand, Marker, MarkerId, Pace, RatePoint, Speed,
-    TimeCode, ToolSpec,
+    Clip, Content, Direction, Easing, EditCommand, Pace, RatePoint, Speed, TimeCode, ToolSpec,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -327,25 +326,12 @@ impl Drafting {
             }
             "add_marker" => {
                 let request: AddMarker = parse(input)?;
-                let id = MarkerId::generate();
-                let at = self.moment(request.at_ms).max(TimeCode::ZERO);
-                let mut commands = vec![EditCommand::AddMarker {
-                    marker: Marker {
-                        id,
-                        at,
-                        label: String::new(),
-                        note: String::new(),
-                        tint: None,
-                    },
-                }];
-                commands.extend(self.planned(MontageDto::SetMarker {
-                    marker: *id.as_uuid(),
-                    at_ticks: at.ticks(),
+                self.planned(MontageDto::Mark {
+                    at_ticks: self.moment(request.at_ms).ticks(),
                     label: request.name,
                     note: request.note,
                     tint: tint_of(request.color),
-                })?);
-                commands
+                })?
             }
             _ => return Err(format!("unknown tool {name}")),
         };

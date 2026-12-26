@@ -1,6 +1,7 @@
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
+use crate::montage::Montage;
 use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
@@ -512,6 +513,7 @@ impl Inspected {
         language: Language,
         playhead: i64,
         scopes: Option<&'a Scopes>,
+        montage: &'a Montage,
     ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = &self.text {
@@ -544,7 +546,8 @@ impl Inspected {
         if self.is_media {
             content = content
                 .push(heading(language.pick("Velocidad", "Speed")))
-                .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
+                .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0))
+                .push(montage.speed(&self.source, playhead, language));
         }
         let is_adjustment = self.source.kind == ClipKind::Adjustment;
         if is_adjustment || self.is_media && self.track == TrackType::Video {
@@ -563,6 +566,7 @@ impl Inspected {
         if self.track == TrackType::Video {
             content = content.push(self.transition(language));
         }
+        content = content.push(montage.label(&self.source, language));
         scrollable(content).height(Fill).into()
     }
 
@@ -1074,7 +1078,8 @@ mod tests {
 
     fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
         let size = iced::Size::new(420.0, 2400.0);
-        let view = inspected.view(Language::Spanish, playhead, None);
+        let montage = Montage::default();
+        let view = inspected.view(Language::Spanish, playhead, None, &montage);
         Simulator::with_size(iced::Settings::default(), size, view)
     }
 
