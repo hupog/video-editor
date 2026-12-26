@@ -163,6 +163,9 @@ pub enum EditCommand {
         sequence: SequenceId,
         commands: Vec<EditCommand>,
     },
+    SetBranded {
+        branded: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -264,7 +267,11 @@ impl Timeline {
             } => self.set_speed(*clip, *speed, *ripple),
             EditCommand::ClearCaptions { start, end } => self.carve_captions(*start, *end, &[]),
             EditCommand::SetTextStyle { style } => {
-                self.text_style = *style;
+                self.text_style.clone_from(style);
+                Ok(())
+            }
+            EditCommand::SetBranded { branded } => {
+                self.unbranded = !branded;
                 Ok(())
             }
             EditCommand::SetCanvas { canvas } => {

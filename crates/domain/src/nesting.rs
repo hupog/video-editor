@@ -151,8 +151,9 @@ impl Timeline {
             canvas: self.canvas,
             tracks: sequence.map_or_else(Vec::new, |own| own.tracks.clone()),
             markers: sequence.map_or_else(Vec::new, |own| own.markers.clone()),
-            text_style: self.text_style,
+            text_style: self.text_style.clone(),
             nested: Vec::new(),
+            unbranded: self.unbranded,
         }
     }
 

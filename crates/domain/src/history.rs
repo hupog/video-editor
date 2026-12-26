@@ -37,6 +37,8 @@ struct Header {
     markers: Vec<Marker>,
     #[serde(default)]
     text_style: TextStyle,
+    #[serde(default)]
+    unbranded: bool,
 }
 
 impl Header {
@@ -55,7 +57,8 @@ impl Header {
                 })
                 .collect(),
             markers: timeline.markers.clone(),
-            text_style: timeline.text_style,
+            text_style: timeline.text_style.clone(),
+            unbranded: timeline.unbranded,
         }
     }
 }
@@ -152,6 +155,7 @@ impl Delta {
             canvas: header.canvas,
             markers: header.markers,
             text_style: header.text_style,
+            unbranded: header.unbranded,
             tracks: header
                 .tracks
                 .into_iter()
