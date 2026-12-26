@@ -50,6 +50,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Los colores elegidos para los textos salían más claros en la imagen.
 - Con dos ventanas abiertas, guardar a la vez imágenes fijas, estilos de color o efectos podía perder uno.
 - Los avisos al llevar o traer un montaje decían «1 transiciones»; ahora distinguen uno de varios.
+- Los textos y las velocidades variables tienen un máximo: un título admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.

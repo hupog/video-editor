@@ -13,6 +13,7 @@ mod graphics;
 mod habits;
 mod history;
 mod ids;
+mod limits;
 mod media;
 mod montage;
 mod nesting;
