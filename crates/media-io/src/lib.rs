@@ -3,6 +3,7 @@ mod pictures;
 mod pixels;
 mod probe;
 mod sound;
+mod tag;
 mod video;
 mod writer;
 

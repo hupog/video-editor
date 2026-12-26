@@ -1,7 +1,8 @@
 use crate::encoders::open_video;
 use crate::failed;
 use crate::pixels::planar;
-use domain::{Container, Encoding, FrameRate, MediaError};
+use crate::tag::play_on_apple;
+use domain::{Container, Encoding, FrameRate, MediaError, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::format::sample::{Sample, Type};
 use ffmpeg::util::color;
@@ -197,10 +198,21 @@ impl Mp4Writer {
                 .write_trailer()
                 .map_err(failed("finish the output file"))?;
         }
-        std::fs::rename(&self.partial, &self.target).map_err(|error| MediaError::Failed {
-            context: "save the output file".into(),
-            source: Box::new(error),
-        })
+        let is_h265 = matches!(
+            self.format.encoding.codec,
+            VideoCodec::H265 | VideoCodec::H265TenBits
+        );
+        let tagged = if is_h265 && self.video.is_some() {
+            play_on_apple(&self.partial)
+        } else {
+            Ok(())
+        };
+        tagged
+            .and_then(|()| std::fs::rename(&self.partial, &self.target))
+            .map_err(|error| MediaError::Failed {
+                context: "save the output file".into(),
+                source: Box::new(error),
+            })
     }
 
     fn write_video_packets(&mut self) -> Result<(), MediaError> {

@@ -206,8 +206,8 @@ fn white_of_an_hlg_and_a_pq_file_looks_the_same_and_is_not_washed_out() {
             assert!(Probe.probe(&path).unwrap().is_hdr, "{name} {kind}");
             let mut reader = VideoReader::open(&path).unwrap();
             let picture = reader.next_picture().unwrap().unwrap();
-            let read = (picture.transfer, picture.matrix, picture.depth);
-            assert_eq!(read, (transfer, ColorMatrix::Bt2020, Depth::Ten));
+            let about = (picture.transfer, picture.matrix, picture.depth);
+            assert_eq!(about, (transfer, ColorMatrix::Bt2020, Depth::Ten));
             drop(reader);
             let [red, green, blue] = shown(&path, folder.path())[0];
             println!("{name} {kind}: {red} {green} {blue}");
