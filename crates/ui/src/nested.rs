@@ -139,6 +139,8 @@ pub(crate) mod tests {
             lut: None,
             mask: None,
             keyframes: Vec::new(),
+            effects: Vec::new(),
+            blend: contracts::BlendDto::Normal,
         }
     }
 

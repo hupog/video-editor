@@ -2,6 +2,7 @@ mod animated;
 mod brand;
 mod cube;
 mod edit;
+mod effects;
 mod encoding;
 mod examples;
 mod fillers;
@@ -21,12 +22,15 @@ mod timeline;
 mod toolbox;
 mod web;
 
-pub use animated::{Animated, Easing, Keyframe};
+pub use animated::{Animated, Easing, Handles, Keyframe};
 pub use brand::{
     BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandPart, BrandTemplate, Corner,
 };
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
+pub use effects::{
+    BlendMode, Effect, EffectKind, EffectParameter, EffectPreset, MAX_EFFECTS, Setting,
+};
 pub use encoding::{Container, Encoding, VideoCodec};
 pub use examples::{Example, closest, resembling};
 pub use fillers::{Filler, KEPT_PAUSE, fillers, long_silences};
@@ -34,7 +38,7 @@ pub use fingerprint::{Analyses, CaptionUse, Fingerprint, audible, spoken};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{
-    AssetId, ClipId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
+    AssetId, ClipId, EffectId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
 };
 pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,

@@ -666,7 +666,7 @@ mod tests {
             let before = reachable(clip.clone(), track, None);
             for option in options().filter(|option| option.clips.contains(&kind)) {
                 let id = option.id;
-                let needs_another = ["clip.keyframes", "title.text"].contains(&id);
+                let needs_another = ["clip.keyframes", "effect.curve", "title.text"].contains(&id);
                 if in_menu.contains_key(id) || needs_another {
                     continue;
                 }

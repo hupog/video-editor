@@ -1,12 +1,14 @@
+use super::effects::{Movement, Pace};
 use super::{Drafting, parse, spec};
+use crate::effects::curve;
 use crate::manual::{self, Transcripts};
 use contracts::{
     ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError,
     TimelineCommandDto, TrackType, TrimStyle,
 };
 use domain::{
-    Animated, Asset, Clip, ClipId, ColorAdjust, Content, EditCommand, KeyScreen, Mask, MaskShape,
-    SequenceId, TimeCode, ToolSpec, Track, TrackKind, TrackState,
+    Animated, Asset, BlendMode, Clip, ClipId, ColorAdjust, Content, EditCommand, KeyScreen, Mask,
+    MaskShape, SequenceId, TimeCode, ToolSpec, Track, TrackKind, TrackState,
 };
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -68,9 +70,33 @@ enum Property {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct AdjustClips {
+pub(super) struct AdjustClips {
     refs: Vec<String>,
+    #[serde(default)]
     changes: Vec<Change>,
+    #[schemars(description = "Between two moments; smooth if omitted.")]
+    #[serde(default)]
+    curve: Option<Pace>,
+    #[serde(default)]
+    pub(super) blend: Option<BlendMode>,
+    #[serde(default)]
+    pub(super) movement: Option<Movement>,
+    #[schemars(description = "Only for punch_in and shake.")]
+    #[serde(default)]
+    pub(super) movement_at_ms: i64,
+    #[schemars(description = "Name of saved effects, instead of its own.")]
+    #[serde(default)]
+    pub(super) saved_effects: Option<String>,
+}
+
+impl AdjustClips {
+    const fn is_empty(&self) -> bool {
+        self.refs.is_empty()
+            || self.changes.is_empty()
+                && self.blend.is_none()
+                && self.movement.is_none()
+                && self.saved_effects.is_none()
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -176,7 +202,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     [
         spec::<AdjustClips>(
             "adjust_clips",
-            "Changes the look, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation.",
+            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation.",
         ),
         spec::<SetMask>(
             "set_mask",
@@ -427,6 +453,7 @@ impl Drafting {
                 clip.start.as_millis(),
                 clip.end().as_millis()
             );
+            text.push_str(&Self::describe_look(clip));
         }
         text
     }
@@ -442,20 +469,21 @@ impl Drafting {
     }
 
     fn adjust_clips(&mut self, request: &AdjustClips) -> Result<(), String> {
-        if request.refs.is_empty() || request.changes.is_empty() {
+        if request.is_empty() {
             return Err("send refs and changes".into());
         }
         for name in &request.refs {
             for change in &request.changes {
                 let clip = self.target(name)?;
-                self.adjust(&clip, change)
+                self.adjust(&clip, change, request.curve)
                     .map_err(|error| format!("{name} {:?}: {error}", change.property))?;
             }
+            self.dress(name, request)?;
         }
         Ok(())
     }
 
-    fn adjust(&mut self, clip: &Clip, change: &Change) -> Result<(), String> {
+    fn adjust(&mut self, clip: &Clip, change: &Change, pace: Option<Pace>) -> Result<(), String> {
         let Change {
             property,
             value,
@@ -470,7 +498,7 @@ impl Drafting {
                         property: look,
                         at_ticks: TimeCode::from_millis(*at).ticks(),
                         value,
-                        curve: Curve::Smooth,
+                        curve: pace.map_or(Curve::Smooth, |pace| curve(pace.easing())),
                     },
                 }),
                 None => self.edit(vec![transformed(clip, look, value)]),

@@ -1,5 +1,6 @@
-use crate::animated::Animated;
+use crate::animated::{Animated, Easing};
 use crate::brand::{BrandFile, BrandFileKind, BrandPart};
+use crate::effects::{BlendMode, Effect, is_valid_stack};
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
@@ -240,12 +241,43 @@ pub enum TransitionKind {
     Dissolve,
     FadeThroughBlack,
     SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    CoverLeft,
+    CoverRight,
+    CoverUp,
+    CoverDown,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    Iris,
+    Zoom,
+    Spin,
+    WhipPan,
+    Glitch,
+    FlashWhite,
+    DissolveBlur,
+    DissolveLight,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Transition {
     pub kind: TransitionKind,
     pub duration: TimeCode,
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+impl Transition {
+    pub const fn new(kind: TransitionKind, duration: TimeCode) -> Self {
+        Self {
+            kind,
+            duration,
+            easing: Easing::Linear,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -352,6 +384,10 @@ pub struct Clip {
     pub transition_in: Option<Transition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brand: Option<BrandPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<Effect>,
+    #[serde(default)]
+    pub blend: BlendMode,
 }
 
 impl Clip {
@@ -370,6 +406,8 @@ impl Clip {
             sound: Sound::default(),
             transition_in: None,
             brand: None,
+            effects: Vec::new(),
+            blend: BlendMode::Normal,
         }
     }
 
@@ -414,7 +452,9 @@ impl Clip {
     fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
         let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
         let look = self.transform.properties_mut().into_iter().chain(masked);
+        let effects = self.effects.iter_mut();
         look.chain([&mut self.sound.gain_db])
+            .chain(effects.flat_map(|effect| effect.values.values_mut()))
     }
 
     pub(crate) fn change_speed(&mut self, to: Speed) -> bool {
@@ -482,9 +522,10 @@ impl Clip {
             && (0.0..=MAX_DUCK_DB).contains(&self.sound.duck_db)
             && !self.sound.fade_in.is_negative()
             && !self.sound.fade_out.is_negative()
-            && self
-                .transition_in
-                .is_none_or(|transition| transition.duration > TimeCode::ZERO)
+            && self.transition_in.is_none_or(|transition| {
+                transition.duration > TimeCode::ZERO && transition.easing.is_valid()
+            })
+            && is_valid_stack(&self.effects)
     }
 }
 

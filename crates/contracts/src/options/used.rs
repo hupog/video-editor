@@ -1,4 +1,5 @@
 use super::ClipType;
+use crate::effects::BlendDto;
 use crate::model::{
     CaptionLook, ClipDto, ClipKind, ColorDto, KeyDto, LookDto, LookProperty, TrackType, VolumeDto,
 };
@@ -70,14 +71,25 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         "title.caption-style" => {
             matches!(&clip.kind, ClipKind::Caption { style, .. } if *style != CaptionLook::Block)
         }
-        _ => false,
+        "effect.blend" => clip.blend != BlendDto::Normal,
+        "effect.curve" => clip.keyframes.iter().any(|key| key.curve.is_shaped()),
+        _ => {
+            let effects = &clip.effects;
+            effects.iter().any(|effect| effect.kind.option_id() == id)
+                || clip
+                    .transition
+                    .is_some_and(|transition| transition.style.option_id() == id)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{MaskDto, MaskShapeDto, TICKS_PER_SECOND, TransitionDto, TransitionStyle};
+    use crate::effects::{EffectDto, EffectKindDto};
+    use crate::model::{
+        Curve, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TransitionDto, TransitionStyle,
+    };
     use crate::options::options;
     use uuid::Uuid;
 
@@ -100,6 +112,8 @@ mod tests {
             volume: VolumeDto::default(),
             transition: None,
             keyframes: Vec::new(),
+            effects: Vec::new(),
+            blend: BlendDto::Normal,
         }
     }
 
@@ -119,9 +133,18 @@ mod tests {
         clip.transition = Some(TransitionDto {
             style: TransitionStyle::Dissolve,
             duration_ticks: 1,
+            curve: Curve::Linear,
         });
         clip.speed_percent = 50.0;
         clip.volume.duck_db = 6.0;
+        clip.blend = BlendDto::Screen;
+        clip.effects.push(EffectDto {
+            id: Uuid::nil(),
+            kind: EffectKindDto::Glow,
+            enabled: true,
+            values: Vec::new(),
+            colors: Vec::new(),
+        });
         assert_eq!(
             used(&clip),
             [
@@ -129,7 +152,10 @@ mod tests {
                 "effect.mask",
                 "transition.start",
                 "color.curve",
-                "sound.duck"
+                "sound.duck",
+                "effect.blend",
+                "effect.glow",
+                "transition.dissolve"
             ]
         );
     }

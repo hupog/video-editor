@@ -1,8 +1,10 @@
+use crate::effects::{ActiveEffect, Frame, Pass, Plan, Spot};
 use crate::gpu::RenderError;
+use crate::passes::{Passes, Work};
 use crate::scene::MaskArea;
 use crate::text::TextImage;
 use bytemuck::{Pod, Zeroable};
-use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape};
+use domain::{BlendMode, ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape, TransitionKind};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
@@ -53,6 +55,15 @@ pub enum Pixels<'a> {
     Text(&'a TextImage),
     Below,
     Nested,
+    Change(Change),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Change {
+    pub kind: TransitionKind,
+    pub progress: f32,
+    pub before: Option<ClipId>,
+    pub after: Option<ClipId>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -68,6 +79,23 @@ pub struct Drawing<'a> {
     pub color: ColorAdjust,
     pub grading: Option<Grading<'a>>,
     pub mask: Option<MaskArea>,
+    pub effects: &'a [ActiveEffect],
+    pub blend: BlendMode,
+}
+
+impl Drawing<'_> {
+    fn is_worked(&self) -> bool {
+        let is_below = matches!(self.pixels, Pixels::Below);
+        let is_blended = self.blend != BlendMode::Normal && !is_below;
+        !self.effects.is_empty() || is_blended || matches!(self.pixels, Pixels::Change(_))
+    }
+}
+
+struct Worked {
+    plan: Plan,
+    steps: u32,
+    start: u32,
+    finish: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +150,7 @@ struct Shape {
 struct Uploaded {
     shape: Shape,
     textures: Vec<wgpu::Texture>,
+    views: Vec<wgpu::TextureView>,
     group: wgpu::BindGroup,
     version: Option<i64>,
     frame: u64,
@@ -134,7 +163,7 @@ pub struct Compositor {
     text: wgpu::RenderPipeline,
     adjusted: wgpu::RenderPipeline,
     nested: wgpu::RenderPipeline,
-    backdrop: (wgpu::Texture, wgpu::BindGroup),
+    backdrop: (wgpu::Texture, wgpu::BindGroup, wgpu::TextureView),
     luma: wgpu::RenderPipeline,
     chroma: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
@@ -151,6 +180,8 @@ pub struct Compositor {
     stride: u32,
     uploads: HashMap<ClipId, Uploaded>,
     frame: u64,
+    passes: Option<Passes>,
+    transparent: wgpu::TextureView,
 }
 
 impl Compositor {
@@ -247,6 +278,8 @@ impl Compositor {
             stride,
             uploads: HashMap::new(),
             frame: 0,
+            passes: None,
+            transparent: view(&composed_target(&gpu.device, (1, 1))),
             gpu,
         }
     }
@@ -403,43 +436,174 @@ impl Compositor {
                 let group = uniform_group(&self.gpu, &self.shared, grading.cube);
                 self.cubes.insert(grading.name.to_owned(), group);
             }
-            self.gpu.queue.write_buffer(
-                &self.shared.uniforms,
-                (index * UNIFORM_STRIDE) as u64,
-                bytemuck::bytes_of(&uniforms(drawing, self.size)),
-            );
+            self.write_uniforms(index, &uniforms(drawing, self.size));
         }
+        let worked = self.plan(drawings);
         let mut pass = pass_over(encoder, target, wgpu::LoadOp::Clear(background));
-        for (offset, drawing) in (0_u32..).step_by(UNIFORM_STRIDE).zip(drawings) {
-            let (pipeline, textures) = match (&drawing.pixels, self.uploads.get(&drawing.clip)) {
-                (Pixels::Video(_), Some(uploaded)) => (&self.video, &uploaded.group),
-                (Pixels::Text(_), Some(uploaded)) => (&self.text, &uploaded.group),
-                (Pixels::Nested, Some(uploaded)) => (&self.nested, &uploaded.group),
-                (Pixels::Below, _) => {
-                    drop(pass);
-                    encoder.copy_texture_to_texture(
-                        target.texture().as_image_copy(),
-                        self.backdrop.0.as_image_copy(),
-                        self.backdrop.0.size(),
-                    );
-                    pass = pass_over(encoder, target, wgpu::LoadOp::Load);
-                    (&self.adjusted, &self.backdrop.1)
-                }
-                _ => continue,
+        for ((index, drawing), worked) in drawings.iter().enumerate().zip(&worked) {
+            if let Some(worked) = worked {
+                drop(pass);
+                self.work(encoder, target, (index, drawing), worked);
+                pass = pass_over(encoder, target, wgpu::LoadOp::Load);
+                continue;
+            }
+            if matches!(drawing.pixels, Pixels::Below) {
+                drop(pass);
+                self.keep_below(encoder, target);
+                pass = pass_over(encoder, target, wgpu::LoadOp::Load);
+            }
+            self.paint(&mut pass, drawing, index);
+        }
+    }
+
+    fn write_uniforms(&self, slot: usize, uniforms: &Uniforms) {
+        self.gpu.queue.write_buffer(
+            &self.shared.uniforms,
+            (slot * UNIFORM_STRIDE) as u64,
+            bytemuck::bytes_of(uniforms),
+        );
+    }
+
+    fn keep_below(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        encoder.copy_texture_to_texture(
+            target.texture().as_image_copy(),
+            self.backdrop.0.as_image_copy(),
+            self.backdrop.0.size(),
+        );
+    }
+
+    fn paint(&self, pass: &mut wgpu::RenderPass<'_>, drawing: &Drawing<'_>, slot: usize) {
+        let (pipeline, textures) = match (&drawing.pixels, self.uploads.get(&drawing.clip)) {
+            (Pixels::Video(_), Some(uploaded)) => (&self.video, &uploaded.group),
+            (Pixels::Text(_), Some(uploaded)) => (&self.text, &uploaded.group),
+            (Pixels::Nested, Some(uploaded)) => (&self.nested, &uploaded.group),
+            (Pixels::Below, _) => (&self.adjusted, &self.backdrop.1),
+            _ => return,
+        };
+        let cube = drawing
+            .grading
+            .and_then(|grading| self.cubes.get(grading.name));
+        let shared = cube.unwrap_or(&self.no_cube);
+        draw_quad(pass, pipeline, [shared, textures], slot);
+    }
+
+    fn plan(&mut self, drawings: &[Drawing<'_>]) -> Vec<Option<Worked>> {
+        if !drawings.iter().any(Drawing::is_worked) {
+            return drawings.iter().map(|_| None).collect();
+        }
+        for (index, drawing) in drawings
+            .iter()
+            .enumerate()
+            .filter(|(_, own)| own.is_worked())
+        {
+            let alone = Drawing {
+                opacity: 1.0,
+                mask: drawing
+                    .mask
+                    .filter(|_| !matches!(drawing.pixels, Pixels::Below)),
+                ..*drawing
             };
-            pass.set_pipeline(pipeline);
-            let cube = drawing
-                .grading
-                .and_then(|grading| self.cubes.get(grading.name));
-            pass.set_bind_group(0, cube.unwrap_or(&self.no_cube), &[offset]);
-            pass.set_bind_group(1, textures, &[]);
-            pass.draw(0..4, 0..1);
+            self.write_uniforms(MAX_LAYERS + index, &uniforms(&alone, self.size));
+            if matches!(drawing.pixels, Pixels::Below) {
+                let finish = Drawing {
+                    color: ColorAdjust::default(),
+                    grading: None,
+                    ..*drawing
+                };
+                self.write_uniforms(index, &uniforms(&finish, self.size));
+            }
+        }
+        let size = self.size;
+        let gpu = &self.gpu;
+        let passes = self
+            .passes
+            .get_or_insert_with(|| Passes::new(gpu.clone(), size));
+        let canvas = lengths(size);
+        let planned = drawings
+            .iter()
+            .map(|drawing| {
+                drawing.is_worked().then(|| {
+                    let frame = frame(&uniforms(drawing, size), canvas);
+                    let plan = Plan::new(drawing.effects, frame, canvas);
+                    let offsets: Vec<_> = plan
+                        .steps
+                        .iter()
+                        .map(|step| passes.queue(&step.data))
+                        .collect();
+                    let start = match drawing.pixels {
+                        Pixels::Change(change) => {
+                            let Change { kind, progress, .. } = change;
+                            passes.queue(&Pass::between(kind, progress, canvas))
+                        }
+                        _ => 0,
+                    };
+                    Worked {
+                        plan,
+                        steps: offsets.first().copied().unwrap_or(0),
+                        start,
+                        finish: passes.queue(&Pass::finish(drawing.blend, drawing.opacity)),
+                    }
+                })
+            })
+            .collect();
+        passes.send();
+        planned
+    }
+
+    fn side(&self, clip: Option<ClipId>) -> &wgpu::TextureView {
+        let drawn = clip.and_then(|clip| self.uploads.get(&clip));
+        drawn.map_or(&self.transparent, |uploaded| &uploaded.views[0])
+    }
+
+    fn work(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        (index, drawing): (usize, &Drawing<'_>),
+        worked: &Worked,
+    ) {
+        let Some(passes) = &self.passes else {
+            return;
+        };
+        let first = passes.picture(Spot::Full(0));
+        let is_below = matches!(drawing.pixels, Pixels::Below);
+        if let Pixels::Change(change) = drawing.pixels {
+            let sides = [self.side(change.before), self.side(change.after)];
+            passes.draw(encoder, Work::Between, sides, first, worked.start);
+        } else {
+            let mut load = wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            if is_below {
+                self.keep_below(encoder, target);
+                encoder.copy_texture_to_texture(
+                    target.texture().as_image_copy(),
+                    first.texture().as_image_copy(),
+                    first.texture().size(),
+                );
+                load = wgpu::LoadOp::Load;
+            }
+            let mut pass = pass_over(encoder, first, load);
+            self.paint(&mut pass, drawing, MAX_LAYERS + index);
+        }
+        passes.run(encoder, &worked.plan, worked.steps);
+        let result = passes.picture(worked.plan.result());
+        if is_below {
+            let textures = same_everywhere(&self.gpu.device, &self.texture_layout, result);
+            let mut pass = pass_over(encoder, target, wgpu::LoadOp::Load);
+            let groups = [&self.no_cube, &textures];
+            draw_quad(&mut pass, &self.adjusted, groups, index);
+        } else if drawing.blend == BlendMode::Normal {
+            let pictures = [result, result];
+            passes.draw(encoder, Work::Placed, pictures, target, worked.finish);
+        } else {
+            self.keep_below(encoder, target);
+            let pictures = [result, &self.backdrop.2];
+            passes.draw(encoder, Work::Blended, pictures, target, worked.finish);
         }
     }
 
     fn upload(&mut self, drawing: &Drawing<'_>) {
         let (shape, version) = match drawing.pixels {
-            Pixels::Below => return,
+            Pixels::Below | Pixels::Change(_) => return,
             Pixels::Nested => {
                 if let Some(uploaded) = self.uploads.get_mut(&drawing.clip) {
                     uploaded.frame = self.frame;
@@ -476,7 +640,7 @@ impl Compositor {
         }
         uploaded.version = version;
         match drawing.pixels {
-            Pixels::Below | Pixels::Nested => {}
+            Pixels::Below | Pixels::Nested | Pixels::Change(_) => {}
             Pixels::Text(image) => write(
                 &queue,
                 &uploaded.textures[0],
@@ -553,10 +717,24 @@ impl Compositor {
                     entries: &entries,
                 }),
             textures,
+            views,
             version: None,
             frame: 0,
         }
     }
+}
+
+fn draw_quad(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    [shared, textures]: [&wgpu::BindGroup; 2],
+    slot: usize,
+) {
+    let offset = u32::try_from(slot * UNIFORM_STRIDE).unwrap_or(0);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, shared, &[offset]);
+    pass.set_bind_group(1, textures, &[]);
+    pass.draw(0..4, 0..1);
 }
 
 const SAME_SHAPE: wgpu::BlendState = wgpu::BlendState {
@@ -636,7 +814,7 @@ fn sample_target(device: &wgpu::Device) -> (wgpu::Texture, wgpu::Buffer) {
 fn uniform_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("layers"),
-        size: (MAX_LAYERS * UNIFORM_STRIDE) as u64,
+        size: (2 * MAX_LAYERS * UNIFORM_STRIDE) as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -692,7 +870,7 @@ fn backdrop(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     size: (u32, u32),
-) -> (wgpu::Texture, wgpu::BindGroup) {
+) -> (wgpu::Texture, wgpu::BindGroup, wgpu::TextureView) {
     let shape = Shape {
         size,
         transparent: false,
@@ -701,16 +879,24 @@ fn backdrop(
     let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
     let texture = texture(device, shape, usage);
     let shown = view(&texture);
+    let group = same_everywhere(device, layout, &shown);
+    (texture, group, shown)
+}
+
+fn same_everywhere(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    shown: &wgpu::TextureView,
+) -> wgpu::BindGroup {
     let entries = [0, 1, 2, 3].map(|binding| wgpu::BindGroupEntry {
         binding,
-        resource: wgpu::BindingResource::TextureView(&shown),
+        resource: wgpu::BindingResource::TextureView(shown),
     });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
         layout,
         entries: &entries,
-    });
-    (texture, group)
+    })
 }
 
 static NEUTRAL: Cube = Cube {
@@ -840,7 +1026,7 @@ fn begin<'a>(
     pass_over(encoder, target, wgpu::LoadOp::Clear(wgpu::Color::BLACK))
 }
 
-fn pass_over<'a>(
+pub(crate) fn pass_over<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     load: wgpu::LoadOp<wgpu::Color>,
@@ -927,6 +1113,32 @@ fn look(drawing: &Drawing<'_>) -> Uniforms {
     clippy::cast_precision_loss,
     reason = "picture sizes stay far below the f32 integer limit"
 )]
+const fn lengths(size: (u32, u32)) -> [f32; 2] {
+    [size.0 as f32, size.1 as f32]
+}
+
+fn frame(shown: &Uniforms, canvas: [f32; 2]) -> Frame {
+    let pixels = |[x, y]: [f32; 2]| [x * canvas[0] / 2.0, -y * canvas[1] / 2.0];
+    let (across, down) = (pixels(shown.axis_x), pixels(shown.axis_y));
+    let corner = pixels([shown.origin[0] + 1.0, shown.origin[1] - 1.0]);
+    Frame {
+        center: [
+            corner[0] + f32::midpoint(across[0], down[0]),
+            corner[1] + f32::midpoint(across[1], down[1]),
+        ],
+        half: [
+            across[0].hypot(across[1]) / 2.0,
+            down[0].hypot(down[1]) / 2.0,
+        ],
+        angle: across[1].atan2(across[0]),
+        radius: 0.0,
+    }
+}
+
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "picture sizes stay far below the f32 integer limit"
+)]
 fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
     let canvas = [canvas.0 as f32, canvas.1 as f32];
     let mut result = look(drawing);
@@ -937,7 +1149,7 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
             result.axis_y = [0.0, -2.0];
             return result;
         }
-        Pixels::Nested => (canvas, [canvas[0] / 2.0, canvas[1] / 2.0]),
+        Pixels::Nested | Pixels::Change(_) => (canvas, [canvas[0] / 2.0, canvas[1] / 2.0]),
         Pixels::Text(image) => (
             [image.width as f32, image.height as f32],
             [canvas[0] / 2.0, image.center_y as f32],

@@ -1,5 +1,6 @@
 mod angles;
 mod brand;
+mod effects;
 mod error;
 mod events;
 mod examples;
@@ -18,6 +19,10 @@ pub use angles::AngleDto;
 pub use brand::{
     BRAND_EXTENSION, BrandColorDto, BrandFileDto, BrandFileKindDto, BrandKitDto, BrandService,
     BrandTemplateDto, CornerDto,
+};
+pub use effects::{
+    BlendDto, EffectChangeDto, EffectDto, EffectKindDto, EffectParameterDto, EffectPresetDto,
+    EffectPresetService, EffectValueDto, MoveDto,
 };
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};

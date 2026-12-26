@@ -2,7 +2,7 @@ use super::*;
 use crate::drafting::options::Following;
 use contracts::options;
 
-const BUDGET: usize = 12_500;
+const BUDGET: usize = 15_000;
 
 const BY_HAND: &[(&str, &str)] = &[
     ("clip.cut", "removing and moving clips do the same"),
@@ -48,11 +48,78 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "sound.gain",
             "sound.fades",
             "sound.duck",
+            "effect.move-zoom-in",
+            "effect.move-zoom-out",
+            "effect.move-punch-in",
+            "effect.move-jolt",
+            "effect.move-enter-left",
+            "effect.move-enter-right",
+            "effect.move-enter-top",
+            "effect.move-enter-bottom",
+            "effect.move-leave-left",
+            "effect.move-leave-right",
+            "effect.move-leave-top",
+            "effect.move-leave-bottom",
+            "effect.blend",
+            "effect.presets",
         ],
     ),
     ("set_mask", &["effect.mask", "effect.mask-face"]),
     ("set_sound", &["sound.clean-voice"]),
-    ("set_transition", &["transition.start"]),
+    (
+        "set_transition",
+        &[
+            "transition.start",
+            "transition.dissolve",
+            "transition.through-black",
+            "transition.push-left",
+            "transition.push-right",
+            "transition.push-up",
+            "transition.push-down",
+            "transition.slide-left",
+            "transition.slide-right",
+            "transition.slide-up",
+            "transition.slide-down",
+            "transition.wipe-left",
+            "transition.wipe-right",
+            "transition.wipe-up",
+            "transition.wipe-down",
+            "transition.iris",
+            "transition.zoom",
+            "transition.spin",
+            "transition.whip-pan",
+            "transition.glitch",
+            "transition.flash",
+            "transition.blur",
+            "transition.light-dissolve",
+        ],
+    ),
+    (
+        "set_effect",
+        &[
+            "effect.curve",
+            "effect.background-fill",
+            "effect.blur",
+            "effect.directional-blur",
+            "effect.zoom-blur",
+            "effect.sharpen",
+            "effect.glow",
+            "effect.shaped-vignette",
+            "effect.grain",
+            "effect.chromatic-aberration",
+            "effect.glitch",
+            "effect.mirror",
+            "effect.tile",
+            "effect.crop",
+            "effect.rounded-corners",
+            "effect.border",
+            "effect.shadow",
+            "effect.shake",
+            "effect.light-leak",
+            "effect.flash",
+            "effect.duotone",
+        ],
+    ),
     ("set_text_design", &["title.design", "title.font"]),
     ("use_brand_template", &["title.brand-template"]),
     ("set_brand", &["timeline.brand"]),
@@ -312,4 +379,30 @@ fn the_font_of_the_brand_is_chosen_by_name_and_removed() {
     assert!(draft.call("set_text_design", &wrong).is_err());
     call(&mut draft, "set_text_design", &json!({"font": "default"}));
     assert_eq!(draft.timeline.text_style().font, None);
+}
+
+#[test]
+fn a_look_an_effect_and_its_pace_reach_titles_and_layers_too() {
+    let mut draft = two_clips();
+    let layer = json!({"action": "add_adjustment_layer", "at_ms": 0, "until_ms": 3000});
+    call(&mut draft, "arrange", &layer);
+    let glow = json!({"ref": "x1", "effect": "glow"});
+    call(&mut draft, "set_effect", &glow);
+    assert!(draft.describe_others().contains("effect: glow"));
+    let input = json!({"refs": ["c1"], "blend": "screen", "curve": "ease_out", "changes": [
+        {"property": "scale", "value": [100], "at_ms": 0},
+        {"property": "scale", "value": [200], "at_ms": 1000},
+    ]});
+    call(&mut draft, "adjust_clips", &input);
+    let clip = draft.find("c1").unwrap();
+    assert_eq!(clip.blend, domain::BlendMode::Screen);
+    assert!(clip.transform.scale.sample(ms(500)) > 1.55);
+    let unknown = json!({"refs": ["c1"], "blend": "add", "saved_effects": "Mío"});
+    assert!(draft.call("adjust_clips", &unknown).is_err());
+    assert_eq!(draft.find("c1").unwrap().blend, domain::BlendMode::Screen);
+    let half = json!({"ref": "c1", "effect": "glow", "values": [
+        {"name": "size", "value": 5, "at_ms": 0},
+        {"name": "size", "value": 50},
+    ]});
+    assert!(draft.call("set_effect", &half).is_err());
 }

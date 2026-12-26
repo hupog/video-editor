@@ -1,9 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
 use domain::{
-    Animated, AssetCatalog, Canvas, Clip, ClipId, ColorAdjust, Content, Cube, Easing, EditCommand,
-    Fit, KeyScreen, Keyframe, Mask, MaskShape, Placement, SequenceId, TimeCode, Timeline, TrackId,
-    TrackKind,
+    Animated, AssetCatalog, BlendMode, Canvas, Clip, ClipId, ColorAdjust, Content, Cube, Easing,
+    EditCommand, Fit, KeyScreen, Keyframe, Mask, MaskShape, Placement, SequenceId, TimeCode,
+    Timeline, TrackId, TrackKind,
 };
 use render::{
     Compositor, Drawing, Grading, MaskArea, Matrix, Nv12Frame, Pixels, Planes, SampleDepth,
@@ -79,6 +79,8 @@ impl Source {
             color: ColorAdjust::default(),
             grading: None,
             mask: None,
+            effects: &[],
+            blend: BlendMode::Normal,
         }
     }
 }

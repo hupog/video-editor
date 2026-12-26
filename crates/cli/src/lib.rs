@@ -1,4 +1,5 @@
 mod brand;
+mod effects;
 mod examples;
 mod messages;
 mod options;
@@ -11,12 +12,13 @@ pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
-    BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
-    ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
+    BriefDto, ClipKind, EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService,
+    ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
     MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError, SettingsService,
     SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
     ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
+pub use effects::{EffectAction, Target};
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
 pub use options::OptionAction;
@@ -45,6 +47,7 @@ pub trait Services:
     + SupportService
     + BrandService
     + PostService
+    + EffectPresetService
 {
 }
 
@@ -65,6 +68,7 @@ impl<T> Services for T where
         + SupportService
         + BrandService
         + PostService
+        + EffectPresetService
 {
 }
 
@@ -354,6 +358,11 @@ pub enum Command {
         #[command(subcommand)]
         action: BrandAction,
     },
+    #[command(about = "Cambia los efectos, la transición, la fusión y el movimiento de un clip")]
+    Effects {
+        #[command(subcommand)]
+        action: EffectAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -466,6 +475,7 @@ pub async fn run<S: Services>(
         Command::Options { action } => options::run(services, action, out).await?,
         Command::Rhythm { action } => rhythm::run(services, action, out).await?,
         Command::Brand { action } => brand::run(services, action, out).await?,
+        Command::Effects { action } => effects::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,

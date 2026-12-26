@@ -1,4 +1,5 @@
 mod brand;
+mod effects;
 mod examples;
 mod following;
 mod posts;
@@ -522,6 +523,7 @@ impl Shared {
             .and_then(|drafting| drafting.with_brand(kit))
             .map_err(mapping::invalid)?
             .with_library(library)
+            .with_presets(self.effect_presets()?)
             .with_sounds(sounds);
         Ok((drafting, revision))
     }

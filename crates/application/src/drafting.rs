@@ -1,4 +1,5 @@
 mod brand;
+mod effects;
 mod nesting;
 pub(crate) mod options;
 mod rhythm;
@@ -8,9 +9,9 @@ use crate::captions;
 use crate::manual::retimed;
 use domain::{
     Analysis, Animated, AssetCatalog, AssetId, BrandKit, Brief, Clip, ClipId, Content, Easing,
-    Edge, EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId,
-    TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
-    TransitionKind, TrimMode, apply,
+    Edge, EditCommand, EffectPreset, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed,
+    StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform,
+    TrimMode, apply,
 };
 pub(crate) use rhythm::OnlySound;
 use schemars::{JsonSchema, schema_for};
@@ -126,22 +127,6 @@ struct SetTextDesign {
 }
 
 #[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum ClipTransition {
-    None,
-    Dissolve,
-    ThroughBlack,
-    Slide,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetTransition {
-    r#ref: String,
-    style: ClipTransition,
-}
-
-#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetZoom {
     r#ref: String,
@@ -238,14 +223,30 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     }
 }
 
+fn is_nothing(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
 fn shorten(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
             if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
             }
-            if fields.get("default").is_some_and(Value::is_null) {
+            if fields.get("default").is_some_and(is_nothing) {
                 fields.remove("default");
+            }
+            if let Some(Value::Array(kinds)) = fields.get("anyOf")
+                && let [Value::Object(own), Value::Object(null)] = &kinds[..]
+                && null.get("type").is_some_and(|kind| kind == "null")
+            {
+                let own = own.clone();
+                fields.remove("anyOf");
+                fields.extend(own);
             }
             if let Some(Value::Array(kinds)) = fields.get("type")
                 && let [kind, Value::String(null)] = &kinds[..]
@@ -264,6 +265,7 @@ fn shorten(schema: &mut Value) {
 fn tools(kit: &BrandKit) -> Vec<ToolSpec> {
     let mut tools = editing_tools();
     tools.extend(rhythm::tools());
+    tools.push(effects::tool());
     tools.extend(options::tools());
     tools.extend(brand::tools(kit));
     tools.push(spec::<FinishDraft>(
@@ -299,7 +301,7 @@ fn editing_tools() -> Vec<ToolSpec> {
             "set_text_design",
             "Changes the color, size and height of every title and caption.",
         ),
-        spec::<SetTransition>(
+        spec::<effects::SetTransition>(
             "set_transition",
             "Sets how a clip appears after the previous one.",
         ),
@@ -370,6 +372,7 @@ pub(crate) struct Drafting {
     sounds: rhythm::Sounds,
     kit: BrandKit,
     brand_choice: Option<bool>,
+    presets: Vec<EffectPreset>,
 }
 
 impl Drafting {
@@ -411,6 +414,7 @@ impl Drafting {
             sounds: rhythm::Sounds::default(),
             kit: BrandKit::default(),
             brand_choice: None,
+            presets: Vec::new(),
         };
         if brief.is_some() {
             draft.clear()?;
@@ -533,6 +537,7 @@ impl Drafting {
                 (&clip.content, clip.source_range())
             else {
                 text.push_str(&self.describe_nested(clip));
+                text.push_str(&Self::describe_look(clip));
                 continue;
             };
             let asset = self
@@ -549,6 +554,7 @@ impl Drafting {
                 clip.end().as_millis(),
                 self.spoken(clip)
             );
+            text.push_str(&Self::describe_look(clip));
             for id in self.titles_over(clip) {
                 if let Some((_, title)) = self.timeline.clip(id)
                     && let Content::Title { title } = &title.content
@@ -561,6 +567,9 @@ impl Drafting {
         let captions = self.describe_captions();
         if !captions.is_empty() {
             let _ = write!(text, "Captions on screen:\n{captions}");
+        }
+        if !self.presets.is_empty() {
+            let _ = writeln!(text, "{}", self.describe_presets());
         }
         text.push_str(&self.describe_others());
         text
@@ -647,6 +656,7 @@ impl Drafting {
             "use_brand_template" => self.use_brand_template(input),
             "set_brand" => self.set_brand(input),
             "finish_draft" => self.finish(parse(input)?),
+            "set_effect" => self.set_effect(&parse(input)?),
             _ => self.option_call(name, input),
         }
     }
@@ -669,22 +679,6 @@ impl Drafting {
             style.font = self.font(name)?;
         }
         self.edit(vec![EditCommand::SetTextStyle { style }])?;
-        Ok("ok".into())
-    }
-
-    fn set_transition(&mut self, request: &SetTransition) -> Result<String, String> {
-        let clip = self.target(&request.r#ref)?;
-        let kind = match request.style {
-            ClipTransition::None => None,
-            ClipTransition::Dissolve => Some(TransitionKind::Dissolve),
-            ClipTransition::ThroughBlack => Some(TransitionKind::FadeThroughBlack),
-            ClipTransition::Slide => Some(TransitionKind::SlideLeft),
-        };
-        let duration = TimeCode::from_ticks(clip.duration.ticks() / 2).min(TRANSITION);
-        self.edit(vec![EditCommand::SetTransition {
-            clip: clip.id,
-            transition: kind.map(|kind| Transition { kind, duration }),
-        }])?;
         Ok("ok".into())
     }
 

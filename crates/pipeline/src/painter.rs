@@ -1,7 +1,7 @@
 use domain::{Asset, AssetId, ClipId, Cube, MediaError, MediaKind, TimeCode, Timeline};
 use media_io::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
 use render::{
-    Compositor, Drawing, Grading, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes,
+    Change, Compositor, Drawing, Grading, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes,
     RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, clips_near, layers_at,
 };
 use std::collections::{HashMap, HashSet};
@@ -139,9 +139,10 @@ impl Painter {
             self.warming.remove(&clip);
             self.readers.entry(clip).or_insert(opened);
         }
-        let near = clips_near(timeline, time, KEPT_OPEN);
-        self.readers.retain(|clip, _| near.contains(clip));
         let every: Vec<_> = layers.iter().flat_map(Layer::with_nested).collect();
+        let mut near = clips_near(timeline, time, KEPT_OPEN);
+        near.extend(every.iter().map(|layer| layer.clip));
+        self.readers.retain(|clip, _| near.contains(clip));
         for layer in &every {
             if let LayerSource::Media { asset, time, .. } = layer.source
                 && let Some(asset) = assets.get(&asset)
@@ -157,9 +158,10 @@ impl Painter {
         let texts: HashMap<ClipId, Arc<TextImage>> = every
             .iter()
             .filter_map(|layer| match layer.source {
-                LayerSource::Media { .. } | LayerSource::Adjustment | LayerSource::Nested(_) => {
-                    None
-                }
+                LayerSource::Media { .. }
+                | LayerSource::Adjustment
+                | LayerSource::Nested(_)
+                | LayerSource::Swap(_) => None,
                 LayerSource::Title(title) => {
                     let image = self.text.title(title, timeline.text_style(), self.size);
                     Some((layer.clip, image))
@@ -247,6 +249,20 @@ impl<'a> Ready<'a> {
                 compositor.compose_nested(layer.clip, &drawings);
                 Pixels::Nested
             }
+            LayerSource::Swap(swap) => {
+                let mut drawn = |side: &'a Option<Layer<'a>>| {
+                    let key = side.as_ref()?.clip.within(layer.clip);
+                    let drawings = self.drawings(compositor, side.as_slice());
+                    compositor.compose_nested(key, &drawings);
+                    Some(key)
+                };
+                Pixels::Change(Change {
+                    kind: swap.kind,
+                    progress: swap.progress,
+                    before: drawn(&swap.before),
+                    after: drawn(&swap.after),
+                })
+            }
         })
     }
 }
@@ -283,7 +299,7 @@ fn opened(path: &Path, still: bool, start: TimeCode) -> Option<VideoReader> {
         .ok()
 }
 
-fn drawing<'a>(layer: &Layer<'_>, pixels: Pixels<'a>) -> Drawing<'a> {
+fn drawing<'a>(layer: &'a Layer<'a>, pixels: Pixels<'a>) -> Drawing<'a> {
     Drawing {
         clip: layer.clip,
         pixels,
@@ -296,6 +312,8 @@ fn drawing<'a>(layer: &Layer<'_>, pixels: Pixels<'a>) -> Drawing<'a> {
         color: layer.color,
         grading: None,
         mask: layer.mask,
+        effects: &layer.effects,
+        blend: layer.blend,
     }
 }
 

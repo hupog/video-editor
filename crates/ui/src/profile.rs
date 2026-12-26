@@ -348,6 +348,11 @@ fn described(habit: &HabitDto, language: Language) -> String {
         HabitDto::Transition(TransitionStyle::SlideLeft) => {
             pick("Deslizar entre clips", "Slide between clips")
         }
+        HabitDto::Transition(other) => {
+            let name = other.name();
+            let between = pick("entre clips", "between clips");
+            format!("{} {between}", language.pick(name.spanish, name.english))
+        }
     }
 }
 

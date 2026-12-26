@@ -216,10 +216,10 @@ La interfaz lo mostrará por fases. Las filas marcadas con * aún no están en e
 | Pistas | Número libre de vídeo y audio; bloquear, silenciar, solo, ocultar y activar como destino |
 | Vídeo y audio enlazados | Clips separados con un `link_id`; se editan juntos o se desenlazan |
 | Propiedades animables | Posición, escala, rotación, opacidad, volumen y parámetros de efecto son `Animated<T>`: valor fijo o fotogramas clave con curva |
-| Efectos * | Lista ordenada por clip, pista y secuencia; cada uno se activa o reordena |
+| Efectos | Lista ordenada por clip y capa de ajuste (`effects.rs`); cada uno se activa, se reordena y anima sus valores |
 | Secuencias anidadas * | Un proyecto tiene varias; una secuencia puede ser un clip de otra (secuencias anidadas) |
 | Marcadores | En la secuencia |
-| Transiciones | En el clip entrante, con tipo y duración |
+| Transiciones | En el clip entrante, con tipo, duración y curva. Cada lado se dibuja en su propio lienzo y un paso los une |
 
 **Operaciones profesionales**, como comandos con inverso y disponibles también para la IA: insertar y sobrescribir, levantar y extraer, recorte *ripple*, *roll*, *slip* y *slide*, cuchilla en todas las pistas, cerrar huecos, selección múltiple, copiar y pegar atributos, y edición en tres puntos desde el monitor de origen.
 
@@ -281,6 +281,7 @@ Audio → decodificación → mezcla → anillo sin bloqueos → cpal (reloj mae
 - El reloj de audio manda. El vídeo repite o descarta fotogramas para seguirlo. Sin salida de audio se usa un reloj monotónico.
 - Conversión de color y composición en shaders, en espacio lineal Rec. 709.
 - **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
+- **Efectos:** pasos aparte del compositor (`render/src/passes.rs`), que solo se crean si algún clip tiene efectos, modo de fusión o transición. Los desenfoques grandes se calculan en copias de 1/2 a 1/16. Un plan en CPU (`render/src/effects.rs`) decide los pasos.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.
 - Proxy: H.264, 1080 px como máximo en el lado corto, fotogramas clave frecuentes y frecuencia constante.
 

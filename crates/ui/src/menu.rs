@@ -615,6 +615,7 @@ impl Context<'_> {
                 Some(TransitionDto {
                     style: TransitionStyle::Dissolve,
                     duration_ticks: TICKS_PER_SECOND / 2,
+                    curve: contracts::Curve::Linear,
                 }),
             )
         };

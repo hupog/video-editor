@@ -2,6 +2,8 @@
 
 #[path = "workflow/brand.rs"]
 mod brand;
+#[path = "workflow/effects.rs"]
+mod effects;
 #[path = "workflow/examples.rs"]
 mod examples;
 #[path = "workflow/joined.rs"]

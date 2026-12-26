@@ -5,17 +5,18 @@ pub(crate) mod support;
 pub(crate) mod toolbox;
 pub(crate) mod web;
 
+use crate::effects::{self, transition_style};
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
-    ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, MarkerDto, MaskDto, MaskShapeDto, NestedDto, PreferenceDto, ServiceError, TextStyleDto,
-    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, VoiceScriptDto, VolumeDto,
+    ColorDto, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto,
+    MarkerDto, MaskDto, MaskShapeDto, NestedDto, PreferenceDto, ServiceError, TextStyleDto,
+    TimelineDto, TrackDto, TrackType, TransitionDto, VoiceScriptDto, VolumeDto,
 };
 use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
-    EXPORTS_TO_LEARN, Easing, EditError, EditorialProfile, Habit, History, KeyScreen, Marker,
-    MaskShape, MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError,
-    StyleId, TextStyle, TimeCode, TimeRange, Track, TrackKind, TransitionKind, VoiceScript,
+    EXPORTS_TO_LEARN, EditError, EditorialProfile, Habit, History, KeyScreen, Marker, MaskShape,
+    MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError, StyleId,
+    TextStyle, TimeCode, TimeRange, Track, TrackKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -181,22 +182,6 @@ pub(crate) fn caption_style(look: CaptionLook) -> StyleId {
     })
 }
 
-const fn transition_style(kind: TransitionKind) -> TransitionStyle {
-    match kind {
-        TransitionKind::Dissolve => TransitionStyle::Dissolve,
-        TransitionKind::FadeThroughBlack => TransitionStyle::FadeThroughBlack,
-        TransitionKind::SlideLeft => TransitionStyle::SlideLeft,
-    }
-}
-
-pub(crate) const fn transition_kind(style: TransitionStyle) -> TransitionKind {
-    match style {
-        TransitionStyle::Dissolve => TransitionKind::Dissolve,
-        TransitionStyle::FadeThroughBlack => TransitionKind::FadeThroughBlack,
-        TransitionStyle::SlideLeft => TransitionKind::SlideLeft,
-    }
-}
-
 pub(crate) fn habit(habit: &Habit) -> HabitDto {
     match habit {
         Habit::CaptionStyle(style) => HabitDto::CaptionStyle(caption_look(style)),
@@ -237,17 +222,17 @@ fn keyframes(clip: &Clip) -> Vec<KeyframeDto> {
         ]
     });
     let mut found = Vec::new();
-    for (property, animated) in look.into_iter().chain(masked) {
+    for (property, animated) in look
+        .into_iter()
+        .chain(masked)
+        .chain(effects::animated_values(clip))
+    {
         if let Animated::Keyframes(frames) = animated {
             found.extend(frames.iter().map(|frame| KeyframeDto {
                 property,
                 at_ticks: frame.at.ticks(),
                 value: frame.value,
-                curve: match frame.easing {
-                    Easing::Linear => Curve::Linear,
-                    Easing::Smooth => Curve::Smooth,
-                    Easing::Hold => Curve::Hold,
-                },
+                curve: effects::curve(frame.easing),
             }));
         }
     }
@@ -346,8 +331,11 @@ fn clip(clip: &Clip) -> ClipDto {
         transition: clip.transition_in.map(|transition| TransitionDto {
             style: transition_style(transition.kind),
             duration_ticks: transition.duration.ticks(),
+            curve: effects::curve(transition.easing),
         }),
         keyframes: keyframes(clip),
+        effects: effects::effects(clip),
+        blend: effects::blend(clip.blend),
     }
 }
 

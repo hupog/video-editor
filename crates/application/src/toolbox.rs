@@ -61,6 +61,45 @@ const NEEDS: &[(&[&str], &[&str])] = &[
     ),
     (&["marca", "logo", "brand"], &["timeline.brand"]),
     (&["etalon", "grading"], &["color.wheels", "color.lut"]),
+    (
+        &["efecto", "effect"],
+        &["effect.blur", "effect.glow", "effect.presets"],
+    ),
+    (
+        &["transici", "transition"],
+        &[
+            "transition.push-left",
+            "transition.wipe-left",
+            "transition.zoom",
+        ],
+    ),
+    (
+        &["desenfo", "difumin", "blur"],
+        &["effect.blur", "effect.background-fill"],
+    ),
+    (&["resplandor", "glow", "neón", "neon"], &["effect.glow"]),
+    (&["glitch"], &["effect.glitch", "transition.glitch"]),
+    (
+        &["grano", "grain", "retro", "vintage"],
+        &["effect.grain", "effect.light-leak"],
+    ),
+    (
+        &["tembl", "sacud", "shak"],
+        &["effect.shake", "effect.move-jolt"],
+    ),
+    (
+        &["zoom"],
+        &[
+            "effect.move-zoom-in",
+            "effect.move-punch-in",
+            "transition.zoom",
+        ],
+    ),
+    (&["destell", "flash"], &["effect.flash", "transition.flash"]),
+    (&["espejo", "mirror"], &["effect.mirror"]),
+    (&["sombra", "shadow"], &["effect.shadow"]),
+    (&["borde"], &["effect.border", "effect.rounded-corners"]),
+    (&["fusión", "fusion", "blend"], &["effect.blend"]),
 ];
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -210,6 +249,10 @@ mod tests {
         let view = by_rule("Saludo sobre croma, sin ruido", None);
         assert!(view.shows("effect.chroma") && view.shows("sound.clean-voice"));
         assert!(!view.shows("effect.mask"));
+        let view = by_rule("Con efecto glitch y transiciones", None);
+        for id in ["effect.glitch", "effect.glow", "transition.wipe-left"] {
+            assert!(view.shows(id), "{id}");
+        }
         let named = NEEDS.iter().flat_map(|(_, ids)| *ids);
         for id in named {
             assert!(option(id).is_some(), "{id}");

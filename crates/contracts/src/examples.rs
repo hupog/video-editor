@@ -108,6 +108,10 @@ impl ExampleDto {
                     pick("fundidos a negro", "fades through black")
                 }
                 TransitionStyle::SlideLeft => pick("deslizamientos", "slides"),
+                other => {
+                    let name = other.name();
+                    pick(name.spanish, name.english)
+                }
             };
             parts.push(format!("{name}: {times}"));
         }

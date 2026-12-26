@@ -3,7 +3,7 @@ use crate::assistants::{Assistants, Job};
 use crate::brand;
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
-use crate::inspector::{Inspected, Property, heading};
+use crate::inspector::{Group, Inspected, PresetMessage, Presets, Property, Section, heading};
 use crate::keys::{Keys, Shortcut};
 use crate::lanes::{self, Step};
 use crate::menu::{Choice, Context, Menu};
@@ -66,7 +66,11 @@ pub(crate) enum Message {
     LutOpened,
     LutChosen(Option<PathBuf>),
     ScopesToggled,
-    CurveChosen(Curve, bool),
+    CurveChosen(Curve, Group),
+    CurveMoved([i16; 4], Group),
+    CurveAccepted(Group),
+    Unfolded(Section),
+    Presets(PresetMessage),
     FollowFace(Uuid),
     MaskFace(Uuid),
     SaveBrand,
@@ -312,6 +316,7 @@ pub(crate) struct Editor {
     toolbox: Toolbox,
     rhythm: Rhythm,
     kit: Arc<BrandKitDto>,
+    presets: Presets,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -446,6 +451,7 @@ impl Editor {
             toolbox: Toolbox::default(),
             rhythm: Rhythm::default(),
             kit: Arc::default(),
+            presets: Presets::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -461,6 +467,7 @@ impl Editor {
             posts,
             examples,
             editor.load_kit(),
+            editor.load_presets(),
             tools,
         ]);
         (editor, task)
@@ -906,7 +913,8 @@ impl Editor {
             })
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
-            Ok([only]) => {
+            Ok([mut only]) => {
+                only.set_presets(self.presets.clone());
                 let visible = self.toolbox.visible_on(only.clip);
                 Some(only.showing(visible))
             }
@@ -1020,11 +1028,27 @@ impl Editor {
                 self.scopes = watching.then(Scopes::default);
                 self.surface.watch_colors(watching);
             }
-            Message::CurveChosen(curve, of_mask) => {
+            Message::CurveMoved(handles, group) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.set_curve(*handles, *group);
+                }
+            }
+            Message::CurveAccepted(group) => {
+                let inspected = self.inspected.as_ref();
+                let curve = inspected.and_then(|inspected| inspected.drawn_curve(*group));
+                let chosen = curve.map(|curve| Message::CurveChosen(curve, *group));
+                return chosen.map_or_else(Task::none, |chosen| self.inspecting(&chosen, language));
+            }
+            Message::Unfolded(section) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.unfold(*section);
+                }
+            }
+            Message::CurveChosen(curve, group) => {
                 let commands = self
                     .inspected
                     .as_ref()
-                    .map(|inspected| inspected.curves(*curve, *of_mask, self.playhead));
+                    .map(|inspected| inspected.curves(*curve, *group, self.playhead));
                 return commands.map_or_else(Task::none, |commands| self.apply(commands));
             }
             Message::FollowFace(clip) | Message::MaskFace(clip) => {
@@ -1116,6 +1140,9 @@ impl Editor {
             | Message::LutChosen(_)
             | Message::ScopesToggled
             | Message::CurveChosen(..)
+            | Message::CurveMoved(..)
+            | Message::CurveAccepted(_)
+            | Message::Unfolded(_)
             | Message::FollowFace(_)
             | Message::MaskFace(_)
             | Message::SaveBrand
@@ -1145,7 +1172,49 @@ impl Editor {
             Message::Tools(message) => return self.tools_changed(message, language),
             Message::Rhythm(message) => return self.rhythm_changed(message, language),
             Message::Posts(message) => return self.posts_changed(message, language),
+            Message::Presets(message) => return self.preset_changed(message, language),
             other => return self.work(other, language),
+        }
+        Task::none()
+    }
+
+    fn load_presets(&self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        Task::perform(async move { services.effect_presets().await }, |result| {
+            Message::Presets(PresetMessage::Loaded(result))
+        })
+    }
+
+    fn preset_changed(&mut self, message: PresetMessage, language: Language) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        let loaded = |result| Message::Presets(PresetMessage::Loaded(result));
+        match message {
+            PresetMessage::Loaded(Ok(known)) => {
+                self.presets = Presets {
+                    known,
+                    name: String::new(),
+                };
+            }
+            PresetMessage::Loaded(Err(error)) => self.fail(&error, language),
+            PresetMessage::Named(name) => self.presets.name = name,
+            PresetMessage::Save(clip) => {
+                let (project, name) = (self.project.id, self.presets.name.clone());
+                let saved = async move {
+                    services.save_effect_preset(project, clip, name).await?;
+                    services.effect_presets().await
+                };
+                return Task::perform(saved, loaded);
+            }
+            PresetMessage::Forget(name) => {
+                let forgotten = async move {
+                    services.forget_effect_preset(name).await?;
+                    services.effect_presets().await
+                };
+                return Task::perform(forgotten, loaded);
+            }
+        }
+        if let Some(inspected) = &mut self.inspected {
+            inspected.set_presets(self.presets.clone());
         }
         Task::none()
     }

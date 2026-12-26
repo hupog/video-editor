@@ -166,6 +166,21 @@ El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y
 
 Si la persona sale del plano, la máscara se queda en el último sitio. La máscara de un clip se adapta a los cambios de velocidad y las capas de ajuste, a los de formato. Si cambias el encuadre, la velocidad o la posición del vídeo de debajo de una capa, vuelve a pulsar el botón. Buscar la cara tarda algo menos que la duración del vídeo; en clips de más de 80 segundos mira menos fotogramas por segundo, así que para tapar una cara conviene cortarlos. Revisa el vídeo entero antes de publicar una cara tapada.
 
+## Efectos, transiciones y movimiento
+Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido, el panel de la derecha tiene:
+
+- **Efectos:** **Añadir un efecto** ofrece fondo desenfocado (el vídeo horizontal entero en un formato vertical), desenfoques, enfocar, resplandor, viñeta, grano, aberración cromática, fallo digital, espejo, mosaico, recortar, esquinas redondeadas, borde, sombra, temblor, fuga de luz, destello y dos tintas. Se aplican de arriba abajo: ▲ y ▼ cambian el orden, el nombre los apaga sin borrarlos y ✕ los quita. En una capa de ajuste actúan sobre todo lo que hay debajo. Máximo, 12 por clip.
+- **Fotogramas clave:** el rombo ◇ de cada valor lo anima, igual que en la imagen y la máscara. Los colores no se animan.
+- **Curvas:** **Lineal**, **Suave**, **Acelera**, **Frena**, **Fija** y **A medida**, con dos puntos que se arrastran o se mueven con las flechas.
+- **Efectos guardados:** guarda con un nombre los efectos de un clip para ponerlos en otros, también de otros proyectos. Sustituyen a los que tenga.
+- **Movimientos preparados:** acercamiento y alejamiento lentos, acercamiento de golpe y sacudida desde el cursor, y entrar o salir por cualquier lado. Crean fotogramas clave que se cambian después a mano.
+- **Modo de fusión:** cómo se mezcla el clip con lo de debajo. No está en las capas de ajuste.
+- **Transición de entrada:** 22 estilos, con duración y curva. Entre una capa de ajuste y otro clip siempre es una disolvencia.
+
+La IA dispone de todo esto: por ejemplo, «pon el fondo desenfocado y un destello en cada cambio de plano». Por comandos, `effects kinds` lista los nombres y `effects --help`, las órdenes.
+
+El blanco y negro se consigue con **Saturación** a 0. No hay estabilización de vídeo movido.
+
 ## Multicámara
 Para una escena grabada a la vez con varias cámaras o móviles y, si se quiere, una grabadora de sonido:
 

@@ -5,9 +5,9 @@ pub use files::DataFolder;
 
 use domain::{
     AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, Credit, Delta, DraftRecord,
-    EditorialProfile, Example, ExampleId, ExampleRepository, HistoryChange, Origin, Post,
-    Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
-    StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
+    EditorialProfile, EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange, Origin,
+    Post, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
+    StorageError, StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -246,6 +246,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<()> {
         self.write_setting(&format!("posts/{project}"), &posts)
+    }
+
+    fn effect_presets(&self) -> Result<Vec<EffectPreset>> {
+        Ok(self.read_setting("effect_presets")?.unwrap_or_default())
+    }
+
+    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<()> {
+        self.write_setting("effect_presets", &presets)
     }
 }
 

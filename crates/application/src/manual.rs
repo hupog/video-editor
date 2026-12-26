@@ -1,20 +1,22 @@
 use crate::branding;
 use crate::captions;
+use crate::effects::{self, easing, transition_kind};
 use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
-use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
+use crate::mapping::{self, edit, internal, invalid, media};
 use crate::masking;
+use crate::moves;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode,
-    Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode, Result,
+    ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
-    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
-    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
+    Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker, MarkerId,
+    Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId,
+    TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -113,13 +115,6 @@ pub(crate) fn commands(
             at_ticks,
             mode,
         } => return paste(timeline, &content, time(at_ticks), placement(mode)),
-        TimelineCommandDto::SetLook { clip, look } => {
-            let (_, found) = find(timeline, clip)?;
-            EditCommand::SetTransform {
-                clip: found.id,
-                transform: transform(&found.transform, &look),
-            }
-        }
         TimelineCommandDto::SetCaptionLook { clip, look } => EditCommand::SetCaptionStyle {
             track: find(timeline, clip)?.0.id,
             style: mapping::caption_style(look),
@@ -139,12 +134,6 @@ pub(crate) fn commands(
         } => animate(find(timeline, clip)?.1, property, |animated| {
             animated.without_keyframe(time(at_ticks))
         })?,
-        TimelineCommandDto::SetMask { clip, mask } => {
-            masking::changed(find(timeline, clip)?.1, mask)
-        }
-        TimelineCommandDto::HoldMask { clip, at_ticks } => {
-            masking::held(find(timeline, clip)?.1, time(at_ticks))?
-        }
         TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
         TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
             clip: ClipId::from_uuid(clip),
@@ -153,6 +142,14 @@ pub(crate) fn commands(
         },
         TimelineCommandDto::SwitchAngle { track, at_ticks } => {
             return multicam::switch(timeline, assets, track, time(at_ticks));
+        }
+        request @ (TimelineCommandDto::SetLook { .. }
+        | TimelineCommandDto::SetMask { .. }
+        | TimelineCommandDto::HoldMask { .. }
+        | TimelineCommandDto::ChangeEffects { .. }
+        | TimelineCommandDto::SetBlend { .. }
+        | TimelineCommandDto::ApplyMove { .. }) => {
+            return picture(request, timeline, assets);
         }
         other => simple(other),
     };
@@ -173,6 +170,42 @@ fn on_whole(
         TimelineCommandDto::SetFormat { format } => change_format(timeline, assets, format),
         other => unreachable!("{other:?} does not change the whole video"),
     }
+}
+
+fn picture(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
+        TimelineCommandDto::SetLook { clip, look } => {
+            let (_, found) = find(timeline, clip)?;
+            EditCommand::SetTransform {
+                clip: found.id,
+                transform: transform(&found.transform, &look),
+            }
+        }
+        TimelineCommandDto::SetMask { clip, mask } => {
+            masking::changed(find(timeline, clip)?.1, mask)
+        }
+        TimelineCommandDto::HoldMask { clip, at_ticks } => {
+            masking::held(find(timeline, clip)?.1, time(at_ticks))?
+        }
+        TimelineCommandDto::ChangeEffects { clip, change } => {
+            return effects::changed(find(timeline, clip)?.1, change);
+        }
+        TimelineCommandDto::SetBlend { clip, blend } => effects::blended(clip, blend),
+        TimelineCommandDto::ApplyMove {
+            clip,
+            style,
+            at_ticks,
+        } => {
+            let (_, found) = find(timeline, clip)?;
+            moves::applied(timeline, found, assets, style, time(at_ticks))
+        }
+        _ => return Err(edit(&EditError::NotApplicable)),
+    };
+    Ok(vec![single])
 }
 
 fn inside(
@@ -845,14 +878,6 @@ pub(crate) fn frame_new_clips(
     Ok(commands)
 }
 
-const fn easing(curve: Curve) -> Easing {
-    match curve {
-        Curve::Linear => Easing::Linear,
-        Curve::Smooth => Easing::Smooth,
-        Curve::Hold => Easing::Hold,
-    }
-}
-
 fn set_keyframe(clip: &Clip, keyframe: KeyframeDto) -> Result<EditCommand> {
     let at = time(keyframe.at_ticks);
     if at < TimeCode::ZERO || at > clip.duration {
@@ -879,6 +904,9 @@ fn animate(
         | LookProperty::MaskY
         | LookProperty::MaskWidth
         | LookProperty::MaskHeight => return masking::animated(clip, property, change),
+        LookProperty::Effect(effect, parameter) => {
+            return effects::animated(clip, effect, parameter, change);
+        }
         LookProperty::X => &mut transform.x,
         LookProperty::Y => &mut transform.y,
         LookProperty::Scale => &mut transform.scale,
@@ -929,6 +957,7 @@ fn transition_of(transition: TransitionDto) -> Transition {
     Transition {
         kind: transition_kind(transition.style),
         duration: time(transition.duration_ticks),
+        easing: easing(transition.curve),
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::brand::BrandKit;
+use crate::effects::EffectPreset;
 use crate::encoding::Encoding;
 use crate::examples::Example;
 use crate::habits::Preference;
@@ -74,6 +75,8 @@ pub trait SettingsRepository: Send + Sync {
     fn save_tool_defaults(&self, defaults: &ToolDefaults) -> Result<(), StorageError>;
     fn posts(&self, project: ProjectId) -> Result<Vec<Post>, StorageError>;
     fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<(), StorageError>;
+    fn effect_presets(&self) -> Result<Vec<EffectPreset>, StorageError>;
+    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
