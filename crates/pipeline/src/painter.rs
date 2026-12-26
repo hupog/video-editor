@@ -139,9 +139,10 @@ impl Painter {
             self.warming.remove(&clip);
             self.readers.entry(clip).or_insert(opened);
         }
-        let near = clips_near(timeline, time, KEPT_OPEN);
-        self.readers.retain(|clip, _| near.contains(clip));
         let every: Vec<_> = layers.iter().flat_map(Layer::with_nested).collect();
+        let mut near = clips_near(timeline, time, KEPT_OPEN);
+        near.extend(every.iter().map(|layer| layer.clip));
+        self.readers.retain(|clip, _| near.contains(clip));
         for layer in &every {
             if let LayerSource::Media { asset, time, .. } = layer.source
                 && let Some(asset) = assets.get(&asset)
