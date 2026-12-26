@@ -4,6 +4,8 @@
 mod brand;
 #[path = "workflow/examples.rs"]
 mod examples;
+#[path = "workflow/formats.rs"]
+mod formats;
 #[path = "workflow/nesting.rs"]
 mod nesting;
 #[path = "workflow/publishing.rs"]

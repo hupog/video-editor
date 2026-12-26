@@ -8,7 +8,7 @@ use domain::Encoding;
 const TIKTOK: (PlatformDto, LanguageDto) = (PlatformDto::TikTok, LanguageDto::Spanish);
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<ExportRequest>>);
+pub(super) struct Recorder(pub(super) Mutex<Vec<ExportRequest>>);
 
 impl VideoExporter for Recorder {
     fn export(
