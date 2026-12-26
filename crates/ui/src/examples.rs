@@ -331,11 +331,8 @@ fn thumbs<'a>(example: &ExampleDto, language: Language) -> Element<'a, Message> 
             .on_press(Message::Rated(example.id, (!is_given).then_some(rating)))
     };
     row![
-        thumb(language.pick("👍 Me gusta", "👍 Like"), RatingDto::Liked),
-        thumb(
-            language.pick("👎 No me gusta", "👎 Dislike"),
-            RatingDto::Disliked
-        ),
+        thumb(language.pick("Me gusta", "Like"), RatingDto::Liked),
+        thumb(language.pick("No me gusta", "Dislike"), RatingDto::Disliked),
     ]
     .spacing(6)
     .into()
@@ -465,17 +462,17 @@ mod tests {
             clicked(bar, label)
         };
         assert!(matches!(
-            press(&examples, "👍 Me gusta")[..],
+            press(&examples, "Me gusta")[..],
             [Message::Rated(id, Some(RatingDto::Liked))] if id == project.id
         ));
         project.rating = Some(RatingDto::Liked);
         examples.show(vec![project.clone()]);
         assert!(matches!(
-            press(&examples, "👍 Me gusta")[..],
+            press(&examples, "Me gusta")[..],
             [Message::Rated(_, None)]
         ));
         assert!(matches!(
-            press(&examples, "👎 No me gusta")[..],
+            press(&examples, "No me gusta")[..],
             [Message::Rated(_, Some(RatingDto::Disliked))]
         ));
         assert!(matches!(press(&examples, "✕")[..], [Message::RatingClosed]));
@@ -492,7 +489,7 @@ mod tests {
         assert_eq!(examples.choice(), ExampleChoiceDto::Similar);
         let mut screen = simulator(examples.picker(Language::Spanish));
         assert!(screen.find("Hazlo como este").is_err());
-        assert!(screen.find("👎 No me gusta").is_ok());
+        assert!(screen.find("No me gusta").is_ok());
     }
 
     #[test]

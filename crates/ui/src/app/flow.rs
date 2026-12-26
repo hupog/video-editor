@@ -269,7 +269,7 @@ fn a_video_is_exported_for_a_platform_rated_and_given_a_text_with_the_keyboard()
     assert_eq!(wanted.platform, Some(contracts::PlatformDto::LinkedIn));
     assert_eq!(wanted.formats, [FormatDto::Square]);
 
-    person.tab_to("👍 Me gusta");
+    person.tab_to("Me gusta");
     person.press(ENTER);
     let rating = person.services.studio.examples.lock().unwrap()[0].rating;
     assert_eq!(rating, Some(contracts::RatingDto::Liked));
