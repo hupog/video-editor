@@ -2266,6 +2266,24 @@ impl Editor {
             .into()
     }
 
+    fn scene<'a>(&'a self, timeline: &'a TimelineDto, language: Language) -> Scene<'a> {
+        Scene {
+            timeline,
+            language,
+            names: &self.names,
+            waveforms: &self.waveforms,
+            thumbnails: &self.thumbnails,
+            beats: &self.rhythm.beats,
+            selection: &self.selection,
+            playhead: self.playhead,
+            zoom: self.zoom,
+            scroll: self.scroll,
+            tool: self.tool,
+            snapping: self.snapping,
+            cache: &self.cache,
+        }
+    }
+
     fn timeline_view(&self, language: Language) -> Element<'_, Message> {
         let undo = self
             .timeline
@@ -2329,21 +2347,7 @@ impl Editor {
         .align_y(Center);
         let body: Element<'_, Message> = match &self.timeline {
             Some(timeline) => responsive(move |room| {
-                let scene = Scene {
-                    timeline,
-                    language,
-                    names: &self.names,
-                    waveforms: &self.waveforms,
-                    thumbnails: &self.thumbnails,
-                    beats: &self.rhythm.beats,
-                    selection: &self.selection,
-                    playhead: self.playhead,
-                    zoom: self.zoom,
-                    scroll: self.scroll,
-                    tool: self.tool,
-                    snapping: self.snapping,
-                    cache: &self.cache,
-                };
+                let scene = self.scene(timeline, language);
                 let height = content_height(timeline).max(room.height);
                 let canvas = canvas::Canvas::new(scene).width(Fill).height(height);
                 let lanes = lanes::with_switches(canvas, timeline);
