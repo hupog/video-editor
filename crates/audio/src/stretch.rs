@@ -165,7 +165,7 @@ mod tests {
             assert_eq!(sound.len(), 48_000);
             let heard = crossings(&sound);
             assert!((198..=202).contains(&heard), "{rate:?}: {heard}");
-            for window in sound[1000..].chunks_exact(480) {
+            for window in sound[1000..].as_chunks::<480>().0 {
                 let top = window.iter().copied().fold(0.0, f32::max);
                 assert!((0.42..0.56).contains(&top), "{rate:?}: {top}");
             }

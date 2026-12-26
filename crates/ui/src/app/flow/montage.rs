@@ -34,6 +34,8 @@ fn a_version_is_saved_and_deleted_with_the_keyboard() {
     assert!(person.services.studio.versions.lock().unwrap().is_empty());
     assert!(!person.look().shows("larga"));
     person.press(ESCAPE);
+    assert!(!person.look().in_field);
+    person.press(ESCAPE);
     assert!(!person.look().shows("Versiones del montaje"));
 }
 
