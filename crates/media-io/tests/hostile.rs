@@ -1,6 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
-use domain::{CancelFlag, MediaProbe, TimeCode};
+use domain::{CancelFlag, MediaProbe, TimeCode, TimeRange};
 use ffmpeg_next as ffmpeg;
 use media_io::{AudioFormat, Probe, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
@@ -154,4 +154,111 @@ fn a_file_that_only_points_to_other_files_is_refused() {
         }
     }
     assert!(opened.is_empty(), "{opened:?}");
+}
+
+fn sound_of_one_sample_per_second(folder: &Path) -> PathBuf {
+    let part = |name: &[u8], body: &[u8]| {
+        let length = u32::try_from(body.len()).unwrap();
+        [name, &length.to_be_bytes(), body].concat()
+    };
+    let common = [
+        &1_u16.to_be_bytes()[..],
+        &2048_u32.to_be_bytes(),
+        &16_u16.to_be_bytes(),
+        &[0x3F, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0],
+    ]
+    .concat();
+    let body = [
+        b"AIFF".to_vec(),
+        part(b"COMM", &common),
+        part(b"SSND", &[0; 8 + 4096]),
+    ]
+    .concat();
+    let path = folder.join("slow.aiff");
+    std::fs::write(&path, part(b"FORM", &body)).unwrap();
+    path
+}
+
+fn mp2(rate: i32, level: i16) -> Vec<u8> {
+    const LENGTH: usize = 1152;
+    ffmpeg::init().unwrap();
+    let codec = ffmpeg::encoder::find(ffmpeg::codec::Id::MP2).unwrap();
+    let context = ffmpeg::codec::context::Context::new_with_codec(codec);
+    let mut encoder = context.encoder().audio().unwrap();
+    let stored = ffmpeg::format::Sample::I16(ffmpeg::format::sample::Type::Packed);
+    encoder.set_rate(rate);
+    encoder.set_time_base((1, rate));
+    encoder.set_format(stored);
+    encoder.set_channel_layout(ffmpeg::ChannelLayout::MONO);
+    encoder.set_bit_rate(64_000);
+    let mut encoder = encoder.open().unwrap();
+    let mut frame = ffmpeg::frame::Audio::new(stored, LENGTH, ffmpeg::ChannelLayout::MONO);
+    frame.set_rate(u32::try_from(rate).unwrap());
+    for (index, bytes) in (0_i16..).zip(frame.data_mut(0).as_chunks_mut::<2>().0) {
+        *bytes = (if index % 48 < 24 { level } else { -level }).to_ne_bytes();
+    }
+    let mut packet = ffmpeg::Packet::empty();
+    let mut stream = Vec::new();
+    for index in 0..40 {
+        frame.set_pts(Some(index * i64::try_from(LENGTH).unwrap()));
+        encoder.send_frame(&frame).unwrap();
+        while encoder.receive_packet(&mut packet).is_ok() {
+            stream.extend_from_slice(packet.data().unwrap());
+        }
+    }
+    stream
+}
+
+#[test]
+fn a_sound_that_changes_its_sample_rate_is_heard_to_the_end() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("changes.mp2");
+    std::fs::write(&path, [mp2(48_000, 8000), mp2(44_100, 8000)].concat()).unwrap();
+    let heard = read_audio(&path, None, MONO, &CancelFlag::default()).unwrap();
+    let last = &heard[heard.len() - 4000..heard.len() - 1000];
+    assert!(heard.len() > 15_000, "{}", heard.len());
+    assert!(last.iter().any(|sample| sample.abs() > 0.1));
+}
+
+#[test]
+fn a_sound_with_an_impossible_sample_rate_is_refused_without_reserving_its_length() {
+    let folder = TempDir::new().unwrap();
+    let path = sound_of_one_sample_per_second(folder.path());
+    let format = AudioFormat {
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(1000)).unwrap();
+    assert!(read_audio(&path, Some(range), format, &CancelFlag::default()).is_err());
+}
+
+#[test]
+fn a_sound_with_impossible_values_only_gives_values_that_can_be_mixed() {
+    let folder = TempDir::new().unwrap();
+    let samples: Vec<_> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 0.5]
+        .into_iter()
+        .cycle()
+        .take(8000)
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let format = [
+        &3_u16.to_le_bytes()[..],
+        &1_u16.to_le_bytes(),
+        &8000_u32.to_le_bytes(),
+        &32_000_u32.to_le_bytes(),
+        &4_u16.to_le_bytes(),
+        &32_u16.to_le_bytes(),
+    ]
+    .concat();
+    let body = [
+        b"WAVE".to_vec(),
+        chunk(*b"fmt ", &format),
+        chunk(*b"data", &samples),
+    ]
+    .concat();
+    let path = folder.path().join("impossible.wav");
+    std::fs::write(&path, chunk(*b"RIFF", &body)).unwrap();
+    let heard = read_audio(&path, None, MONO, &CancelFlag::default()).unwrap();
+    assert!(heard.iter().all(|sample| sample.abs() <= 1000.0));
+    assert!(heard.iter().any(|sample| (sample - 0.5).abs() < 1e-3));
 }
