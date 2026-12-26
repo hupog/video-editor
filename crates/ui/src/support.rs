@@ -37,6 +37,14 @@ pub(crate) enum Message {
     Saved(Result<()>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Step {
+    #[default]
+    Idle,
+    Asking,
+    Working,
+}
+
 enum Notice {
     Cleaned { freed_bytes: u64, kept: usize },
     Busy,
@@ -49,8 +57,7 @@ pub(crate) struct Support {
     is_shown: bool,
     after_loss: bool,
     found: Option<Found>,
-    is_asking: bool,
-    is_working: bool,
+    step: Step,
     report: Option<String>,
     notice: Option<Notice>,
 }
@@ -110,26 +117,25 @@ impl Support {
         match message {
             Message::Shown(is_shown) => {
                 self.is_shown = is_shown;
-                self.is_asking = false;
+                self.step = Step::Idle;
                 self.notice = None;
                 return Self::load(&services);
             }
             Message::Loaded(Ok(found)) => {
-                self.is_working = false;
+                self.step = Step::Idle;
                 self.found = Some(found);
             }
             Message::Empty => {
-                self.is_working = true;
+                self.step = Step::Working;
                 let work = async move { services.empty_light_copies().await };
                 return Task::perform(work, Message::Cleaned);
             }
             Message::AskAboutWeb(is_asking) => {
-                self.is_asking = is_asking;
+                self.step = if is_asking { Step::Asking } else { Step::Idle };
                 self.notice = None;
             }
             Message::RemoveWeb => {
-                self.is_asking = false;
-                self.is_working = true;
+                self.step = Step::Working;
                 let unused = self.found.iter().flat_map(|found| &found.unused);
                 let ids = unused.map(|file| file.id.clone()).collect();
                 let work = async move { services.remove_web_media(ids).await };
@@ -143,12 +149,12 @@ impl Support {
                 return Self::load(&services);
             }
             Message::Describe => {
-                self.is_working = true;
+                self.step = Step::Working;
                 let work = async move { services.diagnostics(language.into()).await };
                 return Task::perform(work, Message::Described);
             }
             Message::Described(Ok(report)) => {
-                self.is_working = false;
+                self.step = Step::Idle;
                 self.notice = None;
                 self.report = Some(report);
             }
@@ -171,7 +177,7 @@ impl Support {
             | Message::Cleaned(Err(error))
             | Message::Described(Err(error))
             | Message::Saved(Err(error)) => {
-                self.is_working = false;
+                self.step = Step::Idle;
                 self.notice = Some(Notice::Failed(error));
             }
         }
@@ -229,7 +235,7 @@ impl Support {
                 .push(self.space_view(found, language))
                 .push(calls_view(&found.calls, language));
         }
-        let describe = (!self.is_working).then_some(Message::Describe);
+        let describe = (self.step != Step::Working).then_some(Message::Describe);
         content = content.push(
             column![
                 text(language.pick("Diagnóstico", "Diagnosis")).size(14),
@@ -291,7 +297,7 @@ impl Support {
             size_label(space.light_copies),
             size_label(space.light_copies_limit)
         );
-        let can_empty = !self.is_working && space.light_copies > 0;
+        let can_empty = self.step != Step::Working && space.light_copies > 0;
         let mut content = column![
             text(pick("Espacio que ocupa", "Space it takes")).size(14),
             line(pick("Copias ligeras", "Light copies"), limited),
@@ -331,7 +337,7 @@ impl Support {
                 "They are originals: they are never deleted on their own. All of them are used by your projects.",
             ));
         }
-        if !self.is_asking {
+        if self.step != Step::Asking {
             return column![
                 note(pick(
                     "Son originales: nunca se borran solos. Hay algunos que no están en ningún proyecto.",
@@ -339,7 +345,7 @@ impl Support {
                 )),
                 action(
                     pick("Ver los que no se usan…", "See the unused ones…"),
-                    (!self.is_working).then_some(Message::AskAboutWeb(true))
+                    (self.step != Step::Working).then_some(Message::AskAboutWeb(true))
                 ),
             ]
             .spacing(6)

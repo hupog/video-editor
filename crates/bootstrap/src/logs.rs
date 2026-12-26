@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn only_known_fields_of_a_log_line_are_read() {
-        let own = r#"{"timestamp":"t","level":"WARN","fields":{"message":"a clip will be silent","error":"D:\\media\\ana\\Boda.mp4","place":"D:/media/ana:1"},"target":"pipeline::mixer"}"#;
+        let own = r#"{"timestamp":"t","level":"WARN","fields":{"message":"a clip will be silent","error":"\\\\server\\ana\\Boda.mp4","place":"media/ana:1"},"target":"pipeline::mixer"}"#;
         let line = parsed(own).unwrap();
         assert_eq!(line.message, "a clip will be silent");
         assert_eq!(line.place, "");
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_place_in_the_code_is_short() {
-        let place = short("D:\\media\\ana\\.cargo\\iced\\src\\lib.rs");
+        let place = short("\\\\server\\ana\\.cargo\\iced\\src\\lib.rs");
         assert_eq!(place, "iced/src/lib.rs");
         assert!(is_code_place("iced/src/lib.rs:12"));
     }

@@ -120,6 +120,6 @@ mod tests {
         println!("{} | {}", machine.system(), machine.media_library());
         println!("{:?}", machine.graphics());
         assert!(machine.media_library().contains("avcodec"));
-        assert!(machine.recent_log().is_empty());
+        assert_eq!(machine.recent_log().len(), 0);
     }
 }

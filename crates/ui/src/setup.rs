@@ -234,22 +234,7 @@ impl Form {
                 Field::OllamaUrl,
                 language,
             ))
-            .push(field(
-                pick(
-                    "Espacio máximo para copias ligeras (GB)",
-                    "Most space for light copies (GB)",
-                ),
-                pick(
-                    "Son copias pequeñas de los vídeos grandes. Al pasar de aquí se borran las menos usadas y se rehacen cuando hacen falta.",
-                    "They are small copies of large videos. Above this, the least used ones are deleted and made again when needed.",
-                ),
-                &Some(self.values.light_copies_gb)
-                    .filter(|limit| *limit > 0)
-                    .map(|limit| limit.to_string())
-                    .unwrap_or_default(),
-                Field::LightCopies,
-                language,
-            ))
+            .push(self.light_copies_field())
             .push(
                 control(
                     checkbox(self.values.announce_versions)
@@ -280,6 +265,24 @@ impl Form {
         ]
         .spacing(12)
         .into()
+    }
+
+    fn light_copies_field(&self) -> Element<'_, Message> {
+        let pick = |spanish, english| self.language().pick(spanish, english);
+        let limit = Some(self.values.light_copies_gb).filter(|limit| *limit > 0);
+        field(
+            pick(
+                "Espacio máximo para copias ligeras (GB)",
+                "Most space for light copies (GB)",
+            ),
+            pick(
+                "Son copias pequeñas de los vídeos grandes. Al pasar de aquí se borran las menos usadas y se rehacen cuando hacen falta.",
+                "They are small copies of large videos. Above this, the least used ones are deleted and made again when needed.",
+            ),
+            &limit.map_or_default(|limit| limit.to_string()),
+            Field::LightCopies,
+            self.language(),
+        )
     }
 
     fn download_view(&self) -> Element<'_, Message> {

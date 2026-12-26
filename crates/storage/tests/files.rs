@@ -76,7 +76,7 @@ fn links_are_never_followed_nor_removed() {
     symlink(elsewhere.path(), root.path().join("light-copies")).unwrap();
     symlink(elsewhere.path(), root.path().join("web-media")).unwrap();
     let folder = DataFolder::open(root.path());
-    assert!(folder.light_copies().is_empty());
+    assert_eq!(folder.light_copies().len(), 0);
     assert!(!folder.remove_light_copy(&copy_name("a")));
     assert_eq!(folder.space().light_copies, 0);
 
@@ -86,7 +86,7 @@ fn links_are_never_followed_nor_removed() {
     symlink(&precious, copies.join(copy_name("a"))).unwrap();
     let folder = DataFolder::open(root.path());
     folder.mark_light_copy_used(&copy_name("a"));
-    assert!(folder.light_copies().is_empty());
+    assert_eq!(folder.light_copies().len(), 0);
     assert!(!folder.remove_light_copy(&copy_name("a")));
     assert!(copies.join(copy_name("a")).is_symlink());
     assert!(precious.is_file());
