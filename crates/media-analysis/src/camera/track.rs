@@ -162,7 +162,7 @@ impl Patch {
             |a: usize, b: usize| -> f32 { slopes.iter().map(|slope| slope[a] * slope[b]).sum() };
         let (across, mixed, down) = (product(0, 0), product(0, 1), product(1, 1));
         let area = across * down - mixed * mixed;
-        (area > 1.0).then(|| Self {
+        (area > 1.0).then_some(Self {
             values,
             slopes,
             inverse: [down / area, -mixed / area, across / area],
