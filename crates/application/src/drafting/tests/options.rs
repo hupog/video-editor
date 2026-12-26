@@ -21,6 +21,9 @@ const BY_HAND: &[(&str, &str)] = &[
     ),
     ("export.rating", "the opinion belongs to the person"),
     ("export.post", "it has its own request to the AI"),
+    ("title.caption-list", "set_captions changes the texts"),
+    ("title.import-subtitles", "a person chooses the file"),
+    ("export.subtitles", "a person chooses the file"),
     ("color.scopes", "it only measures the picture on screen"),
 ];
 
@@ -53,7 +56,20 @@ const USED_WITH: &[(&str, &[&str])] = &[
     ("set_mask", &["effect.mask", "effect.mask-face"]),
     ("set_sound", &["sound.clean-voice"]),
     ("set_transition", &["transition.start"]),
-    ("set_text_design", &["title.design", "title.font"]),
+    (
+        "set_text_design",
+        &[
+            "title.design",
+            "title.font",
+            "title.own-design",
+            "title.outline",
+            "title.shadow",
+            "title.background",
+            "title.layout",
+            "title.motion",
+            "title.caption-limits",
+        ],
+    ),
     ("use_brand_template", &["title.brand-template"]),
     ("set_brand", &["timeline.brand"]),
     ("cut_on_beat", &["edit.cut-on-beat"]),
@@ -80,6 +96,11 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "title.captions",
             "timeline.marker",
             "timeline.adjustment",
+            "title.shape",
+            "title.lower-third",
+            "title.credits",
+            "title.counter",
+            "title.progress-bar",
             "timeline.format",
             "track.add-video",
             "track.add-audio",
@@ -312,4 +333,58 @@ fn the_font_of_the_brand_is_chosen_by_name_and_removed() {
     assert!(draft.call("set_text_design", &wrong).is_err());
     call(&mut draft, "set_text_design", &json!({"font": "default"}));
     assert_eq!(draft.timeline.text_style().font, None);
+}
+
+#[test]
+fn shapes_and_ready_made_graphics_are_added_and_restyled_alone() {
+    let mut draft = two_clips();
+    let arrow = json!({"action": "add_arrow", "at_ms": 0, "until_ms": 2000});
+    call(&mut draft, "arrange", &arrow);
+    let third = json!({"action": "add_lower_third", "at_ms": 0, "text": "Ana\nDirectora"});
+    let shown = call(&mut draft, "arrange", &third);
+    assert!(shown.contains("x1: shape Arrow"), "{shown}");
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "add_counter", "at_ms": 4000, "text": "5 1"}),
+    );
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "add_progress_bar"}),
+    );
+    let input = json!({
+        "refs": ["x1", "x2"], "text_color": "#0000FF", "outline_color": "#FF0000",
+        "entrance": "pop", "exit": "fade",
+    });
+    call(&mut draft, "set_text_design", &input);
+    let (shape, title) = (draft.target("x1").unwrap(), draft.target("x2").unwrap());
+    let Content::Shape { shape: own } = &shape.content else {
+        panic!("x1 must be a shape");
+    };
+    assert_eq!(
+        (own.fill, own.outline.unwrap().color),
+        (Some([0, 0, 255]), [255, 0, 0])
+    );
+    assert!(shape.graphic.entrance.is_some() && shape.graphic.exit.is_some());
+    let design = title.graphic.design.unwrap();
+    assert_eq!((design.fill, design.rest_size), ([0, 0, 255], 0.6));
+    assert_eq!(draft.timeline.text_style(), &domain::TextStyle::default());
+    let wrong = json!({"action": "add_counter", "at_ms": 0, "text": "mucho"});
+    assert!(draft.call("arrange", &wrong).is_err());
+}
+
+#[test]
+fn every_caption_moves_and_gets_shorter_with_one_call() {
+    let mut draft = two_clips();
+    let before = draft.captions_in_order().len();
+    assert!(before > 0);
+    let input =
+        json!({"entrance": "word_by_word", "background_color": "#102030", "line_letters": 8});
+    call(&mut draft, "set_text_design", &input);
+    let style = draft.timeline.text_style();
+    assert_eq!(style.line_letters, Some(8));
+    assert_eq!(style.background.unwrap().color, [16, 32, 48]);
+    let moves = |clip: &&Clip| clip.graphic.entrance.is_some();
+    assert!(draft.captions_in_order().iter().all(moves));
 }

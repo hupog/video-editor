@@ -3,6 +3,7 @@ mod brand;
 mod error;
 mod events;
 mod examples;
+mod graphics;
 mod model;
 mod nesting;
 mod options;
@@ -10,6 +11,7 @@ mod platforms;
 mod posts;
 mod rhythm;
 mod services;
+mod subtitles;
 mod support;
 mod voice;
 mod web;
@@ -22,6 +24,10 @@ pub use brand::{
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
+pub use graphics::{
+    CountDto, GraphicDto, MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto,
+    ShapeOutlineDto, TextAlignDto, TextBoxDto, TextShadowDto,
+};
 pub use model::*;
 pub use nesting::NestedDto;
 pub use options::{
@@ -36,6 +42,7 @@ pub use services::{
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
     SetupService, TimelineService, VoiceService,
 };
+pub use subtitles::{ImportedSubtitlesDto, SubtitleFormatDto, SubtitleOutputDto, SubtitleService};
 pub use support::{
     AiCallDto, AiOutcomeDto, AiPurposeDto, CleanupDto, GraphicsDto, SpaceDto, SupportService,
     WebFileDto, size_label,

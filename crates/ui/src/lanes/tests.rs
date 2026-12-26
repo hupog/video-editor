@@ -21,6 +21,7 @@ fn clip(start: i64, length: i64) -> ClipDto {
         lut: None,
         mask: None,
         keyframes: Vec::new(),
+        graphic: contracts::GraphicDto::default(),
     }
 }
 

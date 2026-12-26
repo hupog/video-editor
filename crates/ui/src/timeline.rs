@@ -1081,6 +1081,7 @@ mod tests {
                     lut: None,
                     mask: None,
                     keyframes: Vec::new(),
+                    graphic: contracts::GraphicDto::default(),
                 })
                 .collect(),
         }

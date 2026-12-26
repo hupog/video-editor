@@ -59,6 +59,7 @@ impl Default for FakeServices {
             lut: None,
             mask: None,
             keyframes: Vec::new(),
+            graphic: contracts::GraphicDto::default(),
         };
         let timeline = TimelineDto {
             project_id: project,

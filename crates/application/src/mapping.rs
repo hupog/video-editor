@@ -1,5 +1,6 @@
 pub(crate) mod brand;
 pub(crate) mod examples;
+pub(crate) mod graphics;
 pub(crate) mod posts;
 pub(crate) mod support;
 pub(crate) mod toolbox;
@@ -284,6 +285,9 @@ fn clip(clip: &Clip) -> ClipDto {
             sequence: *sequence.as_uuid(),
             source_start_ticks: source_start.ticks(),
         },
+        Content::Shape { shape } => ClipKind::Shape {
+            shape: graphics::shape(shape),
+        },
     };
     ClipDto {
         id: *clip.id.as_uuid(),
@@ -348,6 +352,7 @@ fn clip(clip: &Clip) -> ClipDto {
             duration_ticks: transition.duration.ticks(),
         }),
         keyframes: keyframes(clip),
+        graphic: graphics::graphic(&clip.graphic),
     }
 }
 
@@ -376,6 +381,16 @@ pub(crate) fn text_style(style: &TextStyle) -> TextStyleDto {
         size: style.size,
         caption_height: style.caption_height,
         font: style.font.as_ref().map(brand::file),
+        outline: style.outline,
+        outline_width: style.outline_width,
+        shadow: style.shadow.map(graphics::shadow),
+        background: style.background.map(graphics::backdrop),
+        align: graphics::align(style.align),
+        letter_spacing: style.letter_spacing,
+        line_spacing: style.line_spacing,
+        rest_size: style.rest_size,
+        line_letters: style.line_letters,
+        caption_lines: style.caption_lines,
     }
 }
 
@@ -386,6 +401,16 @@ pub(crate) fn text_style_from(style: TextStyleDto) -> TextStyle {
         size: style.size,
         caption_height: style.caption_height,
         font: style.font.map(brand::file_from),
+        outline: style.outline,
+        outline_width: style.outline_width,
+        shadow: style.shadow.map(graphics::shadow_from),
+        background: style.background.map(graphics::backdrop_from),
+        align: graphics::align_from(style.align),
+        letter_spacing: style.letter_spacing,
+        line_spacing: style.line_spacing,
+        rest_size: style.rest_size,
+        line_letters: style.line_letters,
+        caption_lines: style.caption_lines,
     }
 }
 

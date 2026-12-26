@@ -2,6 +2,7 @@ mod brand;
 mod nesting;
 pub(crate) mod options;
 mod rhythm;
+mod titles;
 
 use crate::branding::is_logo_track;
 use crate::captions;
@@ -19,6 +20,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
+use titles::SetTextDesign;
 
 const TITLE_DURATION: TimeCode = TimeCode::from_millis(3000);
 const CHECK_CHANGE: &str = "\
@@ -99,30 +101,6 @@ enum CaptionStyle {
 #[serde(deny_unknown_fields)]
 struct SetCaptionStyle {
     style: CaptionStyle,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetTextDesign {
-    #[schemars(
-        description = "Color of titles and captions as #RRGGBB or the name of a brand color. Omit to keep it."
-    )]
-    #[serde(default)]
-    text_color: Option<String>,
-    #[schemars(
-        description = "Color of the spoken word in karaoke captions as #RRGGBB or the name of a brand color."
-    )]
-    #[serde(default)]
-    highlight_color: Option<String>,
-    #[schemars(description = "100 is the normal size. From 40 to 250.")]
-    #[serde(default)]
-    size_percent: Option<u16>,
-    #[schemars(description = "Height of the captions: 5 is the bottom and 95 is the top.")]
-    #[serde(default)]
-    caption_height_percent: Option<u16>,
-    #[schemars(description = "Name of a brand font, or default.")]
-    #[serde(default)]
-    font: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -297,7 +275,7 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<SetTextDesign>(
             "set_text_design",
-            "Changes the color, size and height of every title and caption.",
+            "Changes the look and the animation of the texts and shapes.",
         ),
         spec::<SetTransition>(
             "set_transition",
@@ -651,27 +629,6 @@ impl Drafting {
         }
     }
 
-    fn set_text_design(&mut self, request: &SetTextDesign) -> Result<String, String> {
-        let mut style = self.timeline.text_style().clone();
-        if let Some(text) = &request.text_color {
-            style.fill = self.color(text)?;
-        }
-        if let Some(text) = &request.highlight_color {
-            style.accent = self.color(text)?;
-        }
-        if let Some(size) = request.size_percent {
-            style.size = f32::from(size) / 100.0;
-        }
-        if let Some(height) = request.caption_height_percent {
-            style.caption_height = 1.0 - f32::from(height) / 100.0;
-        }
-        if let Some(name) = &request.font {
-            style.font = self.font(name)?;
-        }
-        self.edit(vec![EditCommand::SetTextStyle { style }])?;
-        Ok("ok".into())
-    }
-
     fn set_transition(&mut self, request: &SetTransition) -> Result<String, String> {
         let clip = self.target(&request.r#ref)?;
         let kind = match request.style {
@@ -1016,7 +973,10 @@ impl Drafting {
         at: TimeCode,
     ) -> Vec<(TrackId, Clip)> {
         source.analysis.as_ref().map_or_else(Vec::new, |analysis| {
-            captions::for_segment(&analysis.transcript, range, at, &self.style)
+            let longest = captions::longest(self.timeline.text_style());
+            let design = (&self.style, longest);
+            let clips = captions::for_segment(&analysis.transcript, range, at, design);
+            captions::moving_like(self.timeline.track(self.captions), clips)
                 .into_iter()
                 .map(|clip| (self.captions, clip))
                 .collect()
