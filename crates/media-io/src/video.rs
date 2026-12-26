@@ -1,5 +1,5 @@
 use crate::probe::rotation;
-use crate::{failed, open, origin, seek, to_time};
+use crate::{failed, next_packet, open, origin, seek, to_time};
 use domain::{MediaError, Thumbnail, TimeCode};
 use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling;
