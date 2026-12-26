@@ -235,6 +235,7 @@ dependencies = [
  "contracts",
  "domain",
  "futures-util",
+ "roxmltree",
  "schemars",
  "serde",
  "serde_json",

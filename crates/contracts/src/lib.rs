@@ -5,6 +5,8 @@ mod effects;
 mod error;
 mod events;
 mod examples;
+mod exchange;
+mod formats;
 mod graphics;
 mod model;
 mod nesting;
@@ -34,6 +36,11 @@ pub use effects::{
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
+pub use exchange::{
+    ExchangeKindDto, ExchangeReportDto, ExchangeService, ImportEditDto, LossDto, LossKindDto,
+    MediaReferenceDto,
+};
+pub use formats::{ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto};
 pub use graphics::{
     CountDto, GraphicDto, MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto,
     ShapeOutlineDto, TextAlignDto, TextBoxDto, TextShadowDto,
@@ -44,7 +51,7 @@ pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,
     ToolboxService, Words, is_in_use, option, options,
 };
-pub use platforms::{ContainerDto, LengthNotice, PlatformDto, Preset, VideoCodecDto};
+pub use platforms::{LengthNotice, PlatformDto, Preset};
 pub use posts::{PostDto, PostService, hashtags, letters};
 pub use rhythm::{BeatsDto, FoundPausesDto, PauseCutDto, PausesDto, RhythmService};
 pub use services::{

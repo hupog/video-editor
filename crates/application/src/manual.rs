@@ -4,6 +4,7 @@ use crate::captions;
 use crate::colors;
 use crate::effects::{self, easing, transition_kind};
 use crate::facade::catalog;
+use crate::formats;
 use crate::framing::{Shown, follow, reframed};
 use crate::graphics;
 use crate::mapping::{self, edit, internal, invalid, media};
@@ -139,7 +140,8 @@ fn own_commands(
             style: mapping::text_style_from(style),
         },
         whole @ (TimelineCommandDto::UseTextTemplate { .. }
-        | TimelineCommandDto::SetFormat { .. }) => return Ok(on_whole(whole, timeline, assets)),
+        | TimelineCommandDto::SetFormat { .. }
+        | TimelineCommandDto::SetCanvas { .. }) => return Ok(on_whole(whole, timeline, assets)),
         TimelineCommandDto::SetKeyframe { clip, keyframe } => {
             set_keyframe(find(timeline, clip)?.1, keyframe)?
         }
@@ -185,6 +187,18 @@ fn on_whole(
             &mapping::caption_style(captions),
         ),
         TimelineCommandDto::SetFormat { format } => change_format(timeline, assets, format),
+        TimelineCommandDto::SetCanvas {
+            width,
+            height,
+            frame_rate,
+        } => {
+            let current = timeline.canvas();
+            let canvas = Canvas {
+                frame_rate: frame_rate.map_or(current.frame_rate, formats::frame_rate),
+                ..current.with_size(width, height)
+            };
+            change_canvas(timeline, assets, canvas)
+        }
         other => unreachable!("{other:?} does not change the whole video"),
     }
 }
@@ -242,7 +256,8 @@ fn inside(
     for request in requests {
         let next = match request {
             TimelineCommandDto::InNested { .. } => return Err(edit(&EditError::NotApplicable)),
-            TimelineCommandDto::SetFormat { format } => change_format(&draft, assets, format),
+            whole @ (TimelineCommandDto::SetFormat { .. }
+            | TimelineCommandDto::SetCanvas { .. }) => on_whole(whole, &draft, assets),
             other => {
                 let shown = draft
                     .opened(sequence)
@@ -787,23 +802,34 @@ pub(crate) fn change_format(
     assets: &[Asset],
     format: FormatDto,
 ) -> Vec<EditCommand> {
-    let canvas = timeline
-        .canvas()
-        .with_size(format.size().0, format.size().1);
+    let (width, height) = format.size();
+    change_canvas(timeline, assets, timeline.canvas().with_size(width, height))
+}
+
+pub(crate) fn change_canvas(
+    timeline: &Timeline,
+    assets: &[Asset],
+    canvas: Canvas,
+) -> Vec<EditCommand> {
+    let size = (canvas.width, canvas.height);
+    let set = EditCommand::SetCanvas { canvas };
+    if timeline.canvas().with_size(canvas.width, canvas.height) == *timeline.canvas() {
+        return vec![set];
+    }
     let nested = timeline.sequences().iter().flat_map(|sequence| {
         let shown = timeline.opened(sequence.id());
-        let changed = shown.map_or_else(Vec::new, |shown| reframed_clips(&shown, assets, format));
+        let changed = shown.map_or_else(Vec::new, |shown| reframed_clips(&shown, assets, size));
         EditCommand::inside(Some(sequence.id()), changed)
     });
-    std::iter::once(EditCommand::SetCanvas { canvas })
-        .chain(reframed_clips(timeline, assets, format))
+    std::iter::once(set)
+        .chain(reframed_clips(timeline, assets, size))
         .chain(nested)
         .collect()
 }
 
-fn reframed_clips(timeline: &Timeline, assets: &[Asset], format: FormatDto) -> Vec<EditCommand> {
+fn reframed_clips(timeline: &Timeline, assets: &[Asset], to: (u32, u32)) -> Vec<EditCommand> {
     let canvas = timeline.canvas();
-    let (from, to) = ((canvas.width, canvas.height), format.size());
+    let from = (canvas.width, canvas.height);
     let changed = timeline
         .tracks()
         .iter()

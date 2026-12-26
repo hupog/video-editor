@@ -3,9 +3,11 @@ mod assistants;
 mod brand;
 mod captions;
 mod coloring;
+mod delivery;
 mod easing;
 mod editor;
 mod examples;
+mod exchange;
 mod focus;
 mod grading;
 mod inspector;
@@ -17,6 +19,7 @@ mod multicam;
 mod nested;
 mod posts;
 mod profile;
+mod project_canvas;
 mod rhythm;
 mod scopes;
 mod setup;
@@ -33,7 +36,7 @@ mod web;
 
 use contracts::{
     AiEditService, AnalysisService, BrandService, ColorService, DictationService,
-    EffectPresetService, EventStream, ExampleService, ExportService, JobService,
+    EffectPresetService, EventStream, ExampleService, ExchangeService, ExportService, JobService,
     MediaLibraryService, PlaybackService, PostService, ProjectService, RhythmService,
     SettingsService, SetupService, SubtitleService, SupportService, TimelineService,
     ToolboxService, VoiceService, WebMediaService,
@@ -63,6 +66,7 @@ pub trait Services:
     + PostService
     + EffectPresetService
     + ColorService
+    + ExchangeService
     + SubtitleService
 {
 }
@@ -89,6 +93,7 @@ impl<T> Services for T where
         + PostService
         + EffectPresetService
         + ColorService
+        + ExchangeService
         + SubtitleService
 {
 }
