@@ -55,7 +55,7 @@ impl ClipType {
         Self::Adjustment,
         Self::Nested,
     ];
-    pub const PICTURE: &[Self] = &[Self::Video, Self::Title, Self::Caption, Self::Nested];
+    pub const PICTURE: &[Self] = &[Self::Video, Self::Title, Self::Nested];
     pub const GRADED: &[Self] = &[Self::Video, Self::Adjustment, Self::Nested];
     pub const PLAYED: &[Self] = &[Self::Video, Self::Sound, Self::Nested];
     pub const HEARD: &[Self] = &[Self::Sound, Self::Nested];

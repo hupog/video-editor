@@ -672,17 +672,14 @@ impl Context<'_> {
             };
             item(label, "", Choice::Toggle(track.id, switch)).of(option)
         };
-        let mut entries = vec![
-            toggle(
-                if track.locked {
-                    pick("Desbloquear pista", "Unlock track")
-                } else {
-                    pick("Bloquear pista", "Lock track")
-                },
-                Switch::Lock,
-            )
-            .of("clip.disable"),
-        ];
+        let mut entries = vec![toggle(
+            if track.locked {
+                pick("Desbloquear pista", "Unlock track")
+            } else {
+                pick("Bloquear pista", "Lock track")
+            },
+            Switch::Lock,
+        )];
         if track.kind == TrackType::Audio {
             entries.push(toggle(
                 if track.muted {
@@ -741,7 +738,7 @@ impl Context<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use contracts::{PickedByDto, StartSetDto, ToolViewDto, option, options};
 
@@ -753,7 +750,10 @@ mod tests {
         entries.iter().map(label).collect()
     }
 
-    fn seen(visible: &Visible, change: fn(&mut ClipDto)) -> (Vec<&'static str>, Actions) {
+    pub(crate) fn seen(
+        visible: &Visible,
+        change: fn(&mut ClipDto),
+    ) -> (Vec<&'static str>, Actions) {
         let mut timeline = crate::nested::tests::nested_timeline();
         let clip = &mut timeline.tracks[0].clips[0];
         change(clip);
@@ -770,7 +770,7 @@ mod tests {
         (labels(&context.shown(spot)), context.actions(spot))
     }
 
-    fn nothing() -> ToolViewDto {
+    pub(crate) fn nothing() -> ToolViewDto {
         let mut view = ToolViewDto::of(StartSetDto::Basic, PickedByDto::User);
         for option in options() {
             view.pin(option, false);

@@ -50,6 +50,7 @@ pub(crate) struct Toolbox {
     defaults: ToolDefaultsDto,
     spot: Option<Spot>,
     search: String,
+    is_loaded: bool,
     is_saving: bool,
     is_changed: bool,
 }
@@ -119,9 +120,11 @@ impl Toolbox {
     }
 
     pub(crate) fn picked_for_the_user(&mut self, loaded: ToolViewDto) -> Option<ToolViewDto> {
-        let is_new = self.visible.view != loaded
+        let is_new = self.is_loaded
+            && self.visible.view != loaded
             && matches!(loaded.picked, PickedByDto::Assistant | PickedByDto::Rule);
         self.visible.view = loaded;
+        self.is_loaded = true;
         is_new.then(|| self.visible.view.clone())
     }
 
@@ -443,6 +446,9 @@ fn needs(option: &ToolOption, language: Language) -> String {
         );
         return hint.into();
     }
+    if option.clips.len() == ClipType::ANY.len() {
+        return language.pick("Elige un clip", "Choose a clip").into();
+    }
     let kinds: Vec<_> = option
         .clips
         .iter()
@@ -455,7 +461,11 @@ fn needs(option: &ToolOption, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::menu::Choice;
+    use crate::focus::testing::Screen;
+    use crate::inspector::Inspected;
+    use crate::menu::{self, Choice};
+    use crate::nested::tests::{clip, nested_timeline};
+    use contracts::{ClipKind, TrackDto, TrackType};
     use iced_test::Simulator;
 
     fn found(id: &str) -> &'static ToolOption {
@@ -541,8 +551,68 @@ mod tests {
     #[test]
     fn a_choice_made_for_the_user_is_told_once() {
         let mut toolbox = Toolbox::default();
+        let before = ToolViewDto::of(StartSetDto::Cinema, PickedByDto::Rule);
+        assert!(toolbox.picked_for_the_user(before).is_none());
         let picked = ToolViewDto::of(StartSetDto::Social, PickedByDto::Assistant);
         assert!(toolbox.picked_for_the_user(picked.clone()).is_some());
         assert!(toolbox.picked_for_the_user(picked).is_none());
+    }
+
+    fn reachable(kind: ClipKind, track: TrackType, option: Option<&'static ToolOption>) -> usize {
+        let mut timeline = nested_timeline();
+        timeline.tracks.push(TrackDto {
+            id: Uuid::now_v7(),
+            kind: TrackType::Audio,
+            clips: Vec::new(),
+            ..timeline.tracks[0].clone()
+        });
+        let clip = clip(kind, 0, 4);
+        let mut view = menu::tests::nothing();
+        if let Some(option) = option {
+            view.pin(option, true);
+        }
+        let inspected = Inspected::new(track, &clip, &timeline).showing(Visible::of(view));
+        let mut screen = Screen::new(iced::Size::new(420.0, 2400.0));
+        let shown = inspected.view(Language::Spanish, 0, None);
+        screen.look(shown).reachable
+    }
+
+    #[test]
+    fn every_option_can_be_used_on_the_clips_it_names() {
+        let id = Uuid::now_v7();
+        let media = ClipKind::Asset {
+            asset_id: id,
+            source_start_ticks: 0,
+        };
+        let text = String::from("Hola");
+        let caption = ClipKind::Caption {
+            text: text.clone(),
+            style: contracts::CaptionLook::Block,
+        };
+        let nested = ClipKind::Nested {
+            sequence: id,
+            source_start_ticks: 0,
+        };
+        let clips = [
+            (ClipType::Video, media.clone(), TrackType::Video),
+            (ClipType::Sound, media, TrackType::Audio),
+            (ClipType::Title, ClipKind::Title { text }, TrackType::Video),
+            (ClipType::Caption, caption, TrackType::Caption),
+            (ClipType::Adjustment, ClipKind::Adjustment, TrackType::Video),
+            (ClipType::Nested, nested, TrackType::Video),
+        ];
+        let (_, in_menu) = menu::tests::seen(&Visible::default(), |_| {});
+        for (kind, clip, track) in clips {
+            let before = reachable(clip.clone(), track, None);
+            for option in options().filter(|option| option.clips.contains(&kind)) {
+                let id = option.id;
+                let needs_another = ["clip.keyframes", "title.text"].contains(&id);
+                if in_menu.contains_key(id) || needs_another {
+                    continue;
+                }
+                let after = reachable(clip.clone(), track, Some(option));
+                assert!(after > before, "{id} has no control on {kind:?}");
+            }
+        }
     }
 }
