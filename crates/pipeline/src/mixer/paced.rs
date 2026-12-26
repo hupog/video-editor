@@ -5,6 +5,7 @@ use std::ops::Range;
 
 const REVERSED: usize = 2 * SAMPLE_RATE as usize;
 const STRIDE: usize = 64;
+const STRIDE_FRAMES: f64 = 64.0;
 
 pub(super) enum Timing<'a> {
     Even(Resampling),
@@ -126,7 +127,7 @@ impl Paced<'_> {
             let end = (block + STRIDE).min(frames.end);
             samples.extend((at..end).map(|frame| {
                 let part = f64::from(u32::try_from(frame - block).unwrap_or(0));
-                let position = from + (to - from) * part / f64::from(STRIDE as u32);
+                let position = from + (to - from) * part / STRIDE_FRAMES;
                 between(&read, first, position)
             }));
             at = end;
