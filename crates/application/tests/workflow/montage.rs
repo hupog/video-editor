@@ -615,11 +615,11 @@ async fn the_color_steps_and_the_design_of_a_clip_are_pasted_too() {
     assert_eq!(graded.camera, contracts::CameraLogDto::SLog3);
     assert_eq!(graded.color_steps.len(), 1);
     assert_ne!(graded.color_steps[0].id, step.id);
-    let moved = find(titles()[1].id);
+    let dressed = find(titles()[1].id);
     assert_eq!(
-        moved.graphic.entrance,
+        dressed.graphic.entrance,
         find(titles()[0].id).graphic.entrance
     );
-    assert!(moved.graphic.entrance.is_some());
-    assert_eq!(moved.kind, titles()[1].kind);
+    assert!(dressed.graphic.entrance.is_some());
+    assert_eq!(dressed.kind, titles()[1].kind);
 }
