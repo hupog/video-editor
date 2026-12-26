@@ -502,3 +502,12 @@ fn every_caption_moves_and_gets_shorter_with_one_call() {
     let moves = |clip: &&Clip| clip.graphic.entrance.is_some();
     assert!(draft.captions_in_order().iter().all(moves));
 }
+
+#[test]
+fn a_counter_between_impossible_numbers_is_refused() {
+    let mut draft = two_clips();
+    for text in ["2147483647 -2147483648", "-2147483648 2147483647"] {
+        let request = json!({"action": "add_counter", "at_ms": 0, "text": text});
+        assert!(draft.call("arrange", &request).is_err(), "{text}");
+    }
+}

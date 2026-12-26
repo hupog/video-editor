@@ -130,7 +130,7 @@ fn ready(timeline: &Timeline, graphic: ReadyGraphicDto, at: TimeCode) -> Result<
         }
         ReadyGraphicDto::Counter { from, to } => {
             let length = if from > to {
-                let seconds = i64::from((from - to).min(LONGEST_COUNTDOWN)) + 1;
+                let seconds = i64::from(from.saturating_sub(to).min(LONGEST_COUNTDOWN)) + 1;
                 TimeCode::from_millis(seconds * 1000)
             } else {
                 COUNT_UP
