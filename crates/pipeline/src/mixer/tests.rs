@@ -59,7 +59,7 @@ pub(crate) fn recorded(
     asset(&path)
 }
 
-fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Asset {
+pub(super) fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Asset {
     let mut seed = rate;
     let mut samples = Vec::new();
     for index in 0..rate * seconds {
@@ -74,7 +74,7 @@ fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Asset {
     recorded(folder, &name, rate, channels, &samples)
 }
 
-fn asset(path: &Path) -> Asset {
+pub(super) fn asset(path: &Path) -> Asset {
     Asset {
         id: AssetId::generate(),
         path: path.to_owned(),
@@ -137,7 +137,7 @@ impl Studio {
         ]);
     }
 
-    fn nest(&mut self, clips: &[ClipId]) -> Clip {
+    pub(super) fn nest(&mut self, clips: &[ClipId]) -> Clip {
         let sequence = SequenceId::generate();
         self.edit(&[EditCommand::Nest {
             clips: clips.to_vec(),
@@ -155,22 +155,22 @@ impl Studio {
         self.edit(&[EditCommand::SetSound { clip, sound }]);
     }
 
-    fn whole(&self) -> Vec<[f32; 2]> {
+    pub(super) fn whole(&self) -> Vec<[f32; 2]> {
         whole_mix(&self.timeline, &self.assets, Unreadable::Fail)
     }
 
-    fn windowed(&self, block: usize) -> Vec<[f32; 2]> {
+    pub(super) fn windowed(&self, block: usize) -> Vec<[f32; 2]> {
         heard_from(&self.timeline, &self.assets, block, Unreadable::Fail).unwrap()
     }
 }
 
-fn worst(left: &[[f32; 2]], right: &[[f32; 2]]) -> f32 {
+pub(super) fn worst(left: &[[f32; 2]], right: &[[f32; 2]]) -> f32 {
     assert_eq!(left.len(), right.len());
     let pairs = left.as_flattened().iter().zip(right.as_flattened());
     pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
-fn assert_heard(samples: &[[f32; 2]]) {
+pub(super) fn assert_heard(samples: &[[f32; 2]]) {
     let loud = samples.iter().filter(|sample| sample[0].abs() > 0.05);
     assert!(loud.count() > samples.len() / 50, "nothing is heard");
 }
