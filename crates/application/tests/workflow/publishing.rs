@@ -343,3 +343,26 @@ async fn a_text_uses_a_lighter_model_of_the_same_connection_unless_one_is_chosen
     let used = choices.1.lock().unwrap().clone();
     assert_eq!(used, ["light big", "light other", "own"]);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn texts_saved_at_the_same_time_are_all_kept() {
+    let setup = setup(Script::new(false, vec![])).await;
+    let core = Arc::new(setup.core);
+    for round in 0..30 {
+        let saves = PlatformDto::ALL.map(|platform| {
+            let core = Arc::clone(&core);
+            let post = PostDto {
+                title: format!("Texto {round}"),
+                ..PostDto::empty(platform, LanguageDto::Spanish)
+            };
+            tokio::spawn(async move { core.save_post(setup.project, post).await })
+        });
+        for save in saves {
+            save.await.unwrap().unwrap();
+        }
+        let kept = core.posts(setup.project).await.unwrap();
+        let wanted = format!("Texto {round}");
+        let found = kept.iter().filter(|post| post.title == wanted).count();
+        assert_eq!(found, PlatformDto::ALL.len(), "round {round}");
+    }
+}

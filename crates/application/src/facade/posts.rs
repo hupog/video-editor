@@ -23,17 +23,18 @@ impl Shared {
     }
 
     fn keep_post(&self, id: ProjectId, post: PostDto) -> Result<()> {
-        self.assets(id)?;
-        let mut posts = self.stored_posts(id)?;
-        posts.retain(|known| known.platform != post.platform);
-        if !post.is_empty() {
-            posts.push(post);
-        }
-        let posts: Vec<_> = posts.into_iter().map(post_mapping::post_from).collect();
-        self.ports
-            .settings
-            .save_posts(id, &posts)
-            .map_err(mapping::storage("settings"))
+        self.with_history(id, |_| {
+            let mut posts = self.stored_posts(id)?;
+            posts.retain(|known| known.platform != post.platform);
+            if !post.is_empty() {
+                posts.push(post);
+            }
+            let posts: Vec<_> = posts.into_iter().map(post_mapping::post_from).collect();
+            self.ports
+                .settings
+                .save_posts(id, &posts)
+                .map_err(mapping::storage("settings"))
+        })
     }
 
     pub(super) fn post_message(
