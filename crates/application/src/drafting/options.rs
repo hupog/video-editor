@@ -87,7 +87,7 @@ pub(super) struct AdjustClips {
     #[schemars(description = "Name of saved effects, instead of its own.")]
     #[serde(default)]
     pub(super) saved_effects: Option<String>,
-    #[schemars(description = "Looks, auto, matching, curves, single tones; first send help.")]
+    #[schemars(description = "Looks, auto, match, curves, one tone; send help first.")]
     #[serde(default)]
     color: Option<String>,
 }

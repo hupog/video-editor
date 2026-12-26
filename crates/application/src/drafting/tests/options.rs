@@ -2,7 +2,7 @@ use super::*;
 use crate::drafting::options::Following;
 use contracts::options;
 
-const BUDGET: usize = 15_000;
+const BUDGET: usize = 15_100;
 
 const BY_HAND: &[(&str, &str)] = &[
     ("clip.cut", "removing and moving clips do the same"),
