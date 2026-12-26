@@ -10,6 +10,7 @@ mod inspector;
 mod keys;
 mod lanes;
 mod menu;
+mod meters;
 mod monitor;
 mod multicam;
 mod nested;

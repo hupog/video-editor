@@ -181,6 +181,27 @@ El panel enseña solo las opciones elegidas para el proyecto y las que el clip y
 
 El blanco y negro se consigue con **Saturación** a 0. No hay estabilización de vídeo movido.
 
+## Sonido
+Con un clip de audio elegido, el panel de la derecha tiene, además del volumen, los fundidos y la limpieza de voz:
+
+- **Ecualizador:** ajustes **Plano**, **Voz clara**, **Teléfono**, **Cálido** y **Brillante**, corte de graves y de agudos y, en **Bandas**, tres bandas con centro, ganancia y estrechez.
+- **Compresor:** iguala el volumen de una voz irregular. **Puerta de ruido:** calla el clip mientras nadie habla. **Reducir las eses:** suaviza las que silban.
+- **Reverberación:** suena como en una sala. El eco sigue después del corte hasta apagarse, pero no alarga el vídeo ni sale de un clip anidado.
+- **Izq. – Der.:** baja el lado contrario. En un sonido que solo está en un lado, llevarlo al otro lo silencia.
+- **Efectos de cada pista:** los mismos, para todo lo que suena en una pista. También con clic derecho en el nombre de la pista, **Efectos de sonido de la pista…**
+
+Los efectos de un clip se aplican en este orden: limpieza de voz, velocidad, puerta, ecualizador, eses, compresor, reverberación y lado; después, volumen, fundidos y bajada con la voz. Los de la pista actúan sobre la suma de sus clips, y el volumen de la pista va al final.
+
+**Medidores.** Mientras se reproduce, cada pista de audio enseña su volumen bajo el nombre, un lado encima del otro: amarillo desde −9 dB y rojo desde 0. Junto al zoom está el total, con el aviso **SATURA** si pasa de 0 dB; el aviso se queda hasta que vuelves a reproducir. La exportación suaviza esos picos, pero suenan peor: baja alguna pista. Los medidores se quitan de la vista desde **Más opciones…**
+
+Ten en cuenta:
+
+- La música que baja al hablar atiende a las voces con los efectos de su clip, no con los de su pista.
+- Un clip anidado con efectos propios, o con efectos en alguna pista de dentro, se mezcla por separado: la música de dentro solo atiende a las voces de dentro.
+- Al desanidar se pierden los efectos del conjunto. Si una pista de dentro y la de fuera tienen efectos, quedan los de dentro.
+
+La IA los usa todos, por ejemplo «que la voz de la llamada suene a teléfono y comprime la entrevista». Por comandos: `sound kinds` lista efectos y valores, y `sound on|off|set|preset <proyecto> <clip o pista>…` los cambia.
+
 ## Multicámara
 Para una escena grabada a la vez con varias cámaras o móviles y, si se quiere, una grabadora de sonido:
 

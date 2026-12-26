@@ -1,6 +1,7 @@
 pub(crate) mod brand;
 pub(crate) mod examples;
 pub(crate) mod posts;
+pub(crate) mod sound;
 pub(crate) mod support;
 pub(crate) mod toolbox;
 pub(crate) mod web;
@@ -327,6 +328,7 @@ fn clip(clip: &Clip) -> ClipDto {
             fade_out_ticks: clip.sound.fade_out.ticks(),
             duck_db: clip.sound.duck_db,
             clean_voice: clip.sound.clean_voice,
+            effects: sound::effects(&clip.sound.effects),
         },
         transition: clip.transition_in.map(|transition| TransitionDto {
             style: transition_style(transition.kind),
@@ -353,6 +355,7 @@ fn track(track: &Track) -> TrackDto {
         solo: track.state.solo,
         hidden: track.state.hidden,
         gain_db: track.state.gain_db,
+        effects: sound::effects(&track.state.effects),
         clips: track.clips.iter().map(clip).collect(),
     }
 }

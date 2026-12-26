@@ -95,6 +95,12 @@ pub(crate) fn muted(theme: &Theme) -> text::Style {
     }
 }
 
+pub(crate) fn danger(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(colors(theme).danger),
+    }
+}
+
 pub(crate) fn panel(theme: &Theme) -> container::Style {
     let colors = colors(theme);
     container::Style {

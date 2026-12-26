@@ -1,3 +1,4 @@
+use crate::meters::{self, Meters};
 use crate::nested;
 use crate::rhythm;
 use crate::style::{self, Colors};
@@ -97,6 +98,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) tool: Tool,
     pub(crate) snapping: bool,
     pub(crate) cache: &'a Cache,
+    pub(crate) meters: Option<&'a Meters>,
 }
 
 #[derive(Debug, Default)]
@@ -534,6 +536,21 @@ impl Scene<'_> {
         frame.fill_rectangle(Point::ORIGIN, Size::new(HEADER, size.height), colors.panel);
         for (track, top) in rows(self.timeline) {
             paint_header((frame, colors), track, top);
+        }
+    }
+
+    fn paint_levels(&self, frame: &mut Frame, colors: &Colors, levels: &Meters) {
+        let sounding = |track: &&TrackDto| track.kind == TrackType::Audio;
+        let rows = rows(self.timeline).into_iter();
+        for (track, top) in rows.filter(|(track, _)| sounding(track)) {
+            let room = 2.0 * meters::BAR + 4.0;
+            let area = Rectangle {
+                x: 8.0,
+                y: top + row_height(track.kind) - room,
+                width: HEADER - 16.0,
+                height: room,
+            };
+            meters::paint(frame, colors, area, levels.of(track.id));
         }
     }
 
@@ -996,6 +1013,9 @@ impl canvas::Program<Gesture> for Scene<'_> {
             let at = Point::new(position.x - bounds.x, position.y - bounds.y);
             self.paint_drag((&mut overlay, colors), pointer, at);
         }
+        if let Some(levels) = self.meters {
+            self.paint_levels(&mut overlay, colors, levels);
+        }
         let x = self.x(self.playhead);
         if x >= HEADER {
             overlay.fill_rectangle(
@@ -1062,6 +1082,7 @@ mod tests {
             solo: false,
             hidden: false,
             gain_db: 0.0,
+            effects: contracts::SoundEffectsDto::default(),
             clips: (0..250)
                 .map(|index| ClipDto {
                     id: Uuid::now_v7(),
@@ -1129,6 +1150,7 @@ mod tests {
             tool: Tool::Select,
             snapping: true,
             cache: &Cache::default(),
+            meters: None,
         };
         let from = Point::new(HEADER + 150.0, RULER + 20.0);
         let to = Point::new(from.x + 30.0, from.y);
@@ -1179,6 +1201,7 @@ mod tests {
             tool: Tool::Select,
             snapping,
             cache: &cache,
+            meters: None,
         };
         let picture = [timeline.tracks[0].clips[0].id];
         let near = Point::new(60.0 * 10.75, 0.0);
@@ -1208,6 +1231,7 @@ mod tests {
             tool: Tool::Select,
             snapping: true,
             cache: &Cache::default(),
+            meters: None,
         };
         let holder = timeline.tracks[0].clips[0].id;
         let at = Point::new(HEADER + 240.0, RULER + 20.0);
@@ -1243,6 +1267,7 @@ mod tests {
                 tool: Tool::Select,
                 snapping: true,
                 cache: &cache,
+                meters: None,
             };
             let canvas = canvas::Canvas::<_, Gesture>::new(scene)
                 .width(Fill)

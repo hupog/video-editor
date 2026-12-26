@@ -114,6 +114,7 @@ impl VideoExporter for GpuExporter {
             assets: &request.assets,
             unreadable: Unreadable::Fail,
             cancel,
+            metered: false,
         };
         check_recordings(scene)?;
         let target = request.loudness;

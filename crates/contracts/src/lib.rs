@@ -11,6 +11,7 @@ mod platforms;
 mod posts;
 mod rhythm;
 mod services;
+mod sound;
 mod support;
 mod voice;
 mod web;
@@ -40,6 +41,10 @@ pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
     SetupService, TimelineService, VoiceService,
+};
+pub use sound::{
+    BandDto, CompressorDto, DeEsserDto, EqualizerDto, EqualizerPresetDto, GateDto, LevelsDto,
+    ReverbDto, SoundEffectDto, SoundEffectsDto, SoundValueDto,
 };
 pub use support::{
     AiCallDto, AiOutcomeDto, AiPurposeDto, CleanupDto, GraphicsDto, SpaceDto, SupportService,

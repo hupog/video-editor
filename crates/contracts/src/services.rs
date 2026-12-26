@@ -6,6 +6,7 @@ use crate::model::{
     PreferenceDto, ProjectSummary, SetupDto, TextStyleDto, ThumbnailDto, TimelineCommandDto,
     TimelineDto,
 };
+use crate::sound::LevelsDto;
 use crate::voice::VoiceScriptDto;
 use async_trait::async_trait;
 use futures_core::Stream;
@@ -38,6 +39,9 @@ pub trait PlaybackService: Send + Sync {
     fn pause(&self);
     fn seek(&self, ticks: i64);
     fn state(&self) -> PlaybackStateDto;
+    fn levels(&self) -> LevelsDto {
+        LevelsDto::default()
+    }
 }
 
 #[async_trait]

@@ -1,6 +1,8 @@
 mod effects;
+mod sound;
 
 pub(crate) use effects::{PresetMessage, Presets, Section};
+pub(crate) use sound::{Fold, Holder};
 
 use crate::brand;
 use crate::easing;
@@ -15,8 +17,8 @@ use crate::toolbox::{self, Visible};
 use contracts::{
     BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, EffectChangeDto,
     EffectParameterDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto,
-    TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, VolumeDto,
-    is_in_use,
+    SoundValueDto, TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
+    TransitionDto, VolumeDto, is_in_use,
 };
 use iced::widget::{Column, Row, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
@@ -56,6 +58,7 @@ pub(crate) enum Property {
     MaskFeather,
     Effect(Uuid, EffectParameterDto),
     TransitionLength,
+    Sound(Holder, SoundValueDto),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +102,7 @@ pub(crate) struct Inspected {
     presets: Presets,
     unfolded: Option<Section>,
     handles: Option<([i16; 4], Group)>,
+    folds: sound::Folds,
 }
 
 fn seconds(ticks: i64) -> f32 {
@@ -149,6 +153,7 @@ impl Inspected {
             presets: Presets::default(),
             unfolded: None,
             handles: None,
+            folds: sound::Folds::default(),
             mixer: timeline
                 .tracks
                 .iter()
@@ -186,6 +191,10 @@ impl Inspected {
             }
             "title.font" => self.text_style.font.is_some(),
             "sound.mixer" => self.mixer.iter().any(|track| track.gain_db.abs() > 0.0),
+            "track.sound-effects" => {
+                let mut tracks = self.mixer.iter();
+                tracks.any(|track| !track.effects.is_untouched())
+            }
             _ => is_in_use(&self.source, option),
         };
         is_used || self.visible.shows(option)
@@ -262,6 +271,7 @@ impl Inspected {
             Property::MaskHeight => self.change_mask(|mask| &mut mask.height, value),
             Property::MaskFeather => self.change_mask(|mask| &mut mask.feather, value),
             Property::Effect(..) => {}
+            Property::Sound(holder, amount) => self.turn(holder, amount, value),
             Property::TransitionLength => {
                 if let Some(transition) = &mut self.transition {
                     transition.duration_ticks = crate::timeline::ticks(value);
@@ -336,6 +346,7 @@ impl Inspected {
             },
             Property::TransitionLength => self.transition_command(self.transition),
             Property::TrackGain(index) => self.mixer.get(index)?.command(),
+            Property::Sound(holder, _) => return self.turned(holder),
             Property::LutStrength => TimelineCommandDto::SetLut {
                 clip,
                 lut: self.lut.clone(),
@@ -630,7 +641,8 @@ impl Inspected {
         if self.is_media && self.track == TrackType::Audio {
             content = content
                 .extend(self.sound(language))
-                .extend(self.track_mixer(language));
+                .extend(self.track_mixer(language))
+                .extend(self.track_effects(language));
         }
         if self.is_media && self.has("speed.constant") {
             content = content
@@ -967,6 +979,7 @@ impl Inspected {
         if self.has("sound.clean-voice") {
             content.push(self.voice_cleaner(language));
         }
+        content.extend(self.clip_effects(language));
         titled(language.pick("Sonido", "Sound"), content)
     }
 

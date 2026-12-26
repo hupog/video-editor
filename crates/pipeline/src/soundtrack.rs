@@ -1,5 +1,5 @@
 use crate::mixer::{Mixer, Scene, Unreadable};
-use audio::SoundFeed;
+use audio::{SoundBlock, SoundFeed};
 use domain::{Asset, AssetId, CancelFlag, Timeline};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
@@ -22,7 +22,7 @@ pub(crate) fn feed_sound(requests: &Receiver<SoundRequest>, mut feed: SoundFeed)
 struct Run<'a> {
     mixer: Mixer<'a>,
     first: usize,
-    blocks: VecDeque<Arc<Vec<[f32; 2]>>>,
+    blocks: VecDeque<Arc<SoundBlock>>,
     finished: bool,
 }
 
@@ -49,7 +49,7 @@ impl<'a> Run<'a> {
     }
 
     fn extend(&mut self, playing: usize) {
-        match self.mixer.next_block() {
+        match self.mixer.next_measured() {
             Ok(Some(block)) => self.blocks.push_back(Arc::new(block)),
             Ok(None) => self.finished = true,
             Err(error) => {
@@ -74,6 +74,7 @@ fn feed_scene(
         assets,
         unreadable: Unreadable::Silence,
         cancel: &cancel,
+        metered: true,
     };
     let mut run = Run::starting(scene, feed.block());
     loop {

@@ -4,7 +4,7 @@ use crate::encoding::Encoding;
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
-use crate::ids::{AssetId, ExampleId, ProjectId};
+use crate::ids::{AssetId, ExampleId, ProjectId, TrackId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
@@ -213,12 +213,22 @@ pub trait Dictation: Send + Sync {
 
 pub type LightCopies = HashMap<AssetId, PathBuf>;
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Levels {
+    pub tracks: Vec<(TrackId, [f32; 2])>,
+    pub master: [f32; 2],
+    pub overloaded: bool,
+}
+
 pub trait PlaybackEngine: Send + Sync {
     fn show(&self, timeline: Arc<Timeline>, assets: HashMap<AssetId, Asset>, light: LightCopies);
     fn play(&self);
     fn pause(&self);
     fn seek(&self, to: TimeCode);
     fn state(&self) -> PlaybackState;
+    fn levels(&self) -> Levels {
+        Levels::default()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

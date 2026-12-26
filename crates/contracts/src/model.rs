@@ -5,6 +5,7 @@ use crate::examples::ExampleChoiceDto;
 use crate::nesting::NestedDto;
 use crate::platforms::PlatformDto;
 use crate::posts::PostDto;
+use crate::sound::SoundEffectsDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
@@ -494,6 +495,8 @@ pub struct VolumeDto {
     pub fade_out_ticks: i64,
     pub duck_db: f32,
     pub clean_voice: bool,
+    #[serde(default)]
+    pub effects: SoundEffectsDto,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,6 +548,7 @@ pub struct TrackDto {
     pub solo: bool,
     pub hidden: bool,
     pub gain_db: f32,
+    pub effects: SoundEffectsDto,
     pub clips: Vec<ClipDto>,
 }
 
@@ -557,6 +561,7 @@ impl TrackDto {
             solo: self.solo,
             hidden: self.hidden,
             gain_db: self.gain_db,
+            effects: self.effects,
         }
     }
 }
@@ -772,6 +777,8 @@ pub enum TimelineCommandDto {
         solo: bool,
         hidden: bool,
         gain_db: f32,
+        #[serde(default)]
+        effects: SoundEffectsDto,
     },
     AddMarker {
         at_ticks: i64,

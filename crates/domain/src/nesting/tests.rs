@@ -312,6 +312,41 @@ fn muted_and_louder_tracks_sound_the_same_inside() {
 }
 
 #[test]
+fn the_effects_of_a_track_sound_once_and_come_back_when_unnesting() {
+    let effects = |pan| SoundEffects {
+        pan,
+        ..SoundEffects::default()
+    };
+    let with = |id, pan| EditCommand::SetTrackState {
+        id,
+        state: TrackState {
+            effects: effects(pan),
+            ..TrackState::default()
+        },
+    };
+    let commands = [with(VOICE, -0.5), with(MUSIC, 0.5)];
+    let before = apply(&sample(), &commands, &assets()).unwrap();
+    let alone = edited(&before, nest(&[0, 1], INNER)).unwrap();
+    let inner = alone.opened(INNER).unwrap();
+    assert!(inner.track(VOICE).unwrap().state.effects.is_neutral());
+    assert_eq!(alone.unnested(), before);
+    let both = edited(&before, nest(&[0, 1, 2, 3, 30], INNER)).unwrap();
+    let inner = both.opened(INNER).unwrap();
+    assert_eq!(inner.track(MUSIC).unwrap().state.effects, effects(0.5));
+    let outer = both.clip(ClipId::from_uuid(INNER.part("sound"))).unwrap().0;
+    assert!(outer.state.effects.is_neutral());
+    let flat = both.unnested();
+    for (id, pan) in [(VOICE, -0.5), (MUSIC, 0.5)] {
+        let clips = layout(&before, id);
+        let track = flat
+            .tracks()
+            .iter()
+            .find(|track| track.state.effects == effects(pan) && layout(&flat, track.id) == clips);
+        assert!(track.is_some(), "{pan}");
+    }
+}
+
+#[test]
 fn a_crowded_track_sends_the_nested_clip_to_a_new_one() {
     let timeline = edited(&sample(), nest(&[0, 2], INNER)).unwrap();
     let (track, clip) = timeline.clip(picture(INNER)).unwrap();

@@ -3,10 +3,13 @@ use crate::assistants::{Assistants, Job};
 use crate::brand;
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
-use crate::inspector::{Group, Inspected, PresetMessage, Presets, Property, Section, heading};
+use crate::inspector::{
+    Fold, Group, Inspected, PresetMessage, Presets, Property, Section, heading,
+};
 use crate::keys::{Keys, Shortcut};
 use crate::lanes::{self, Step};
 use crate::menu::{Choice, Context, Menu};
+use crate::meters::Meters;
 use crate::monitor::Monitor;
 use crate::multicam;
 use crate::nested::Nested;
@@ -71,6 +74,7 @@ pub(crate) enum Message {
     CurveMoved([i16; 4], Group),
     CurveAccepted(Group),
     Unfolded(Section),
+    Folded(Fold),
     Presets(PresetMessage),
     FollowFace(Uuid),
     MaskFace(Uuid),
@@ -319,6 +323,7 @@ pub(crate) struct Editor {
     rhythm: Rhythm,
     kit: Arc<BrandKitDto>,
     presets: Presets,
+    meters: Meters,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -455,6 +460,7 @@ impl Editor {
             rhythm: Rhythm::default(),
             kit: Arc::default(),
             presets: Presets::default(),
+            meters: Meters::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -503,6 +509,9 @@ impl Editor {
         }
         let state = self.services.state();
         self.playing = state.playing;
+        if self.toolbox.shows("track.meters") {
+            self.meters.update(self.services.levels(), self.playing);
+        }
         if self.watching_source() {
             if let Some(source) = &mut self.source {
                 source.position = state.position_ticks;
@@ -697,6 +706,7 @@ impl Editor {
             Choice::Brand(branded) => self.change(Change::Branded(branded)),
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
+            Choice::TrackEffects(track) => self.open_track_effects(track, language),
             Choice::Export => self.export(Message::ShowExport(true)),
             Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
             Choice::FindPauses => {
@@ -717,6 +727,23 @@ impl Editor {
                 Task::none()
             }
         }
+    }
+
+    fn open_track_effects(&mut self, track: Uuid, language: Language) -> Task<Message> {
+        let clips = self.clips().filter(|(own, _)| own.id == track);
+        let nearest = clips.min_by_key(|(_, clip)| (clip.start_ticks - self.playhead).abs());
+        let Some(clip) = nearest.map(|(_, clip)| clip.id) else {
+            return Task::none();
+        };
+        self.selection = HashSet::from([clip]);
+        self.inspect();
+        self.cache.clear();
+        let shown = toolbox::Message::Revealed("track.sound-effects");
+        let task = self.tools_changed(shown, language);
+        if let Some(inspected) = &mut self.inspected {
+            inspected.open_track(track);
+        }
+        task
     }
 
     fn open_nested(&mut self, clip: Uuid) -> Task<Message> {
@@ -924,9 +951,11 @@ impl Editor {
                 Inspected::new(track.kind, clip, &timeline).with_kit(Arc::clone(&self.kit))
             })
             .collect();
+        let before = self.inspected.take();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
             Ok([mut only]) => {
                 only.set_presets(self.presets.clone());
+                only.keep_folds(before.as_ref());
                 let visible = self.toolbox.visible_on(only.clip);
                 Some(only.showing(visible))
             }
@@ -993,6 +1022,14 @@ impl Editor {
         command.map_or_else(Task::none, |command| self.apply(vec![command]))
     }
 
+    fn unfold(&mut self, message: &Message) {
+        match (message, &mut self.inspected) {
+            (Message::Unfolded(section), Some(inspected)) => inspected.unfold(*section),
+            (Message::Folded(fold), Some(inspected)) => inspected.fold(*fold),
+            _ => {}
+        }
+    }
+
     fn inspecting(&mut self, message: &Message, language: Language) -> Task<Message> {
         match message {
             Message::Adjusting(property, value) => {
@@ -1051,11 +1088,7 @@ impl Editor {
                 let chosen = curve.map(|curve| Message::CurveChosen(curve, *group));
                 return chosen.map_or_else(Task::none, |chosen| self.inspecting(&chosen, language));
             }
-            Message::Unfolded(section) => {
-                if let Some(inspected) = &mut self.inspected {
-                    inspected.unfold(*section);
-                }
-            }
+            Message::Unfolded(_) | Message::Folded(_) => self.unfold(message),
             Message::CurveChosen(curve, group) => {
                 let commands = self
                     .inspected
@@ -2001,6 +2034,7 @@ impl Editor {
             solo: flip(Switch::Solo, track.solo),
             hidden: flip(Switch::Hide, track.hidden),
             gain_db: track.gain_db,
+            effects: track.effects,
         }])
     }
 
@@ -2620,6 +2654,7 @@ impl Editor {
             tool: self.tool,
             snapping: self.snapping,
             cache: &self.cache,
+            meters: self.toolbox.shows("track.meters").then_some(&self.meters),
         }
     }
 
@@ -2724,9 +2759,12 @@ impl Editor {
                 is_active || self.toolbox.shows(option)
             })
             .map(|(_, tool)| tool);
+        let is_metered = self.toolbox.shows("track.meters");
+        let meters = is_metered.then(|| self.meters.master(language));
         Row::with_children(shown)
             .push(toolbox::more(self.spot(), language))
             .push(Space::new().width(Fill))
+            .extend(meters)
             .push(self.zoom_slider())
             .spacing(6)
             .align_y(Center)

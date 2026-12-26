@@ -26,7 +26,7 @@ use contracts::{
     AnalysisService, AssetDto, BoxStream, BrandService, BriefDto, CONTRACT_VERSION,
     DictationService, EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto,
     ExportService, FormatDto, HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService,
-    JobStatusDto, MediaLibraryService, PlatformDto, PlaybackService, PlaybackStateDto,
+    JobStatusDto, LevelsDto, MediaLibraryService, PlatformDto, PlaybackService, PlaybackStateDto,
     PreferenceDto, Preset, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
     SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
 };
@@ -1172,6 +1172,13 @@ impl PlaybackService for Core {
             playing: state.playing,
             position_ticks: state.position.ticks(),
         }
+    }
+
+    fn levels(&self) -> LevelsDto {
+        let player = self.shared.ports.player.as_ref();
+        player.map_or_else(LevelsDto::default, |player| {
+            mapping::sound::levels(player.levels())
+        })
     }
 }
 

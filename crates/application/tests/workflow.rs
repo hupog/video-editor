@@ -14,6 +14,8 @@ mod nesting;
 mod publishing;
 #[path = "workflow/rhythm.rs"]
 mod rhythm;
+#[path = "workflow/sound.rs"]
+mod sound;
 #[path = "workflow/support.rs"]
 mod support;
 #[path = "workflow/toolbox.rs"]

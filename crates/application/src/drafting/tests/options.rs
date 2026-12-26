@@ -22,6 +22,7 @@ const BY_HAND: &[(&str, &str)] = &[
     ("export.rating", "the opinion belongs to the person"),
     ("export.post", "it has its own request to the AI"),
     ("color.scopes", "it only measures the picture on screen"),
+    ("track.meters", "they only measure the sound on screen"),
 ];
 
 const USED_WITH: &[(&str, &[&str])] = &[
@@ -62,6 +63,13 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "effect.move-leave-bottom",
             "effect.blend",
             "effect.presets",
+            "sound.equalizer",
+            "sound.compressor",
+            "sound.noise-gate",
+            "sound.de-esser",
+            "sound.reverb",
+            "sound.pan",
+            "track.sound-effects",
         ],
     ),
     ("set_mask", &["effect.mask", "effect.mask-face"]),
@@ -405,4 +413,60 @@ fn a_look_an_effect_and_its_pace_reach_titles_and_layers_too() {
         {"name": "size", "value": 50},
     ]});
     assert!(draft.call("set_effect", &half).is_err());
+}
+
+#[test]
+fn sound_effects_reach_a_clip_and_a_whole_track_and_can_be_read_back() {
+    let mut draft = two_clips();
+    let input = json!({"refs": ["c1"], "changes": [
+        {"property": "equalizer", "value": [90, 20000, 250, -3, 1]},
+        {"property": "compressor", "value": [-20, 3, 4]},
+        {"property": "noise_gate", "value": [-45]},
+        {"property": "de_esser", "value": [8]},
+        {"property": "reverb", "value": [20, 1.2]},
+        {"property": "pan", "value": [-30]},
+    ]});
+    call(&mut draft, "adjust_clips", &input);
+    let told = draft.describe_timeline();
+    let wanted = "sound: equalizer 90 20000 250 -3 1 noise_gate -45 de_esser 8 compressor -20 3 4 reverb 20 1.2 pan -30";
+    assert!(told.contains(wanted), "{told}");
+    let tracks = draft.timeline.tracks().iter();
+    let number = 1 + tracks
+        .take_while(|track| track.kind != TrackKind::Audio)
+        .count();
+    let track = format!("t{number}");
+    let input = json!({"refs": [track], "changes": [
+        {"property": "compressor", "value": [-18, 2, 3]},
+        {"property": "pan", "value": [10]},
+    ]});
+    call(&mut draft, "adjust_clips", &input);
+    let quieter = json!({"track": track, "volume_db": -6});
+    let shown = call(&mut draft, "set_track", &quieter);
+    assert!(shown.contains("compressor -18 2 3 pan 10"), "{shown}");
+    let off = json!({"refs": ["c1"], "changes": [
+        {"property": "reverb", "value": []},
+        {"property": "pan", "value": []},
+    ]});
+    call(&mut draft, "adjust_clips", &off);
+    let effects = draft.timeline.track(draft.sound).unwrap().clips[0]
+        .sound
+        .effects;
+    assert!(effects.reverb.is_none() && effects.pan.abs() <= 0.0);
+    assert!(effects.compressor.is_some());
+    for (name, change) in [
+        ("c1", json!({"property": "pan", "value": [300]})),
+        (
+            "c1",
+            json!({"property": "equalizer", "value": [90, 20000, 250]}),
+        ),
+        ("c1", json!({"property": "compressor", "value": [-20]})),
+        ("t1", json!({"property": "pan", "value": [10]})),
+        (
+            track.as_str(),
+            json!({"property": "exposure", "value": [1]}),
+        ),
+    ] {
+        let input = json!({"refs": [name], "changes": [change]});
+        assert!(draft.call("adjust_clips", &input).is_err(), "{input}");
+    }
 }

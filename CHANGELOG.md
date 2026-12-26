@@ -15,6 +15,8 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Máscaras que siguen una cara**, para aclararla o taparla.
 - **Aprender de ejemplos:** los vídeos exportados y los que se añadan guían los borradores.
 - **Uso completo con teclado.**
+- **Efectos de sonido por clip y por pista:** ecualizador con ajustes como voz clara o teléfono, compresor, puerta de ruido, reducción de eses, reverberación e izquierda y derecha.
+- **Medidores de volumen** por pista y del total, con aviso cuando se satura.
 
 ### Corregido
 - La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.

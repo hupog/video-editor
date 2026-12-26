@@ -351,6 +351,7 @@ fn property(request: TimelineCommandDto) -> EditCommand {
             solo,
             hidden,
             gain_db,
+            effects,
         } => EditCommand::SetTrackState {
             id: TrackId::from_uuid(track),
             state: TrackState {
@@ -359,6 +360,7 @@ fn property(request: TimelineCommandDto) -> EditCommand {
                 solo,
                 hidden,
                 gain_db,
+                effects: mapping::sound::effects_from(&effects),
             },
         },
         TimelineCommandDto::AddMarker { at_ticks, label } => EditCommand::AddMarker {
@@ -950,6 +952,7 @@ fn sound(volume: VolumeDto) -> Sound {
         fade_out: time(volume.fade_out_ticks),
         duck_db: volume.duck_db,
         clean_voice: volume.clean_voice,
+        effects: mapping::sound::effects_from(&volume.effects),
     }
 }
 

@@ -469,7 +469,7 @@ impl<'a> Room<'a> {
 }
 
 fn needs(option: &ToolOption, language: Language) -> String {
-    if option.area() == Some(Area::Export) {
+    if option.area() == Some(Area::Export) || option.id == "track.meters" {
         let hint = language.pick(
             "Si está a la vista, aparece en la pantalla del proyecto",
             "While it is shown, it appears on the project screen",

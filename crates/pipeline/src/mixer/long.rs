@@ -107,6 +107,7 @@ fn the_sound_of_a_long_timeline() {
         assets: &assets,
         unreadable: Unreadable::Silence,
         cancel: &cancel,
+        metered: false,
     };
     for block in [0, 5000, 14_000] {
         let started = Instant::now();

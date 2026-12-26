@@ -20,9 +20,7 @@ const SHORTEST_MUSIC: TimeCode = TimeCode::from_millis(400);
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SetMusic {
-    #[schemars(
-        description = "A sound of the material, such as m1. An empty string removes the music."
-    )]
+    #[schemars(description = "Such as m1. An empty string removes the music.")]
     asset_ref: String,
     #[schemars(description = "Where the song starts to play, in its own milliseconds.")]
     #[serde(default)]
@@ -35,18 +33,18 @@ pub(super) struct SetMusic {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CutOnBeat {
-    #[schemars(description = "Clips whose cuts may move. An empty list means all of them.")]
+    #[schemars(description = "Clips whose cuts may move. Empty for all.")]
     refs: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RemovePauses {
-    #[schemars(description = "Clips to clean. An empty list means all of them.")]
+    #[schemars(description = "Clips to clean. Empty for all.")]
     refs: Vec<String>,
-    #[schemars(description = "True removes words such as eh, em, um and uh.")]
+    #[schemars(description = "Such as eh, em, um and uh.")]
     filler_words: bool,
-    #[schemars(description = "True shortens the silences of more than one second.")]
+    #[schemars(description = "Shortens those of more than one second.")]
     long_silences: bool,
 }
 

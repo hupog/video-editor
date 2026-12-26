@@ -36,6 +36,7 @@ fn track(kind: TrackType, clips: Vec<ClipDto>) -> TrackDto {
         solo: false,
         hidden: false,
         gain_db: 0.0,
+        effects: contracts::SoundEffectsDto::default(),
         clips,
     }
 }

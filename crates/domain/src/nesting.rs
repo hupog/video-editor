@@ -1,5 +1,6 @@
 use crate::edit::{EditCommand, EditError, Outcome, Used, is_worth_keeping};
 use crate::ids::{ClipId, LinkId, SequenceId, TrackId};
+use crate::sound::SoundEffects;
 use crate::time::{Speed, TimeCode, TimeRange};
 use crate::timeline::{
     Clip, Content, SOURCE_TOLERANCE, Sequence, Timeline, Track, TrackKind, TrackState, Transition,
@@ -299,14 +300,17 @@ impl Timeline {
             TrackKind::Video
         };
         let all_off = group.iter().all(|own| own.is_off);
+        let is_alone = group.len() == 1;
         let fits = |own: &&Chosen| {
             own.track.kind == kind
                 && own.is_off == all_off
+                && (is_alone || own.track.state.effects.is_neutral())
                 && self
                     .track(own.track.id)
                     .is_some_and(|track| is_free(track, clip.start, clip.end()))
         };
         let found = group.iter().find(fits).map(|own| &own.track);
+        let keeps_effects = found.is_none() || !is_alone;
         let (id, gain_db) = if let Some(track) = found {
             (track.id, track.state.gain_db)
         } else {
@@ -328,6 +332,11 @@ impl Timeline {
                 hidden: !audio && own.is_off && !all_off,
                 muted: audio && own.is_off && !all_off,
                 gain_db: own.track.state.gain_db - gain_db,
+                effects: if keeps_effects {
+                    own.track.state.effects
+                } else {
+                    SoundEffects::default()
+                },
                 ..TrackState::default()
             };
         }
@@ -422,12 +431,13 @@ impl Timeline {
         clip: ClipId,
     ) -> TrackId {
         let off = wanted.state.muted || wanted.state.hidden;
+        let same_effects = |own: &Track| own.state.effects == wanted.state.effects;
         let fits = |own: &&Track| {
             let same_gain = (own.state.gain_db - wanted.state.gain_db).abs() < SAME_GAIN;
             own.kind == wanted.kind
                 && !own.state.locked
                 && is_off(own, &self.tracks) == off
-                && (off || !is_audio(own) || same_gain)
+                && (off || !is_audio(own) || same_gain && same_effects(own))
                 && pieces
                     .iter()
                     .all(|piece| is_free(own, piece.start, piece.end()))
@@ -469,6 +479,11 @@ impl Holder {
             solo: self.state.solo,
             gain_db: self.state.gain_db + track.state.gain_db,
             locked: false,
+            effects: if track.state.effects.is_neutral() {
+                self.state.effects
+            } else {
+                track.state.effects
+            },
         };
         combined
     }

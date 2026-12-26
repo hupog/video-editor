@@ -2,8 +2,10 @@ mod beats;
 mod clean;
 mod duck;
 mod heard;
+mod levels;
 mod loudness;
 mod output;
+mod rack;
 mod recorder;
 mod resample;
 mod sync;
@@ -13,8 +15,10 @@ pub use beats::{BEAT_RATE, LONGEST_MUSIC, beats};
 pub use clean::VoiceCleaner;
 pub use duck::Ducking;
 pub use heard::{Heard, heard_clips};
+pub use levels::{BlockLevels, LEVEL_WINDOW, Peak, SoundBlock, peaks};
 pub use loudness::{LoudnessMeter, amplify, gain_for};
 pub use output::{AudioOutput, OutputError, SOUND_BLOCK, SoundFeed};
+pub use rack::SoundRack;
 pub use recorder::{RecordError, Recorder, SPEECH_RATE};
 pub use resample::Resampling;
 pub use sync::{SYNC_RATE, SoundPrint, offsets};
@@ -40,7 +44,7 @@ pub fn time_of(frame: usize) -> TimeCode {
     TimeCode::from_ticks(frame.saturating_mul(TICKS_PER_SECOND / i64::from(SAMPLE_RATE)))
 }
 
-fn level(gain_db: f32) -> f32 {
+pub fn level(gain_db: f32) -> f32 {
     10_f32.powf(gain_db / 20.0)
 }
 
@@ -92,6 +96,10 @@ pub fn mix_clip(
 pub fn limit(samples: &mut [[f32; 2]]) {
     for value in samples.iter_mut().flatten() {
         let level = value.abs();
+        if !level.is_finite() {
+            *value = 0.0;
+            continue;
+        }
         if level > KNEE {
             let over = (level - KNEE) / (1.0 - KNEE);
             *value = value.signum() * (KNEE + (1.0 - KNEE) * over / (1.0 + over));
@@ -196,9 +204,9 @@ mod tests {
 
     #[test]
     fn the_limiter_keeps_quiet_sound_and_never_clips() {
-        let mut samples = vec![[0.5, -0.7], [3.0, -50.0]];
+        let mut samples = vec![[0.5, -0.7], [3.0, -50.0], [f32::INFINITY, f32::NAN]];
         limit(&mut samples);
         assert_eq!(samples[0], [0.5, -0.7]);
-        assert!(samples[1].iter().all(|value| value.abs() < 1.0));
+        assert!(samples.iter().flatten().all(|value| value.abs() < 1.0));
     }
 }

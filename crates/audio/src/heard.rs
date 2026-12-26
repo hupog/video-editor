@@ -1,5 +1,5 @@
 use crate::{gain, level, position};
-use domain::{Clip, Content, TimeCode, Timeline, Track, TrackKind};
+use domain::{Clip, Content, Sequence, TimeCode, Timeline, Track, TrackKind};
 use std::ops::Range;
 
 #[derive(Clone, Debug)]
@@ -8,6 +8,7 @@ pub struct Heard<'a> {
     pub clean_voice: bool,
     pub from: Option<TimeCode>,
     pub to: Option<TimeCode>,
+    pub track: usize,
     offset: TimeCode,
     level: f32,
     holders: Vec<(&'a Clip, TimeCode)>,
@@ -50,7 +51,17 @@ impl Heard<'_> {
     }
 }
 
+fn is_heard(track: &Track) -> bool {
+    track.kind == TrackKind::Audio && !track.state.muted
+}
+
+fn has_effects(sequence: Option<&Sequence>) -> bool {
+    let mut tracks = sequence.into_iter().flat_map(Sequence::tracks);
+    tracks.any(|track| is_heard(track) && !track.state.effects.is_neutral())
+}
+
 struct Around<'a> {
+    track: Option<usize>,
     clean_voice: bool,
     from: Option<TimeCode>,
     to: Option<TimeCode>,
@@ -62,6 +73,7 @@ struct Around<'a> {
 impl<'a> Around<'a> {
     const fn everything() -> Self {
         Self {
+            track: None,
             clean_voice: false,
             from: None,
             to: None,
@@ -77,6 +89,7 @@ impl<'a> Around<'a> {
             clean_voice: self.clean_voice || clip.sound.clean_voice,
             from: self.from,
             to: self.to,
+            track: self.track.unwrap_or_default(),
             offset: self.offset,
             level: level * self.level,
             holders: self.holders.clone(),
@@ -89,6 +102,7 @@ impl<'a> Around<'a> {
         let mut holders = self.holders.clone();
         holders.push((clip, start));
         Self {
+            track: self.track,
             clean_voice: self.clean_voice || clip.sound.clean_voice,
             from: Some(self.from.map_or(start, |from| from.max(start))),
             to: Some(self.to.map_or(end, |to| to.min(end))),
@@ -100,24 +114,38 @@ impl<'a> Around<'a> {
 
     fn gather(&self, timeline: &'a Timeline, tracks: &'a [Track], found: &mut Vec<Heard<'a>>) {
         let solo = tracks.iter().any(|track| track.state.solo);
-        let audible = tracks.iter().filter(|track| {
-            track.kind == TrackKind::Audio && !track.state.muted && (!solo || track.state.solo)
-        });
-        for track in audible {
-            let level = level(track.state.gain_db);
+        let audible = tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, track)| is_heard(track) && (!solo || track.state.solo));
+        for (index, track) in audible {
+            let own = Self {
+                track: self.track.or(Some(index)),
+                holders: self.holders.clone(),
+                ..*self
+            };
+            let level = if track.state.effects.is_neutral() {
+                level(track.state.gain_db)
+            } else {
+                1.0
+            };
             for clip in track.clips.iter().filter(|clip| !clip.disabled) {
                 match clip.content {
                     Content::Nested {
                         sequence,
                         source_start,
                         speed,
-                    } if speed.num() == speed.den() && clip.sound.duck_db <= 0.0 => {
+                    } if speed.num() == speed.den()
+                        && clip.sound.duck_db <= 0.0
+                        && clip.sound.effects.is_neutral()
+                        && !has_effects(timeline.sequence(sequence)) =>
+                    {
                         if let Some(sequence) = timeline.sequence(sequence) {
-                            let inner = self.inside(clip, source_start, level);
+                            let inner = own.inside(clip, source_start, level);
                             inner.gather(timeline, sequence.tracks(), found);
                         }
                     }
-                    _ => found.push(self.hold(clip, level)),
+                    _ => found.push(own.hold(clip, level)),
                 }
             }
         }

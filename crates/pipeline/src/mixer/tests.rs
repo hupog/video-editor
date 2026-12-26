@@ -27,6 +27,7 @@ fn heard_from(
         assets,
         unreadable,
         cancel: &cancel,
+        metered: false,
     };
     let mut mixer = Mixer::starting(scene, block);
     let mut heard = Vec::new();
@@ -160,7 +161,7 @@ impl Studio {
         ]);
     }
 
-    fn nest(&mut self, clips: &[ClipId]) -> Clip {
+    pub(crate) fn nest(&mut self, clips: &[ClipId]) -> Clip {
         let sequence = SequenceId::generate();
         self.edit(&[EditCommand::Nest {
             clips: clips.to_vec(),
@@ -193,12 +194,12 @@ fn worst(left: &[[f32; 2]], right: &[[f32; 2]]) -> f32 {
     pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
-fn assert_identical(left: &[[f32; 2]], right: &[[f32; 2]]) {
+pub(crate) fn assert_identical(left: &[[f32; 2]], right: &[[f32; 2]]) {
     let difference = worst(left, right);
     assert!(difference <= 0.0, "differs by {difference}");
 }
 
-fn difference_db(whole: &[[f32; 2]], other: &[[f32; 2]]) -> f64 {
+pub(crate) fn difference_db(whole: &[[f32; 2]], other: &[[f32; 2]]) -> f64 {
     assert_eq!(whole.len(), other.len());
     let energy = |value: f32| f64::from(value).powi(2);
     let pairs = whole.as_flattened().iter().zip(other.as_flattened());
@@ -382,6 +383,7 @@ fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {
         assets: &studio.assets,
         unreadable: Unreadable::Fail,
         cancel: &cancel,
+        metered: false,
     };
     assert!(check_recordings(scene).is_err());
 }

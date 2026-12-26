@@ -2,7 +2,7 @@ use crate::painter::Painter;
 use crate::soundtrack::{SoundRequest, feed_sound};
 use audio::AudioOutput;
 use domain::{
-    Asset, AssetId, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode,
+    Asset, AssetId, Levels, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode,
     Timeline,
 };
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ enum Command {
 #[derive(Default)]
 struct Status {
     state: PlaybackState,
+    levels: Levels,
     frame: Option<SurfaceFrame>,
     sample: Option<Arc<SurfaceSample>>,
 }
@@ -110,6 +111,10 @@ impl PlaybackEngine for Player {
     fn state(&self) -> PlaybackState {
         lock(&self.status).state
     }
+
+    fn levels(&self) -> Levels {
+        lock(&self.status).levels.clone()
+    }
 }
 
 impl VideoSurface for Player {
@@ -153,6 +158,7 @@ struct Engine {
     drawn: Option<TimeCode>,
     sequence: u64,
     watching: bool,
+    overloaded: bool,
     sampled: Option<Instant>,
 }
 
@@ -164,6 +170,10 @@ fn nanos(time: TimeCode) -> i64 {
 fn time(nanos: i64) -> TimeCode {
     let ticks = i128::from(nanos) * i128::from(TICKS_PER_SECOND) / 1_000_000_000;
     TimeCode::from_ticks(i64::try_from(ticks).unwrap_or(i64::MAX))
+}
+
+fn is_overloaded(master: [f32; 2]) -> bool {
+    master.iter().any(|peak| *peak >= 1.0)
 }
 
 impl Engine {
@@ -184,6 +194,7 @@ impl Engine {
             drawn: None,
             sequence: 0,
             watching: false,
+            overloaded: false,
             sampled: None,
         }
     }
@@ -232,6 +243,7 @@ impl Engine {
                     self.output.seek_ns(0);
                 }
                 self.playing = true;
+                self.overloaded = false;
                 self.output.set_playing(true);
             }
             Command::Pause => {
@@ -313,8 +325,17 @@ impl Engine {
         }
     }
 
-    fn report(&self, position: TimeCode) {
-        lock(&self.status).state = PlaybackState {
+    fn report(&mut self, position: TimeCode) {
+        let (tracks, master) = self.output.levels().unwrap_or_default();
+        self.overloaded |= is_overloaded(master);
+        let levels = Levels {
+            tracks,
+            master,
+            overloaded: self.overloaded,
+        };
+        let mut status = lock(&self.status);
+        status.levels = levels;
+        status.state = PlaybackState {
             playing: self.playing,
             position,
         };

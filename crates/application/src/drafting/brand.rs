@@ -16,9 +16,7 @@ struct UseBrandTemplate {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetBrand {
-    #[schemars(
-        description = "True adds the logo, intro and outro of the brand; false removes them."
-    )]
+    #[schemars(description = "False removes them.")]
     shown: bool,
 }
 

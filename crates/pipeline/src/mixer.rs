@@ -1,12 +1,17 @@
 mod recording;
+mod strip;
 
-use audio::{Ducking, Heard, Resampling, SOUND_BLOCK, Tape, frames, heard_clips, limit, mix_clip};
+use audio::{
+    BlockLevels, Ducking, Heard, Resampling, SOUND_BLOCK, SoundBlock, Tape, frames, heard_clips,
+    limit, mix_clip, peaks,
+};
 use domain::{
     Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
 };
 use recording::Recording;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use strip::{Insert, Strip};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unreadable {
@@ -20,6 +25,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) assets: &'a HashMap<AssetId, Asset>,
     pub(crate) unreadable: Unreadable,
     pub(crate) cancel: &'a CancelFlag,
+    pub(crate) metered: bool,
 }
 
 pub(crate) struct Mixer<'a> {
@@ -41,6 +47,14 @@ impl<'a> Mixer<'a> {
             limit(block);
         }
         Ok(block)
+    }
+
+    pub(crate) fn next_measured(&mut self) -> Result<Option<SoundBlock>, MediaError> {
+        let block = self.next_block()?;
+        Ok(block.map(|samples| SoundBlock {
+            samples,
+            levels: std::mem::take(&mut self.layers.levels),
+        }))
     }
 }
 
@@ -66,12 +80,17 @@ pub(crate) fn check_recordings(scene: Scene<'_>) -> Result<(), MediaError> {
 }
 
 struct Layers<'a> {
+    tracks: &'a [Track],
     voices: Vec<Voice<'a>>,
     lowered: Vec<Voice<'a>>,
+    strips: Vec<Strip>,
     ducking: Option<Ducking>,
     ahead: Tape,
     at: usize,
+    wanted: usize,
     length: usize,
+    metered: bool,
+    levels: BlockLevels,
 }
 
 impl<'a> Layers<'a> {
@@ -80,44 +99,81 @@ impl<'a> Layers<'a> {
         tracks: &'a [Track],
         length: TimeCode,
         clean: bool,
-        at: usize,
+        wanted: usize,
     ) -> Self {
+        let inner = Scene {
+            metered: false,
+            ..scene
+        };
         let (lowered, voices): (Vec<_>, Vec<_>) = heard_clips(scene.timeline, tracks)
             .into_iter()
-            .filter_map(|heard| Voice::of(scene, heard, clean))
+            .filter_map(|heard| Voice::of(inner, heard, clean))
             .partition(|voice| voice.heard.clip.sound.duck_db > 0.0);
+        let at = wanted.saturating_sub(strip::settling(tracks)) / SOUND_BLOCK * SOUND_BLOCK;
         let first = if lowered.is_empty() {
             at
         } else {
             at.saturating_sub(Ducking::BEHIND)
         };
+        let heard: HashSet<_> = voices
+            .iter()
+            .chain(&lowered)
+            .map(|voice| voice.heard.track)
+            .collect();
         Self {
+            tracks,
+            strips: Strip::of(tracks, &heard, scene.metered, first),
             ducking: (!lowered.is_empty()).then(|| Ducking::starting(first)),
             voices,
             lowered,
             ahead: Tape::starting(first),
             at,
+            wanted,
             length: frames(length),
+            metered: scene.metered,
+            levels: BlockLevels::default(),
         }
     }
 
     fn next_block(&mut self) -> Result<Option<Vec<[f32; 2]>>, MediaError> {
+        while self.at < self.wanted.min(self.length) {
+            self.mix_block()?;
+        }
         if self.at >= self.length {
             return Ok(None);
         }
+        self.mix_block().map(Some)
+    }
+
+    fn mix_block(&mut self) -> Result<Vec<[f32; 2]>, MediaError> {
         let end = (self.at + SOUND_BLOCK).min(self.length);
         let heard = self.ducking.as_ref().map_or(0, |_| Ducking::AHEAD);
         self.listen((end + heard).min(self.length))?;
         let mut output = self.ahead.get(self.at..end).to_vec();
+        let mut mixing = Mixing::new(&self.strips, output.len());
         for voice in &mut self.lowered {
-            voice.add(self.ducking.as_ref(), self.at, &mut output)?;
+            mixing.add(voice, self.ducking.as_ref(), self.at, &mut output)?;
+        }
+        self.levels.tracks.clear();
+        for (strip, lowered) in self.strips.iter_mut().zip(&mixing.sums) {
+            let samples = strip.take(self.at..end, lowered);
+            if strip.has_effects() {
+                strip::add(&mut output, &samples, 1.0);
+            }
+            if self.metered {
+                let id = self.tracks[strip.track].id;
+                self.levels.tracks.push((id, peaks(&samples)));
+            }
+        }
+        if self.metered {
+            self.levels.master = peaks(&output);
         }
         self.ahead.forget(end);
         if let Some(ducking) = &mut self.ducking {
             ducking.forget(end.saturating_sub(SOUND_BLOCK));
         }
         self.at = end;
-        Ok(Some(output))
+        Ok(output)
     }
 
     fn listen(&mut self, until: usize) -> Result<(), MediaError> {
@@ -125,13 +181,61 @@ impl<'a> Layers<'a> {
             let start = self.ahead.end();
             let end = (start + SOUND_BLOCK).min(until);
             let mut mixed = vec![[0.0; 2]; end - start];
+            let mut mixing = Mixing::new(&self.strips, end - start);
             for voice in &mut self.voices {
-                voice.add(None, start, &mut mixed)?;
+                mixing.add(voice, None, start, &mut mixed)?;
+            }
+            self.ahead.write(signed(start), &mixed);
+            for (strip, sum) in self.strips.iter_mut().zip(&mixing.sums) {
+                strip.sum.write(signed(start), sum);
+                if strip.has_effects() && self.ducking.is_some() {
+                    strip::add(&mut mixed, sum, strip.gain());
+                }
             }
             if let Some(ducking) = &mut self.ducking {
                 ducking.hear(&mixed);
             }
-            self.ahead.write(signed(start), &mixed);
+        }
+        Ok(())
+    }
+}
+
+struct Mixing {
+    places: Vec<(usize, bool)>,
+    sums: Vec<Vec<[f32; 2]>>,
+    own: Vec<[f32; 2]>,
+}
+
+impl Mixing {
+    fn new(strips: &[Strip], length: usize) -> Self {
+        let places = strips.iter();
+        Self {
+            places: places
+                .map(|strip| (strip.track, strip.has_effects()))
+                .collect(),
+            sums: vec![vec![[0.0; 2]; length]; strips.len()],
+            own: Vec::new(),
+        }
+    }
+
+    fn add(
+        &mut self,
+        voice: &mut Voice<'_>,
+        ducking: Option<&Ducking>,
+        at: usize,
+        output: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let mut places = self.places.iter();
+        let Some(index) = places.position(|(track, _)| *track == voice.heard.track) else {
+            return voice.add(ducking, at, output).map(drop);
+        };
+        self.own.clear();
+        self.own.resize(output.len(), [0.0; 2]);
+        if voice.add(ducking, at, &mut self.own)? {
+            strip::add(&mut self.sums[index], &self.own, 1.0);
+            if !self.places[index].1 {
+                strip::add(output, &self.own, 1.0);
+            }
         }
         Ok(())
     }
@@ -145,6 +249,7 @@ struct Voice<'a> {
     heard: Heard<'a>,
     resampling: Resampling,
     source: Source<'a>,
+    insert: Option<Insert>,
 }
 
 enum Source<'a> {
@@ -173,6 +278,7 @@ impl<'a> Voice<'a> {
         };
         Some(Self {
             resampling: Resampling::new(length, frames(heard.clip.duration)),
+            insert: Insert::of(&heard.clip.sound.effects),
             heard,
             source,
         })
@@ -183,12 +289,13 @@ impl<'a> Voice<'a> {
         ducking: Option<&Ducking>,
         at: usize,
         output: &mut [[f32; 2]],
-    ) -> Result<(), MediaError> {
+    ) -> Result<bool, MediaError> {
         let window = at..at + output.len();
-        let length = self.resampling.length();
+        let tail = self.insert.as_ref().map_or(0, |insert| insert.tail);
+        let length = self.resampling.length() + tail;
         let Some(all) = self.heard.frames_in(&window, length) else {
             self.source.close();
-            return Ok(());
+            return Ok(false);
         };
         let step = self.resampling.within(SOUND_BLOCK);
         for start in all.clone().step_by(step) {
@@ -196,12 +303,46 @@ impl<'a> Voice<'a> {
             let samples = self.samples(frames.clone())?;
             mix_clip(&self.heard, frames, &samples, ducking, at, output);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn samples(&mut self, frames: Range<usize>) -> Result<Vec<[f32; 2]>, MediaError> {
-        let source = self.source.read(self.resampling.needed(&frames))?;
-        Ok(self.resampling.apply(frames, source))
+        let Some(mut insert) = self.insert.take() else {
+            return self.untouched(frames);
+        };
+        let step = self.resampling.within(SOUND_BLOCK);
+        let mut from = insert.start(frames.start);
+        let mut heard = Vec::new();
+        while from < frames.end {
+            let limit = if from < frames.start {
+                frames.start
+            } else {
+                frames.end
+            };
+            let part = from..(from + step).min(limit);
+            let mut samples = self.untouched(part.clone())?;
+            insert.process(&part, &mut samples);
+            if part.start >= frames.start {
+                heard.append(&mut samples);
+            }
+            from = part.end;
+        }
+        self.insert = Some(insert);
+        Ok(heard)
+    }
+
+    fn untouched(&mut self, frames: Range<usize>) -> Result<Vec<[f32; 2]>, MediaError> {
+        let length = self.resampling.length();
+        let wanted = frames.len();
+        let known = frames.start.min(length)..frames.end.min(length);
+        if known.is_empty() {
+            self.source.close();
+            return Ok(vec![[0.0; 2]; wanted]);
+        }
+        let source = self.source.read(self.resampling.needed(&known))?;
+        let mut samples = self.resampling.apply(known, source);
+        samples.resize(wanted, [0.0; 2]);
+        Ok(samples)
     }
 }
 
@@ -253,7 +394,7 @@ impl<'a> Nested<'a> {
         });
         tape.forget(range.start);
         while tape.end() < range.end {
-            let at = layers.at;
+            let at = layers.at.max(layers.wanted);
             match layers.next_block()? {
                 Some(block) => tape.write(signed(at), &block),
                 None => tape.silence(range.end),
@@ -271,3 +412,6 @@ pub(crate) mod tests;
 
 #[cfg(test)]
 mod whole;
+
+#[cfg(test)]
+mod worked;

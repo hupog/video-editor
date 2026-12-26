@@ -3,6 +3,7 @@ use crate::brand::{BrandFile, BrandFileKind, BrandPart};
 use crate::effects::{BlendMode, Effect, is_valid_stack};
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
+use crate::sound::SoundEffects;
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,8 @@ pub struct TrackState {
     pub solo: bool,
     pub hidden: bool,
     pub gain_db: f32,
+    #[serde(skip_serializing_if = "SoundEffects::is_neutral")]
+    pub effects: SoundEffects,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -221,6 +224,8 @@ pub struct Sound {
     pub duck_db: f32,
     #[serde(default)]
     pub clean_voice: bool,
+    #[serde(default, skip_serializing_if = "SoundEffects::is_neutral")]
+    pub effects: SoundEffects,
 }
 
 impl Default for Sound {
@@ -231,6 +236,7 @@ impl Default for Sound {
             fade_out: TimeCode::ZERO,
             duck_db: 0.0,
             clean_voice: false,
+            effects: SoundEffects::default(),
         }
     }
 }
@@ -520,6 +526,7 @@ impl Clip {
                 .is_none_or(|lut| (0.0..=1.0).contains(&lut.strength))
             && self.mask.as_ref().is_none_or(Mask::is_valid)
             && (0.0..=MAX_DUCK_DB).contains(&self.sound.duck_db)
+            && self.sound.effects.is_valid()
             && !self.sound.fade_in.is_negative()
             && !self.sound.fade_out.is_negative()
             && self.transition_in.is_none_or(|transition| {
@@ -633,6 +640,8 @@ pub enum Violation {
     InvalidValue(ClipId),
     #[error("the volume of track {0} has an invalid value")]
     InvalidTrackGain(TrackId),
+    #[error("the sound effects of track {0} have an invalid value")]
+    InvalidTrackEffects(TrackId),
     #[error("identifier {0} is used more than once")]
     Duplicate(uuid::Uuid),
     #[error("the canvas must have an even, non-zero size of at most 8192 pixels")]
@@ -869,6 +878,9 @@ fn validate_tracks(tracks: &[Track]) -> Result<(), Violation> {
         }
         if !track.state.gain_db.is_finite() {
             return Err(Violation::InvalidTrackGain(track.id));
+        }
+        if !track.state.effects.is_valid() {
+            return Err(Violation::InvalidTrackEffects(track.id));
         }
         for clip in &track.clips {
             if !seen.insert(*clip.id.as_uuid()) {

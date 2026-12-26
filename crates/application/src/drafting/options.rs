@@ -1,5 +1,5 @@
 use super::effects::{Movement, Pace};
-use super::{Drafting, parse, spec};
+use super::{Drafting, parse, sound, spec};
 use crate::effects::curve;
 use crate::manual::{self, Transcripts};
 use contracts::{
@@ -40,7 +40,7 @@ pub(crate) struct Followed {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Property {
+pub(super) enum Property {
     PositionX,
     PositionY,
     Scale,
@@ -66,6 +66,12 @@ enum Property {
     MidtoneTint,
     HighlightTint,
     Curve,
+    Pan,
+    Equalizer,
+    Compressor,
+    NoiseGate,
+    DeEsser,
+    Reverb,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -73,7 +79,7 @@ enum Property {
 pub(super) struct AdjustClips {
     refs: Vec<String>,
     #[serde(default)]
-    changes: Vec<Change>,
+    pub(super) changes: Vec<Change>,
     #[schemars(description = "Between two moments; smooth if omitted.")]
     #[serde(default)]
     curve: Option<Pace>,
@@ -90,23 +96,23 @@ pub(super) struct AdjustClips {
 }
 
 impl AdjustClips {
+    pub(super) const fn has_only_changes(&self) -> bool {
+        self.blend.is_none() && self.movement.is_none() && self.saved_effects.is_none()
+    }
+
     const fn is_empty(&self) -> bool {
-        self.refs.is_empty()
-            || self.changes.is_empty()
-                && self.blend.is_none()
-                && self.movement.is_none()
-                && self.saved_effects.is_none()
+        self.refs.is_empty() || self.changes.is_empty() && self.has_only_changes()
     }
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct Change {
-    property: Property,
+pub(super) struct Change {
+    pub(super) property: Property,
     #[schemars(
         description = "One number; red, green and blue for a tint; five from dark to light for curve."
     )]
-    value: Vec<f32>,
+    pub(super) value: Vec<f32>,
     #[schemars(
         description = "Only to animate position, scale, rotation or opacity: time from the start of the clip. Send one change per moment."
     )]
@@ -202,7 +208,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     [
         spec::<AdjustClips>(
             "adjust_clips",
-            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation.",
+            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation. Sound effects also work on audio tracks (t1) and stop with an empty value: pan -100..100; equalizer low cut Hz, high cut Hz, then Hz, dB and sharpness of up to 3 bands (phone: 300, 3400; clear voice: 90, 20000, 250, -3, 1, 3000, 3, 0.9); compressor threshold dB, ratio, makeup dB (-20, 3, 4); noise_gate dB (-45); de_esser dB (8); reverb percent, seconds (20, 1.2).",
         ),
         spec::<SetMask>(
             "set_mask",
@@ -223,7 +229,7 @@ fn told(error: ServiceError) -> String {
     }
 }
 
-fn checked(value: f32, range: &RangeInclusive<f32>) -> Result<f32, String> {
+pub(super) fn checked(value: f32, range: &RangeInclusive<f32>) -> Result<f32, String> {
     if range.contains(&value) {
         Ok(value)
     } else {
@@ -243,7 +249,7 @@ fn many<const N: usize>(values: &[f32], limit: f32) -> Result<[f32; N], String> 
     Ok(values.map(|value| value / 100.0))
 }
 
-fn one(values: &[f32], range: RangeInclusive<f32>) -> Result<f32, String> {
+pub(super) fn one(values: &[f32], range: RangeInclusive<f32>) -> Result<f32, String> {
     match values {
         [value] => checked(*value, &range),
         _ => Err("send one number".into()),
@@ -266,6 +272,18 @@ impl Property {
         matches!(
             self,
             Self::VolumeDb | Self::SoundFadeInMs | Self::SoundFadeOutMs | Self::LowerUnderSpeechDb
+        ) || self.is_sound_effect()
+    }
+
+    const fn is_sound_effect(self) -> bool {
+        matches!(
+            self,
+            Self::Pan
+                | Self::Equalizer
+                | Self::Compressor
+                | Self::NoiseGate
+                | Self::DeEsser
+                | Self::Reverb
         )
     }
 
@@ -424,6 +442,7 @@ impl Drafting {
                     let _ = write!(text, " ({name})");
                 }
             }
+            sound::describe(&mut text, &state.effects);
             text.push(';');
         }
         text.push('\n');
@@ -454,6 +473,7 @@ impl Drafting {
                 clip.end().as_millis()
             );
             text.push_str(&Self::describe_look(clip));
+            text.push_str(&sound::describe_clip(clip));
         }
         text
     }
@@ -473,6 +493,11 @@ impl Drafting {
             return Err("send refs and changes".into());
         }
         for name in &request.refs {
+            if let Some(track) = self.numbered_track(name).map(|track| track.id) {
+                self.adjust_track(track, request)
+                    .map_err(|error| format!("{name}: {error}"))?;
+                continue;
+            }
             for change in &request.changes {
                 let clip = self.target(name)?;
                 self.adjust(&clip, change, request.curve)
@@ -773,11 +798,8 @@ impl Drafting {
     }
 
     fn set_track(&mut self, request: &SetTrack) -> Result<(), String> {
-        let track = request
-            .track
-            .strip_prefix('t')
-            .and_then(|number| number.parse::<usize>().ok())
-            .and_then(|number| self.timeline.tracks().get(number.checked_sub(1)?))
+        let track = self
+            .numbered_track(&request.track)
             .ok_or_else(|| format!("unknown track {}", request.track))?;
         if request.remove {
             if track.id == self.main {
@@ -796,6 +818,7 @@ impl Drafting {
             solo: request.solo.unwrap_or(old.solo),
             hidden: request.hidden.unwrap_or(old.hidden),
             gain_db,
+            effects: old.effects,
         };
         self.edit(vec![EditCommand::SetTrackState {
             id: track.id,
@@ -815,7 +838,8 @@ fn heard(clip: &Clip, property: Property, value: &[f32]) -> Result<EditCommand, 
         Property::VolumeDb => sound.gain_db = Animated::Fixed(one(value, -40.0..=12.0)?),
         Property::SoundFadeInMs => sound.fade_in = millis()?,
         Property::SoundFadeOutMs => sound.fade_out = millis()?,
-        _ => sound.duck_db = one(value, 0.0..=30.0)?,
+        Property::LowerUnderSpeechDb => sound.duck_db = one(value, 0.0..=30.0)?,
+        _ => sound::shaped(&mut sound.effects, property, value)?,
     }
     Ok(EditCommand::SetSound {
         clip: clip.id,

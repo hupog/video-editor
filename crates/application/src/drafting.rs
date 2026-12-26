@@ -3,6 +3,7 @@ mod effects;
 mod nesting;
 pub(crate) mod options;
 mod rhythm;
+mod sound;
 
 use crate::branding::is_logo_track;
 use crate::captions;
@@ -64,7 +65,7 @@ struct TrimClip {
 struct MoveClip {
     r#ref: String,
     #[schemars(
-        description = "The clip that will come right after it: the first clip of the order to become the first one. Use an empty string to move to the end."
+        description = "The clip that will come right after it, or an empty string to move to the end."
     )]
     before_ref: String,
 }
@@ -105,14 +106,10 @@ struct SetCaptionStyle {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetTextDesign {
-    #[schemars(
-        description = "Color of titles and captions as #RRGGBB or the name of a brand color. Omit to keep it."
-    )]
+    #[schemars(description = "As #RRGGBB or the name of a brand color. Omit to keep it.")]
     #[serde(default)]
     text_color: Option<String>,
-    #[schemars(
-        description = "Color of the spoken word in karaoke captions as #RRGGBB or the name of a brand color."
-    )]
+    #[schemars(description = "The same, for the spoken word in karaoke captions.")]
     #[serde(default)]
     highlight_color: Option<String>,
     #[schemars(description = "100 is the normal size. From 40 to 250.")]
@@ -143,7 +140,7 @@ struct SetSound {
     #[schemars(description = "0 keeps the recorded volume. From -40 to 12.")]
     #[serde(default)]
     volume_db: Option<i8>,
-    #[schemars(description = "True removes background noise from the voice.")]
+    #[schemars(description = "Removes background noise.")]
     #[serde(default)]
     clean_voice: Option<bool>,
 }
@@ -153,7 +150,7 @@ struct SetSound {
 struct NewCaption {
     #[schemars(description = "The caption to change, such as s1.")]
     r#ref: String,
-    #[schemars(description = "Its new text. Use an empty string to hide the caption.")]
+    #[schemars(description = "Empty to hide the caption.")]
     text: String,
 }
 
@@ -231,11 +228,22 @@ fn is_nothing(value: &Value) -> bool {
     }
 }
 
+fn is_only_storage(maximum: &Value) -> bool {
+    let largest = [u64::from(u16::MAX), i8::MAX.unsigned_abs().into()];
+    maximum
+        .as_u64()
+        .is_some_and(|value| largest.contains(&value))
+}
+
 fn shorten(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
             if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
+            }
+            if fields.get("maximum").is_some_and(is_only_storage) {
+                fields.remove("maximum");
+                fields.remove("minimum");
             }
             if fields.get("default").is_some_and(is_nothing) {
                 fields.remove("default");
@@ -335,7 +343,7 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<CloseNested>(
             "close_nested",
-            "Goes back from the open nested clip to the edit that contains it, with the refs that this one returns.",
+            "Goes back to the edit that contains the open nested clip and returns its refs.",
         ),
     ]
 }
@@ -538,6 +546,7 @@ impl Drafting {
             else {
                 text.push_str(&self.describe_nested(clip));
                 text.push_str(&Self::describe_look(clip));
+                text.push_str(&self.describe_sound(clip));
                 continue;
             };
             let asset = self
@@ -555,6 +564,7 @@ impl Drafting {
                 self.spoken(clip)
             );
             text.push_str(&Self::describe_look(clip));
+            text.push_str(&self.describe_sound(clip));
             for id in self.titles_over(clip) {
                 if let Some((_, title)) = self.timeline.clip(id)
                     && let Content::Title { title } = &title.content

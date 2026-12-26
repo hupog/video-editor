@@ -16,6 +16,7 @@ mod ports;
 mod project;
 mod publishing;
 mod rhythm;
+mod sound;
 mod support;
 mod time;
 mod timeline;
@@ -45,7 +46,7 @@ pub use media::{
 };
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, FontReader, LightCopies,
+    Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, FontReader, Levels, LightCopies,
     MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState,
     ProjectRepository, SettingsRepository, SoundMatcher, StorageError, Thumbnail, ToolCall,
     ToolResult, ToolSpec, Usage, VideoExporter,
@@ -56,6 +57,7 @@ pub use project::{
 };
 pub use publishing::{Platform, Post, PostLanguage, Rating, Ratings};
 pub use rhythm::{beats_in, music, tempo};
+pub use sound::{BANDS, Band, Compressor, DeEsser, Equalizer, Gate, Reverb, SoundEffects};
 pub use support::{
     AiCall, AiCallLog, AiOutcome, AiPurpose, Graphics, LogLine, Machine, OwnFiles, SettingsFacts,
     SpaceUse, StoredFile, UNFINISHED_PREFIX, UNFINISHED_SUFFIX,

@@ -67,6 +67,12 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         }
         "sound.duck" => volume.duck_db != quiet.duck_db,
         "sound.clean-voice" => volume.clean_voice,
+        "sound.equalizer" => volume.effects.equalizer.is_some(),
+        "sound.compressor" => volume.effects.compressor.is_some(),
+        "sound.noise-gate" => volume.effects.gate.is_some(),
+        "sound.de-esser" => volume.effects.de_esser.is_some(),
+        "sound.reverb" => volume.effects.reverb.is_some(),
+        "sound.pan" => volume.effects.pan_percent != 0.0,
         "title.text" => matches!(clip.kind, ClipKind::Title { .. } | ClipKind::Caption { .. }),
         "title.caption-style" => {
             matches!(&clip.kind, ClipKind::Caption { style, .. } if *style != CaptionLook::Block)
@@ -137,6 +143,7 @@ mod tests {
         });
         clip.speed_percent = 50.0;
         clip.volume.duck_db = 6.0;
+        clip.volume.effects.pan_percent = -20.0;
         clip.blend = BlendDto::Screen;
         clip.effects.push(EffectDto {
             id: Uuid::nil(),
@@ -155,7 +162,8 @@ mod tests {
                 "sound.duck",
                 "effect.blend",
                 "effect.glow",
-                "transition.dissolve"
+                "transition.dissolve",
+                "sound.pan"
             ]
         );
     }

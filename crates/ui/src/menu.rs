@@ -36,6 +36,7 @@ pub(crate) enum Choice {
     CutOnBeat,
     FindPauses,
     Export,
+    TrackEffects(Uuid),
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -211,6 +212,7 @@ impl Context<'_> {
                         "track.mute" => track.muted,
                         "track.solo" => track.solo,
                         "track.hide" => track.hidden,
+                        "track.sound-effects" => !track.effects.is_untouched(),
                         _ => false,
                     })
             }
@@ -715,6 +717,15 @@ impl Context<'_> {
         entries
     }
 
+    fn track_effects(&self, track: &TrackDto) -> Entry {
+        let label = self.language.pick(
+            "Efectos de sonido de la pista…",
+            "Sound effects of the track…",
+        );
+        let choice = Choice::TrackEffects(track.id);
+        item_if(!track.clips.is_empty(), label, "", choice).of("track.sound-effects")
+    }
+
     fn header(&self, track: &TrackDto) -> Vec<Entry> {
         let pick = |spanish, english| self.language.pick(spanish, english);
         let toggle = |label, switch| {
@@ -751,6 +762,7 @@ impl Context<'_> {
                 },
                 Switch::Solo,
             ));
+            entries.push(self.track_effects(track));
         } else {
             entries.push(toggle(
                 if track.hidden {

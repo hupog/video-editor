@@ -5,6 +5,7 @@ mod messages;
 mod options;
 mod publishing;
 mod rhythm;
+mod sound;
 mod support;
 mod web;
 
@@ -24,6 +25,7 @@ use futures_util::StreamExt;
 pub use options::OptionAction;
 pub use publishing::{Opinion, Platform, PostAction, PostLanguage};
 pub use rhythm::{Only, RhythmAction};
+pub use sound::{SoundAction, Sounding};
 use std::io::Write;
 use std::time::Instant;
 pub use support::SpaceAction;
@@ -363,6 +365,11 @@ pub enum Command {
         #[command(subcommand)]
         action: EffectAction,
     },
+    #[command(about = "Cambia los efectos de sonido de un clip o de una pista de audio")]
+    Sound {
+        #[command(subcommand)]
+        action: SoundAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -476,6 +483,7 @@ pub async fn run<S: Services>(
         Command::Rhythm { action } => rhythm::run(services, action, out).await?,
         Command::Brand { action } => brand::run(services, action, out).await?,
         Command::Effects { action } => effects::run(services, action, out).await?,
+        Command::Sound { action } => sound::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,
