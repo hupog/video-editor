@@ -358,6 +358,9 @@ impl Drafting {
         if clip.blend != BlendMode::Normal {
             let _ = writeln!(text, "  blend mode: {:?}", clip.blend);
         }
+        if let Some(steady) = clip.steady {
+            let _ = writeln!(text, "  stabilise: {:.0}", steady.strength * 100.0);
+        }
         if let Some(transition) = clip.transition_in {
             let millis = transition.duration.as_millis();
             let _ = writeln!(text, "  transition in: {:?}, {millis} ms", transition.kind);

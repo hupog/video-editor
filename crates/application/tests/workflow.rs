@@ -22,6 +22,8 @@ mod publishing;
 mod rhythm;
 #[path = "workflow/sound.rs"]
 mod sound;
+#[path = "workflow/steady.rs"]
+mod steady;
 #[path = "workflow/support.rs"]
 mod support;
 #[path = "workflow/titles.rs"]
@@ -415,6 +417,7 @@ fn ports(
         machine: Arc::new(support::FakeMachine),
         fonts: Arc::new(FakeMedia),
         brand_folder: folder.path().join("brand"),
+        camera: Arc::new(steady::ShakyCamera::default()),
     }
 }
 

@@ -13,6 +13,7 @@ use crate::montage;
 use crate::moves;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
+use crate::steadying;
 use contracts::{
     ClipEdge, ColorDto, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode, Result,
     ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
@@ -172,6 +173,7 @@ fn own_commands(
         | TimelineCommandDto::ChangeEffects { .. }
         | TimelineCommandDto::ChangeColor { .. }
         | TimelineCommandDto::SetBlend { .. }
+        | TimelineCommandDto::SetSteadiness { .. }
         | TimelineCommandDto::ApplyMove { .. }) => {
             return picture(request, timeline, assets);
         }
@@ -225,7 +227,7 @@ fn picture(
             masking::changed(find(timeline, clip)?.1, mask)
         }
         TimelineCommandDto::HoldMask { clip, at_ticks } => {
-            masking::held(find(timeline, clip)?.1, time(at_ticks))?
+            masking::held(timeline, clip, time(at_ticks))?
         }
         TimelineCommandDto::ChangeEffects { clip, change } => {
             return effects::changed(find(timeline, clip)?.1, change);
@@ -242,6 +244,10 @@ fn picture(
             let (_, found) = find(timeline, clip)?;
             moves::applied(timeline, found, assets, style, time(at_ticks))
         }
+        TimelineCommandDto::SetSteadiness {
+            clip,
+            strength_percent,
+        } => steadying::changed(timeline, clip, strength_percent)?,
         _ => return Err(edit(&EditError::NotApplicable)),
     };
     Ok(vec![single])
@@ -902,6 +908,7 @@ pub(crate) fn framed_on_face(
         .collect();
     let sources: Vec<_> = times.iter().filter_map(|at| found.source_at(*at)).collect();
     let faces = finder.faces(asset, &sources, cancel).map_err(media)?;
+    let faces = steadying::faces_shown(timeline, found, &sources, faces);
     let canvas = (timeline.canvas().width, timeline.canvas().height);
     let scale = found.transform.scale.sample(TimeCode::ZERO);
     let shown = Shown::covering(upright(asset), canvas, scale);

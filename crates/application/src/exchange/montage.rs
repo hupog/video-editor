@@ -80,6 +80,7 @@ fn moves_or_differs(clip: &Clip) -> bool {
         || !clip.effects.is_empty()
         || !clip.graphic.is_plain()
         || clip.blend != BlendMode::Normal
+        || clip.steady.is_some()
 }
 
 fn gain(clip: &Clip, losses: &mut Losses) -> f32 {

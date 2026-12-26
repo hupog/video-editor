@@ -8,6 +8,7 @@ mod following;
 mod montage;
 mod posts;
 mod rhythm;
+mod steadied;
 mod subtitles;
 mod support;
 mod toolbox;
@@ -25,6 +26,7 @@ use crate::masking;
 use crate::multicam;
 use crate::recorded::Recorded;
 use crate::rhythm::Beats;
+use crate::steadying;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -37,12 +39,12 @@ use contracts::{
 };
 use domain::{
     AiCallLog, AiChoices, AiConnections, AiProvider, AiPurpose, Asset, AssetCatalog, AssetId,
-    Brief, CancelFlag, Canvas, ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError,
-    Encoding, Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, Habit, History,
-    HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe,
-    ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline,
-    Transform, VideoExporter, WebLibrary,
+    Brief, CameraMeter, CancelFlag, Canvas, ClipId, Cube, Dictation, DraftRecord, EditCommand,
+    EditError, Encoding, Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, Habit,
+    History, HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview,
+    MediaProbe, ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project,
+    ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode,
+    Timeline, Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -80,6 +82,7 @@ pub struct Ports {
     pub machine: Arc<dyn Machine>,
     pub fonts: Arc<dyn FontReader>,
     pub brand_folder: PathBuf,
+    pub camera: Arc<dyn CameraMeter>,
 }
 
 pub(crate) struct Events {
@@ -627,7 +630,9 @@ impl Shared {
             |value| job.progress(value),
         )
         .await?;
-        let mut extra = self.frame_faces(id, &drafting, &job.cancel).await?;
+        let steadied = self.steady_asked(id, &drafting, &job.cancel).await?;
+        let mut extra = steadied.commands.clone();
+        extra.extend(self.frame_faces(id, &drafting, &extra, &job.cancel).await?);
         let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         let request = brief.text.to_lowercase();
         let wants_captions = ["subt", "caption"]
@@ -647,7 +652,7 @@ impl Shared {
         let brand = self.brand_after(id, &drafting, &commands, Some(branded));
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = with_note(&followed.told(summary), note);
+        let summary = with_note(&followed.told(steadied.told(summary)), note);
         let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         self.ports
             .settings
@@ -689,8 +694,12 @@ impl Shared {
             |value| job.progress(value),
         )
         .await?;
-        let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
-        let framing = EditCommand::inside(scope, framing);
+        let steadied = self.steady_asked(id, &drafting, &job.cancel).await?;
+        let faces = self
+            .frame_faces(id, &drafting, &steadied.commands, &job.cancel)
+            .await?;
+        let mut framing = steadied.commands.clone();
+        framing.extend(EditCommand::inside(scope, faces));
         let followed = self
             .follow_asked(id, &drafting, framing, &job.cancel)
             .await?;
@@ -700,7 +709,7 @@ impl Shared {
         let brand = self.brand_after(id, &drafting, &commands, drafting.brand_choice());
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = with_note(&followed.told(summary), note);
+        let summary = with_note(&followed.told(steadied.told(summary)), note);
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -749,6 +758,7 @@ impl Shared {
         &self,
         id: ProjectId,
         drafting: &Drafting,
+        steadied: &[EditCommand],
         cancel: &CancelFlag,
     ) -> Result<Vec<EditCommand>> {
         let scope = drafting.scope();
@@ -760,8 +770,12 @@ impl Shared {
             Some(known) => known,
             None => self.with_history(id, |history| Ok(view(history, scope)))?,
         };
-        let after = drafting.timeline().clone();
         let (assets, finder) = (self.assets(id)?, Arc::clone(&self.ports.faces));
+        let whole = domain::apply(&drafting.seen_from(None), steadied, &catalog(&assets))
+            .map_err(|error| mapping::edit(&error))?;
+        let after = scope
+            .and_then(|sequence| whole.opened(sequence))
+            .unwrap_or(whole);
         let cancel = cancel.clone();
         blocking(move || {
             manual::frame_new_clips(&before, &after, &assets, finder.as_ref(), &cancel)
@@ -1336,6 +1350,16 @@ impl TimelineService for Core {
         let (shared, id) = (Arc::clone(&self.shared), ProjectId::from_uuid(project));
         let work = move |job| blocking(move || shared.create_multicam(id, &recordings, &job));
         Ok(self.jobs.spawn(JobKind::Multicam, Lane::Network, work))
+    }
+
+    async fn stabilise(&self, project: Uuid, clip: Uuid, strength_percent: f32) -> Result<JobId> {
+        let strength = steadying::strength(strength_percent)?;
+        let (id, clip) = (ProjectId::from_uuid(project), ClipId::from_uuid(clip));
+        let (_, timeline) = self.shared.around(id, clip)?;
+        steadying::filmed(&timeline, clip, &self.shared.assets(id)?)?;
+        let shared = Arc::clone(&self.shared);
+        let work = move |job| blocking(move || shared.stabilise(id, clip, strength, &job));
+        Ok(self.jobs.spawn(JobKind::Stabilisation, Lane::Network, work))
     }
 
     async fn mask_face(&self, project: Uuid, clip: Uuid) -> Result<Arc<TimelineDto>> {

@@ -17,6 +17,7 @@ mod posts;
 mod rhythm;
 mod services;
 mod sound;
+mod steady;
 mod subtitles;
 mod support;
 mod voice;
@@ -69,6 +70,7 @@ pub use sound::{
     BandDto, CompressorDto, DeEsserDto, EqualizerDto, EqualizerPresetDto, GateDto, LevelsDto,
     ReverbDto, SoundEffectDto, SoundEffectsDto, SoundValueDto,
 };
+pub use steady::SteadyDto;
 pub use subtitles::{ImportedSubtitlesDto, SubtitleFormatDto, SubtitleOutputDto, SubtitleService};
 pub use support::{
     AiCallDto, AiOutcomeDto, AiPurposeDto, CleanupDto, GraphicsDto, SpaceDto, SupportService,

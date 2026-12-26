@@ -111,6 +111,7 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         "speed.backwards" => clip.details.backward,
         "speed.ramp" => !clip.details.ramp.is_empty(),
         "speed.keep-pitch" => clip.details.keep_pitch,
+        "effect.stabilise" => clip.details.steady.is_some(),
         "effect.curve" => clip.keyframes.iter().any(|key| key.curve.is_shaped()),
         _ => {
             let effects = &clip.effects;

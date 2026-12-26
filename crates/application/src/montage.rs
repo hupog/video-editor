@@ -1,6 +1,7 @@
 use crate::effects::{curve, easing, renewed, stacked};
 use crate::manual::{Copied, Transcripts, captions_under, find, main_track};
 use crate::mapping::{edit, invalid};
+use crate::steadying;
 use contracts::{AttributeGroup, ClipDetailsDto, MontageDto, RatePointDto, Result, TintDto};
 use domain::{
     Asset, AssetFacts, AssetId, Clip, ClipId, ColorStep, ColorStepId, Content, Direction,
@@ -60,7 +61,7 @@ fn path(clip: &Clip) -> Vec<(i64, i64)> {
         .collect()
 }
 
-pub(crate) fn details(clip: &Clip) -> ClipDetailsDto {
+pub(crate) fn details(timeline: &Timeline, clip: &Clip) -> ClipDetailsDto {
     ClipDetailsDto {
         backward: clip.pace.direction == Direction::Backward,
         still: clip.pace.direction == Direction::Still,
@@ -78,6 +79,7 @@ pub(crate) fn details(clip: &Clip) -> ClipDetailsDto {
         group: clip.group.map(|group| *group.as_uuid()),
         name: clip.name.clone(),
         tint: clip.tint.map(tint_to),
+        steady: steadying::seen(timeline, clip),
     }
 }
 
@@ -383,7 +385,10 @@ const fn applies(group: AttributeGroup, kind: TrackKind) -> bool {
         AttributeGroup::Picture | AttributeGroup::Transition | AttributeGroup::Design => {
             matches!(kind, TrackKind::Video | TrackKind::Caption)
         }
-        AttributeGroup::Color | AttributeGroup::Mask | AttributeGroup::Effects => {
+        AttributeGroup::Color
+        | AttributeGroup::Mask
+        | AttributeGroup::Effects
+        | AttributeGroup::Steady => {
             matches!(kind, TrackKind::Video)
         }
         AttributeGroup::Sound => matches!(kind, TrackKind::Audio),
@@ -419,6 +424,18 @@ fn designed(from: &Clip, to: &Clip) -> Vec<EditCommand> {
             exit: from.graphic.exit,
             ..to.graphic.clone()
         },
+    }]
+}
+
+fn steadied(from: &Clip, to: &Clip) -> Vec<EditCommand> {
+    let is_same = from.steady.map(|own| own.strength) == to.steady.map(|own| own.strength);
+    if is_same || !matches!(to.content, Content::Asset { .. }) {
+        return Vec::new();
+    }
+    vec![EditCommand::Stabilise {
+        clip: to.id,
+        strength: from.steady.map(|own| own.strength),
+        path: None,
     }]
 }
 
@@ -469,6 +486,7 @@ fn copied(from: &Clip, to: &Clip, group: AttributeGroup) -> Vec<EditCommand> {
             commands
         }
         AttributeGroup::Speed => Vec::new(),
+        AttributeGroup::Steady => steadied(from, to),
     }
 }
 

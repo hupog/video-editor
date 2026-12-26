@@ -12,8 +12,8 @@ use domain::{PlaybackEngine, StorageError};
 use machine::LocalMachine;
 use media_io::Probe;
 use pipeline::{
-    GpuExporter, KitFontReader, LocalAnalyzer, LocalDictation, LocalFaces, LocalSounds, Player,
-    Preview,
+    GpuExporter, KitFontReader, LocalAnalyzer, LocalCamera, LocalDictation, LocalFaces,
+    LocalSounds, Player, Preview,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -64,6 +64,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         preview: Arc::new(Preview::default()),
         faces: Arc::new(LocalFaces::default()),
         sounds: Arc::new(LocalSounds),
+        camera: Arc::new(LocalCamera),
         player,
         light_copies: files.light_copies_folder(),
         web: Arc::new(Library::new(WEB_AGENT)),

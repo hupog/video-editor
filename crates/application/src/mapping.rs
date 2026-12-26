@@ -20,7 +20,7 @@ use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
     EXPORTS_TO_LEARN, EditError, EditorialProfile, Habit, History, KeyScreen, Marker, MaskShape,
     MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError, StyleId,
-    TextStyle, TimeCode, TimeRange, Track, TrackKind, VoiceScript,
+    TextStyle, TimeCode, TimeRange, Timeline, Track, TrackKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -294,7 +294,7 @@ fn kind(content: &Content) -> ClipKind {
     }
 }
 
-fn clip(clip: &Clip) -> ClipDto {
+fn clip(timeline: &Timeline, clip: &Clip) -> ClipDto {
     ClipDto {
         id: *clip.id.as_uuid(),
         start_ticks: clip.start.ticks(),
@@ -351,14 +351,14 @@ fn clip(clip: &Clip) -> ClipDto {
         keyframes: keyframes(clip),
         effects: effects::effects(clip),
         blend: effects::blend(clip.blend),
-        details: montage::details(clip),
+        details: montage::details(timeline, clip),
         color_steps: colors::steps(clip),
         camera: colors::camera(clip.camera),
         graphic: graphics::graphic(&clip.graphic),
     }
 }
 
-fn track(track: &Track) -> TrackDto {
+fn track(timeline: &Timeline, track: &Track) -> TrackDto {
     TrackDto {
         id: *track.id.as_uuid(),
         kind: match track.kind {
@@ -373,7 +373,7 @@ fn track(track: &Track) -> TrackDto {
         hidden: track.state.hidden,
         gain_db: track.state.gain_db,
         effects: sound::effects(&track.state.effects),
-        clips: track.clips.iter().map(clip).collect(),
+        clips: track.clips.iter().map(|own| clip(timeline, own)).collect(),
     }
 }
 
@@ -435,7 +435,11 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
         width: timeline.canvas().width,
         height: timeline.canvas().height,
         duration_ticks: timeline.duration().ticks(),
-        tracks: timeline.tracks().iter().map(track).collect(),
+        tracks: timeline
+            .tracks()
+            .iter()
+            .map(|own| track(timeline, own))
+            .collect(),
         can_undo: history.can_undo(),
         can_redo: history.can_redo(),
         text_style: text_style(timeline.text_style()),
@@ -447,7 +451,11 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
             .map(|sequence| NestedDto {
                 id: *sequence.id().as_uuid(),
                 duration_ticks: sequence.duration().ticks(),
-                tracks: sequence.tracks().iter().map(track).collect(),
+                tracks: sequence
+                    .tracks()
+                    .iter()
+                    .map(|own| track(timeline, own))
+                    .collect(),
                 markers: sequence.markers().iter().map(marker).collect(),
             })
             .collect(),

@@ -74,6 +74,7 @@ pub(super) enum Property {
     NoiseGate,
     DeEsser,
     Reverb,
+    Stabilise,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -572,7 +573,14 @@ impl Drafting {
                 percent: one(value, 10.0..=400.0)?,
             });
         }
-        let command = if property.is_heard() {
+        let command = if *property == Property::Stabilise {
+            let strength = one(value, 0.0..=100.0)? / 100.0;
+            EditCommand::Stabilise {
+                clip: clip.id,
+                strength: (strength > 0.0).then_some(strength),
+                path: None,
+            }
+        } else if property.is_heard() {
             let clip = self.sounding(clip)?;
             heard(&clip, *property, value)?
         } else if *property == Property::LutStrength {
@@ -620,6 +628,7 @@ impl Drafting {
             height: Animated::Fixed(checked(height, &Mask::SIZES)?),
             feather: checked(feather, &(0.0..=1.0))?,
             inverted: request.inverted,
+            follows: false,
         };
         self.edit(vec![EditCommand::SetMask {
             clip: clip.id,

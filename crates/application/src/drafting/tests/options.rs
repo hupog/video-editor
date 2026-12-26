@@ -109,6 +109,7 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "sound.reverb",
             "sound.pan",
             "track.sound-effects",
+            "effect.stabilise",
         ],
     ),
     ("set_mask", &["effect.mask", "effect.mask-face"]),

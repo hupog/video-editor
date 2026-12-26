@@ -271,7 +271,7 @@ pub(crate) fn followed(
     let mut steps = clip.color_steps.clone();
     let found = steps.iter_mut().find(|own| own.id == step);
     let found = found.ok_or_else(|| invalid("the clip does not have this color step"))?;
-    found.mask = Some(masking::around_face(found.mask.as_ref(), area));
+    found.mask = Some(masking::around_face(clip, found.mask.as_ref(), area));
     placed(clip, steps)
 }
 

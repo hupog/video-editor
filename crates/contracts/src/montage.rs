@@ -2,6 +2,7 @@ use crate::error::Result;
 use crate::model::{
     ClipDto, ClipKind, Curve, JobId, ProjectSummary, TimelineCommandDto, TimelineDto,
 };
+use crate::steady::SteadyDto;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -51,6 +52,7 @@ pub struct ClipDetailsDto {
     pub group: Option<Uuid>,
     pub name: Option<String>,
     pub tint: Option<TintDto>,
+    pub steady: Option<SteadyDto>,
 }
 
 impl ClipDetailsDto {
@@ -116,10 +118,11 @@ pub enum AttributeGroup {
     Transition,
     Effects,
     Design,
+    Steady,
 }
 
 impl AttributeGroup {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Picture,
         Self::Color,
         Self::Mask,
@@ -128,6 +131,7 @@ impl AttributeGroup {
         Self::Transition,
         Self::Effects,
         Self::Design,
+        Self::Steady,
     ];
 }
 

@@ -287,6 +287,10 @@ impl TimelineService for FakeServices {
         self.known(project).map(|_| self.job)
     }
 
+    async fn stabilise(&self, project: Uuid, _: Uuid, _: f32) -> Result<JobId> {
+        self.known(project).map(|_| self.job)
+    }
+
     async fn mask_face(&self, project: Uuid, _: Uuid) -> Result<Arc<TimelineDto>> {
         self.snapshot(project).await
     }

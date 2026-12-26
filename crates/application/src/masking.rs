@@ -1,6 +1,7 @@
 use crate::framing;
 use crate::manual::{find, updated, upright};
 use crate::mapping::{edit, invalid, media};
+use crate::steadying;
 use crate::tracking::{Area, Point, keyframes, runs};
 use contracts::{LookProperty, MaskDto, MaskShapeDto, Result};
 use domain::{
@@ -59,17 +60,30 @@ pub(crate) fn masked(current: Option<&Mask>, mask: MaskDto) -> Mask {
         height: kept(|mask| &mask.height, mask.height),
         feather: mask.feather,
         inverted: mask.inverted,
+        follows: current.is_some_and(|own| own.follows && moves(own)),
     }
 }
 
-pub(crate) fn held(clip: &Clip, at: TimeCode) -> Result<EditCommand> {
+pub(crate) fn held(timeline: &Timeline, clip: Uuid, at: TimeCode) -> Result<EditCommand> {
+    let (_, clip) = find(timeline, clip)?;
     let mask = existing(clip)?;
-    let still = |property: &Animated| Animated::Fixed(property.sample(at));
+    let steadied = clip
+        .source_at(at)
+        .filter(|_| mask.follows)
+        .and_then(|source| timeline.steadied(clip, source));
+    let place = [mask.x.sample(at), mask.y.sample(at)];
+    let [x, y] = steadied.map_or(place, |own| own.view.shown_at(place, own.tallness));
+    let zoom = steadied.map_or(1.0, |own| own.view.zoom);
+    let still = |size: &Animated| {
+        let shown = size.sample(at) * zoom;
+        Animated::Fixed(shown.clamp(*Mask::SIZES.start(), *Mask::SIZES.end()))
+    };
     let mask = Mask {
-        x: still(&mask.x),
-        y: still(&mask.y),
+        x: Animated::Fixed(x),
+        y: Animated::Fixed(y),
         width: still(&mask.width),
         height: still(&mask.height),
+        follows: false,
         ..mask
     };
     Ok(command(clip, mask))
@@ -93,10 +107,14 @@ pub(crate) fn animated(
 }
 
 pub(crate) fn placed(clip: &Clip, area: [Animated; 4]) -> EditCommand {
-    command(clip, around_face(clip.mask.as_ref(), area))
+    command(clip, around_face(clip, clip.mask.as_ref(), area))
 }
 
-pub(crate) fn around_face(current: Option<&Mask>, [x, y, width, height]: [Animated; 4]) -> Mask {
+pub(crate) fn around_face(
+    clip: &Clip,
+    current: Option<&Mask>,
+    [x, y, width, height]: [Animated; 4],
+) -> Mask {
     let (shape, feather, inverted) = current.map_or((MaskShape::Ellipse, FEATHER, false), |mask| {
         (mask.shape, mask.feather, mask.inverted)
     });
@@ -108,6 +126,7 @@ pub(crate) fn around_face(current: Option<&Mask>, [x, y, width, height]: [Animat
         height,
         feather,
         inverted,
+        follows: matches!(clip.content, Content::Asset { .. }),
     }
 }
 
@@ -368,6 +387,9 @@ impl Search<'_> {
             .map_err(media)?;
         if let [only] = &faces[..] {
             faces = vec![only.clone(); times.len()];
+        }
+        if is_other {
+            faces = steadying::faces_shown(self.timeline, clip, &sources, faces);
         }
         let picture = upright(asset);
         let canvas = self.timeline.canvas();

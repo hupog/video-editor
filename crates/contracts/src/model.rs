@@ -958,6 +958,10 @@ pub enum TimelineCommandDto {
         start_ticks: i64,
         end_ticks: i64,
     },
+    SetSteadiness {
+        clip: Uuid,
+        strength_percent: Option<f32>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -979,6 +983,7 @@ pub enum JobKind {
     Multicam,
     Example,
     Post,
+    Stabilisation,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1015,6 +1020,9 @@ pub enum JobOutcome {
     },
     PostWritten {
         post: PostDto,
+    },
+    Stabilised {
+        is_too_shaky: bool,
     },
 }
 

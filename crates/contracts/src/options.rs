@@ -7,6 +7,7 @@ mod formats;
 mod publishing;
 mod rhythm;
 mod sound;
+mod steady;
 mod titles;
 mod used;
 mod view;
@@ -27,6 +28,7 @@ const TABLES: &[&[ToolOption]] = &[
     rhythm::OPTIONS,
     sound::OPTIONS,
     titles::OPTIONS,
+    steady::OPTIONS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
