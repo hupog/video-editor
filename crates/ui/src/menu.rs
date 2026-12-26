@@ -31,6 +31,7 @@ pub(crate) enum Choice {
     Toggle(Uuid, Switch),
     Open(Uuid),
     Do(Shortcut),
+    Brand(bool),
     More(Spot),
     CutOnBeat,
     FindPauses,
@@ -59,6 +60,7 @@ pub(crate) struct Context<'a> {
     pub(crate) timeline: &'a TimelineDto,
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) can_paste: bool,
+    pub(crate) has_brand: bool,
     pub(crate) keys: &'a Keys,
     pub(crate) visible: &'a Visible,
     pub(crate) language: Language,
@@ -288,6 +290,23 @@ impl Context<'_> {
             )
             .of("title.captions"),
         ];
+        let is_branded = self.has_brand && self.timeline.is_branded;
+        entries.extend([
+            item_if(
+                self.has_brand,
+                pick("Aplicar mi marca", "Apply my brand"),
+                "",
+                Choice::Brand(true),
+            )
+            .of("timeline.brand"),
+            item_if(
+                is_branded,
+                pick("Quitar", "Remove"),
+                "",
+                Choice::Brand(false),
+            )
+            .of("timeline.brand"),
+        ]);
         entries.extend(FormatDto::ALL.into_iter().map(|format| {
             item(
                 format.name(),
@@ -542,11 +561,8 @@ impl Context<'_> {
         let entries: Vec<_> = shown
             .filter_map(|(_, id, choice)| {
                 let name = contracts::option(id)?.name;
-                Some(item(
-                    self.language.pick(name.spanish, name.english),
-                    "",
-                    choice,
-                ))
+                let label = self.language.pick(name.spanish, name.english);
+                Some(item(label, "", choice).of(id))
             })
             .collect();
         if entries.is_empty() {
@@ -780,7 +796,7 @@ pub(crate) mod tests {
 
     pub(crate) fn seen(
         visible: &Visible,
-        change: fn(&mut ClipDto),
+        change: impl FnOnce(&mut ClipDto),
     ) -> (Vec<&'static str>, Actions) {
         let mut timeline = crate::nested::tests::nested_timeline();
         let clip = &mut timeline.tracks[0].clips[0];
@@ -790,6 +806,7 @@ pub(crate) mod tests {
             timeline: &timeline,
             selection: &HashSet::from([clip]),
             can_paste: false,
+            has_brand: false,
             keys: &Keys::default(),
             visible,
             language: Language::Spanish,

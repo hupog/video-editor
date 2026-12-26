@@ -233,6 +233,7 @@ pub(crate) mod tests {
             timeline: &timeline,
             selection: &selection,
             can_paste: false,
+            has_brand: false,
             keys: &Keys::default(),
             visible: &Visible::default(),
             language: Language::Spanish,

@@ -760,6 +760,13 @@ pub(crate) fn template_choice<'a>(
     )
 }
 
+pub(crate) fn no_templates<'a>(language: Language) -> Element<'a, editor::Message> {
+    note(language.pick(
+        "Tu kit de marca no tiene plantillas. Créalas en la pantalla inicial, pestaña Marca.",
+        "Your brand kit has no templates. Create them on the start screen, Brand tab.",
+    ))
+}
+
 pub(crate) fn switch<'a>(
     kit: &BrandKitDto,
     is_branded: bool,

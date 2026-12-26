@@ -120,6 +120,9 @@ struct SetTextDesign {
     #[schemars(description = "Height of the captions: 5 is the bottom and 95 is the top.")]
     #[serde(default)]
     caption_height_percent: Option<u16>,
+    #[schemars(description = "Name of a brand font, or default.")]
+    #[serde(default)]
+    font: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -258,15 +261,20 @@ fn shorten(schema: &mut Value) {
     }
 }
 
-pub(crate) fn tools() -> Vec<ToolSpec> {
+fn tools(kit: &BrandKit) -> Vec<ToolSpec> {
     let mut tools = editing_tools();
-    let last = tools.len() - 1;
-    tools.splice(last..last, options::tools());
+    tools.extend(rhythm::tools());
+    tools.extend(options::tools());
+    tools.extend(brand::tools(kit));
+    tools.push(spec::<FinishDraft>(
+        "finish_draft",
+        "Validates and closes the edit. Call it last.",
+    ));
     tools
 }
 
 fn editing_tools() -> Vec<ToolSpec> {
-    let mut tools = vec![
+    vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
             "add_clip",
@@ -327,13 +335,7 @@ fn editing_tools() -> Vec<ToolSpec> {
             "close_nested",
             "Goes back from the open nested clip to the edit that contains it, with the refs that this one returns.",
         ),
-        spec::<FinishDraft>(
-            "finish_draft",
-            "Validates and closes the edit. Call it last.",
-        ),
-    ];
-    tools.extend(rhythm::tools());
-    tools
+    ]
 }
 
 pub(crate) struct Source {
@@ -419,9 +421,7 @@ impl Drafting {
     }
 
     pub(crate) fn tools(&self) -> Vec<ToolSpec> {
-        let mut tools = tools();
-        tools.extend(brand::tools(&self.kit));
-        tools
+        tools(&self.kit)
     }
 
     fn clear(&mut self) -> Result<(), String> {
@@ -664,6 +664,9 @@ impl Drafting {
         }
         if let Some(height) = request.caption_height_percent {
             style.caption_height = 1.0 - f32::from(height) / 100.0;
+        }
+        if let Some(name) = &request.font {
+            style.font = self.font(name)?;
         }
         self.edit(vec![EditCommand::SetTextStyle { style }])?;
         Ok("ok".into())

@@ -54,6 +54,12 @@ const NEEDS: &[(&[&str], &[&str])] = &[
     ),
     (&["ruido", "noise"], &["sound.clean-voice"]),
     (&["música", "musica", "music"], &["sound.duck"]),
+    (&["ritmo", "beat"], &["edit.cut-on-beat"]),
+    (
+        &["silencio", "muletilla", "silence", "filler"],
+        &["edit.remove-pauses"],
+    ),
+    (&["marca", "logo", "brand"], &["timeline.brand"]),
     (&["etalon", "grading"], &["color.wheels", "color.lut"]),
 ];
 
