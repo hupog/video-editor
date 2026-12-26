@@ -124,6 +124,7 @@ pub trait MediaAnalyzer: Send + Sync {
         cancel: &CancelFlag,
         progress: &dyn Fn(f32),
     ) -> Result<Analysis, MediaError>;
+    fn beats(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError>;
 }
 
 #[derive(Clone, Debug)]

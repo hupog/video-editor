@@ -1,5 +1,6 @@
 use crate::ids::{AssetId, StyleId};
 use crate::media::{Analysis, Transcript};
+use crate::rhythm::music_tempo;
 use crate::time::TimeCode;
 use crate::timeline::{Clip, Content, Timeline, Track, TrackKind, TransitionKind};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,8 @@ pub struct Fingerprint {
     pub titles: Option<usize>,
     pub transitions: Option<Vec<(TransitionKind, usize)>>,
     pub words_per_minute: Option<f64>,
+    #[serde(default)]
+    pub tempo: Option<f64>,
 }
 
 const UNSEEN: TimeCode = TimeCode::from_millis(200);
@@ -61,6 +64,7 @@ impl Fingerprint {
             transitions: Some(most_frequent(
                 pictures().filter_map(|clip| Some(clip.transition_in?.kind)),
             )),
+            tempo: music_tempo(timeline, analyses),
             words_per_minute: is_known.then(|| per_minute(words.sum(), duration)),
             ..Self::of_picture(duration, &cuts(timeline, analyses))
         }
@@ -92,6 +96,7 @@ impl Fingerprint {
             titles: None,
             transitions: None,
             words_per_minute: None,
+            tempo: None,
         }
     }
 
@@ -145,7 +150,7 @@ fn shown(timeline: &Timeline, kind: TrackKind) -> impl Iterator<Item = &Clip> {
         .filter(|clip| !clip.disabled)
 }
 
-fn audible(timeline: &Timeline) -> impl Iterator<Item = &Clip> {
+pub(crate) fn audible(timeline: &Timeline) -> impl Iterator<Item = &Clip> {
     let solo = timeline.tracks().iter().any(|track| track.state.solo);
     timeline
         .tracks()

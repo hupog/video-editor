@@ -1,4 +1,7 @@
-use domain::{Analysis, Asset, CancelFlag, MediaAnalyzer, MediaError, MediaKind, TimeCode};
+use audio::{BEAT_RATE, LONGEST_MUSIC, beats};
+use domain::{
+    Analysis, Asset, CancelFlag, MediaAnalyzer, MediaError, MediaKind, TimeCode, TimeRange,
+};
 use media_analysis::{SAMPLE_RATE, SceneDetector, Transcriber, align, pauses, silences};
 use media_io::{AudioFormat, Depth, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
@@ -79,8 +82,14 @@ impl LocalAnalyzer {
             silences: silences(&samples),
             transcript: align(&transcript, &pauses(&samples, BREATH)),
             scene_cuts: Vec::new(),
+            beats: Some(rhythm(&samples, cancel)?),
         })
     }
+}
+
+fn rhythm(samples: &[f32], cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
+    const { assert!(SAMPLE_RATE == BEAT_RATE) };
+    beats(samples, cancel).ok_or(MediaError::Cancelled)
 }
 
 fn watch(path: &Path, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
@@ -153,5 +162,22 @@ impl MediaAnalyzer for LocalAnalyzer {
             analysis.scene_cuts = scene_cuts?;
             Ok(analysis)
         })
+    }
+
+    fn beats(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
+        let length = asset
+            .info
+            .duration
+            .map_or(LONGEST_MUSIC, |own| own.min(LONGEST_MUSIC));
+        let Ok(range) = TimeRange::new(TimeCode::ZERO, length) else {
+            return Ok(Vec::new());
+        };
+        if !asset.info.has_audio {
+            return Ok(Vec::new());
+        }
+        rhythm(
+            &read_audio(&asset.path, Some(range), SPEECH, cancel)?,
+            cancel,
+        )
     }
 }

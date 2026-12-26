@@ -1,3 +1,4 @@
+mod beats;
 mod clean;
 mod duck;
 mod heard;
@@ -6,6 +7,7 @@ mod output;
 mod recorder;
 mod sync;
 
+pub use beats::{BEAT_RATE, LONGEST_MUSIC, beats};
 pub use clean::clean_voice;
 pub use duck::Ducking;
 pub use heard::{Heard, heard_clips};
