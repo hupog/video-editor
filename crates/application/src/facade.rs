@@ -4,6 +4,7 @@ mod examples;
 mod following;
 mod posts;
 mod rhythm;
+mod subtitles;
 mod support;
 mod toolbox;
 mod voice;
@@ -1393,13 +1394,12 @@ impl ExportService for Core {
         Ok(self.jobs.spawn(JobKind::Export, Lane::Heavy, move |job| {
             blocking(move || {
                 let total = f32::from(u8::try_from(requests.len()).unwrap_or(u8::MAX));
+                let mut paths = Vec::new();
                 for (request, done) in requests.iter().zip(0_u8..) {
                     let report = |value| job.progress((f32::from(done) + value) / total);
-                    shared
-                        .ports
-                        .exporter
-                        .export(request, &job.cancel, &report)
-                        .map_err(mapping::media)?;
+                    let beside = shared.deliver(request, options.subtitles, &job, &report)?;
+                    paths.push(request.output.display().to_string());
+                    paths.extend(beside.map(|path| path.display().to_string()));
                 }
                 if let Some(request) = requests.first()
                     && let Err(error) = shared.learn(id, &request.timeline)
@@ -1413,10 +1413,7 @@ impl ExportService for Core {
                 {
                     tracing::warn!(%error, "the style was not remembered");
                 }
-                let written = |request: &ExportRequest| request.output.display().to_string();
-                Ok(JobOutcome::Exported {
-                    paths: requests.iter().map(written).collect(),
-                })
+                Ok(JobOutcome::Exported { paths })
             })
         }))
     }

@@ -320,9 +320,9 @@ mod tests {
     #[test]
     fn the_effects_of_a_track_unfold_and_keep_its_volume() {
         let mut inspected = sounding();
-        let sent = pressed(&inspected, 0, "Música ▾");
-        assert!(sent.is_empty() || matches!(sent[..], [Message::Folded(_)]));
         let id = inspected.mixer[0].id;
+        let sent = pressed(&inspected, 0, "▾");
+        assert!(matches!(sent[..], [Message::Folded(Fold::Track(track))] if track == id));
         inspected.fold(Fold::Track(id));
         let mut again = sounding();
         again.clip = inspected.clip;

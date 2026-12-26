@@ -2,10 +2,14 @@ use crate::brand::BrandFileDto;
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
+use crate::graphics::{
+    GraphicDto, MotionDto, ReadyGraphicDto, ShapeDto, TextAlignDto, TextBoxDto, TextShadowDto,
+};
 use crate::nesting::NestedDto;
 use crate::platforms::PlatformDto;
 use crate::posts::PostDto;
 use crate::sound::SoundEffectsDto;
+use crate::subtitles::SubtitleOutputDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
@@ -154,7 +158,7 @@ pub struct PreferenceDto {
     pub active: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClipKind {
     Asset {
@@ -172,6 +176,9 @@ pub enum ClipKind {
     Nested {
         sequence: Uuid,
         source_start_ticks: i64,
+    },
+    Shape {
+        shape: ShapeDto,
     },
 }
 
@@ -233,6 +240,8 @@ pub struct ClipDto {
     pub effects: Vec<EffectDto>,
     #[serde(default)]
     pub blend: BlendDto,
+    #[serde(default)]
+    pub graphic: GraphicDto,
 }
 
 impl ClipDto {
@@ -305,6 +314,8 @@ pub struct ExportDto {
     pub social_loudness: bool,
     #[serde(default)]
     pub platform: Option<PlatformDto>,
+    #[serde(default)]
+    pub subtitles: SubtitleOutputDto,
 }
 
 impl FormatDto {
@@ -601,13 +612,23 @@ pub struct TimelineDto {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TextStyleDto {
     pub fill: [u8; 3],
     pub accent: [u8; 3],
     pub size: f32,
     pub caption_height: f32,
-    #[serde(default)]
     pub font: Option<BrandFileDto>,
+    pub outline: [u8; 3],
+    pub outline_width: f32,
+    pub shadow: Option<TextShadowDto>,
+    pub background: Option<TextBoxDto>,
+    pub align: TextAlignDto,
+    pub letter_spacing: f32,
+    pub line_spacing: f32,
+    pub rest_size: f32,
+    pub line_letters: Option<u8>,
+    pub caption_lines: u8,
 }
 
 impl Default for TextStyleDto {
@@ -618,6 +639,16 @@ impl Default for TextStyleDto {
             size: 1.0,
             caption_height: 0.74,
             font: None,
+            outline: [0; 3],
+            outline_width: 0.09,
+            shadow: None,
+            background: None,
+            align: TextAlignDto::Center,
+            letter_spacing: 0.0,
+            line_spacing: 1.0,
+            rest_size: 1.0,
+            line_letters: None,
+            caption_lines: 2,
         }
     }
 }
@@ -845,6 +876,45 @@ pub enum TimelineCommandDto {
     UseTextTemplate {
         style: TextStyleDto,
         captions: CaptionLook,
+    },
+    SetGraphic {
+        clip: Uuid,
+        graphic: GraphicDto,
+    },
+    SetMotion {
+        clip: Uuid,
+        entrance: Option<MotionDto>,
+        exit: Option<MotionDto>,
+        whole_track: bool,
+    },
+    SetShape {
+        clip: Uuid,
+        shape: ShapeDto,
+    },
+    PlaceShape {
+        shape: ShapeDto,
+        at_ticks: i64,
+        duration_ticks: i64,
+    },
+    PlaceGraphic {
+        graphic: ReadyGraphicDto,
+        at_ticks: i64,
+    },
+    FitCaptions {
+        line_letters: Option<u8>,
+        lines: u8,
+    },
+    SplitCaption {
+        clip: Uuid,
+        at_ticks: Option<i64>,
+    },
+    JoinCaption {
+        clip: Uuid,
+    },
+    SetCaptionTimes {
+        clip: Uuid,
+        start_ticks: i64,
+        end_ticks: i64,
     },
 }
 

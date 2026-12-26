@@ -1,8 +1,10 @@
 use crate::branding;
+use crate::captioning;
 use crate::captions;
 use crate::effects::{self, easing, transition_kind};
 use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
+use crate::graphics;
 use crate::mapping::{self, edit, internal, invalid, media};
 use crate::masking;
 use crate::moves;
@@ -60,10 +62,23 @@ pub(crate) fn commands(
     assets: &[Asset],
     transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
-    let single = match request {
+    match request {
         TimelineCommandDto::InNested { sequence, commands } => {
-            return inside(sequence, commands, timeline, assets, transcripts);
+            inside(sequence, commands, timeline, assets, transcripts)
         }
+        own if graphics::owns(&own) => graphics::commands(own, timeline),
+        own if captioning::owns(&own) => captioning::commands(own, timeline),
+        other => own_commands(other, timeline, assets, transcripts),
+    }
+}
+
+fn own_commands(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+    transcripts: &Transcripts,
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
         TimelineCommandDto::PlaceAsset {
             asset,
             source_start_ticks,
@@ -511,7 +526,7 @@ fn main_track(timeline: &Timeline) -> Option<&Track> {
 pub(crate) fn spoken_captions(
     transcripts: &Transcripts,
     clip: &Clip,
-    style: &StyleId,
+    (style, longest): (&StyleId, usize),
 ) -> Vec<Clip> {
     let Content::Asset { asset_id, .. } = &clip.content else {
         return Vec::new();
@@ -519,7 +534,7 @@ pub(crate) fn spoken_captions(
     transcripts
         .get(asset_id)
         .map_or_else(Vec::new, |transcript| {
-            captions::for_clip(transcript, clip, style)
+            captions::for_clip(transcript, clip, (style, longest))
         })
 }
 
@@ -539,7 +554,10 @@ fn placed_captions(
     let Some((_, clip)) = added else {
         return Vec::new();
     };
-    let clips = spoken_captions(transcripts, clip, &caption_style(Some(track)));
+    let longest = captions::longest(timeline.text_style());
+    let style = caption_style(Some(track));
+    let clips = spoken_captions(transcripts, clip, (&style, longest));
+    let clips = captions::moving_like(Some(track), clips);
     let clear = EditCommand::ClearCaptions {
         start: clip.start,
         end: clip.end(),
@@ -570,16 +588,18 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
     if timeline.clips().next().is_none() {
         return Err(invalid("the timeline is empty"));
     }
-    let style = caption_style(caption_track(timeline));
+    let known = caption_track(timeline);
+    let style = caption_style(known);
+    let longest = captions::longest(timeline.text_style());
     let main = main_track(timeline).map_or(&[][..], |track| &track.clips);
     let created: Vec<_> = main
         .iter()
         .filter(|clip| !clip.disabled || multicam::is_covered(timeline, clip))
-        .flat_map(|clip| spoken_captions(transcripts, clip, &style))
+        .flat_map(|clip| spoken_captions(transcripts, clip, (&style, longest)))
         .collect();
     let voices: Vec<_> = voice_clips(timeline)
         .filter(|clip| !clip.disabled)
-        .map(|clip| (clip, spoken_captions(transcripts, clip, &style)))
+        .map(|clip| (clip, spoken_captions(transcripts, clip, (&style, longest))))
         .filter(|(_, spoken)| !spoken.is_empty())
         .collect();
     if created.is_empty() && voices.is_empty() {
@@ -592,16 +612,20 @@ fn create_captions(timeline: &Timeline, transcripts: &Transcripts) -> Result<Vec
         end: timeline.duration(),
     });
     commands.push(EditCommand::AddClips {
-        clips: created.into_iter().map(|clip| (id, clip)).collect(),
+        clips: captions::moving_like(known, created)
+            .into_iter()
+            .map(|clip| (id, clip))
+            .collect(),
         placement: Placement::Overwrite,
     });
     for (voice, spoken) in voices {
+        let spoken = captions::moving_like(known, spoken);
         commands.extend(captions_over(id, voice, spoken));
     }
     Ok(commands)
 }
 
-fn title(text: String) -> Content {
+pub(crate) fn title(text: String) -> Content {
     Content::Title {
         title: Title {
             text,
@@ -610,7 +634,7 @@ fn title(text: String) -> Content {
     }
 }
 
-fn place_above(
+pub(crate) fn place_above(
     timeline: &Timeline,
     content: Content,
     (at, duration): (TimeCode, TimeCode),
@@ -783,6 +807,13 @@ fn reframed_clips(timeline: &Timeline, assets: &[Asset], format: FormatDto) -> V
         .filter(|track| track.kind == TrackKind::Video)
         .flat_map(|track| &track.clips)
         .filter_map(|clip| {
+            if let Content::Shape { shape } = &clip.content {
+                let shape = graphics::reframed(shape, from, to)?;
+                return Some(EditCommand::SetShape {
+                    clip: clip.id,
+                    shape,
+                });
+            }
             let Content::Asset { asset_id, .. } = &clip.content else {
                 return None;
             };
@@ -993,9 +1024,10 @@ fn set_text(clip: &Clip, text: &str) -> Result<EditCommand> {
             clip: clip.id,
             words: retimed(words, text, clip.duration),
         }),
-        Content::Asset { .. } | Content::Adjustment | Content::Nested { .. } => {
-            Err(edit(&EditError::NotApplicable))
-        }
+        Content::Asset { .. }
+        | Content::Adjustment
+        | Content::Nested { .. }
+        | Content::Shape { .. } => Err(edit(&EditError::NotApplicable)),
     }
 }
 

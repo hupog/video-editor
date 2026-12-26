@@ -183,6 +183,7 @@ async fn a_kit_from_another_computer_is_seen_in_the_exported_video() {
         formats: Vec::new(),
         social_loudness: false,
         platform: None,
+        subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();
     finished(&core, job).await;

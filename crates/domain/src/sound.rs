@@ -172,7 +172,7 @@ mod tests {
             assert!(!effects.is_valid(), "{pan}");
         }
         let reverb: SoundEffects =
-            serde_json::from_str(r#"{"reverb":{"seconds":1e300,"amount":0.5}}"#).unwrap();
+            serde_json::from_str(r#"{"reverb":{"seconds":1e30,"amount":0.5}}"#).unwrap();
         assert!(!reverb.is_valid());
     }
 }

@@ -1,6 +1,7 @@
 use crate::animated::{Animated, Easing};
 use crate::brand::{BrandFile, BrandFileKind, BrandPart};
 use crate::effects::{BlendMode, Effect, is_valid_stack};
+use crate::graphics::{Graphic, Shape, TextAlign, TextBox, TextShadow};
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::sound::SoundEffects;
@@ -299,7 +300,7 @@ pub struct Title {
     pub style: StyleId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
     Asset {
@@ -320,6 +321,9 @@ pub enum Content {
         source_start: TimeCode,
         speed: Speed,
     },
+    Shape {
+        shape: Shape,
+    },
 }
 
 impl Content {
@@ -335,7 +339,9 @@ impl Content {
                 speed,
                 ..
             } => Some((*source_start, *speed)),
-            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } => None,
+            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } | Self::Shape { .. } => {
+                None
+            }
         }
     }
 
@@ -351,7 +357,9 @@ impl Content {
                 speed,
                 ..
             } => Some((source_start, speed)),
-            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } => None,
+            Self::Title { .. } | Self::Adjustment | Self::Caption { .. } | Self::Shape { .. } => {
+                None
+            }
         }
     }
 
@@ -360,7 +368,7 @@ impl Content {
             Self::Asset { .. } | Self::Nested { .. } => {
                 matches!(kind, TrackKind::Video | TrackKind::Audio)
             }
-            Self::Title { .. } | Self::Adjustment => kind == TrackKind::Video,
+            Self::Title { .. } | Self::Adjustment | Self::Shape { .. } => kind == TrackKind::Video,
             Self::Caption { .. } => kind == TrackKind::Caption,
         }
     }
@@ -394,6 +402,8 @@ pub struct Clip {
     pub effects: Vec<Effect>,
     #[serde(default)]
     pub blend: BlendMode,
+    #[serde(default, skip_serializing_if = "Graphic::is_plain")]
+    pub graphic: Graphic,
 }
 
 impl Clip {
@@ -414,6 +424,7 @@ impl Clip {
             brand: None,
             effects: Vec::new(),
             blend: BlendMode::Normal,
+            graphic: Graphic::default(),
         }
     }
 
@@ -441,7 +452,7 @@ impl Clip {
                 speed,
                 ..
             } => *source_start += speed.timeline_to_source(delta),
-            Content::Title { .. } | Content::Adjustment => {}
+            Content::Title { .. } | Content::Adjustment | Content::Shape { .. } => {}
             Content::Caption { words, .. } => {
                 for word in words.iter_mut() {
                     word.start = (word.start - delta).max(TimeCode::ZERO);
@@ -533,6 +544,8 @@ impl Clip {
                 transition.duration > TimeCode::ZERO && transition.easing.is_valid()
             })
             && is_valid_stack(&self.effects)
+            && self.graphic.is_valid()
+            && !matches!(&self.content, Content::Shape { shape } if !shape.is_valid())
     }
 }
 
@@ -665,6 +678,19 @@ pub struct TextStyle {
     pub caption_height: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<BrandFile>,
+    pub outline: [u8; 3],
+    pub outline_width: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<TextShadow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<TextBox>,
+    pub align: TextAlign,
+    pub letter_spacing: f32,
+    pub line_spacing: f32,
+    pub rest_size: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line_letters: Option<u8>,
+    pub caption_lines: u8,
 }
 
 impl Default for TextStyle {
@@ -675,6 +701,16 @@ impl Default for TextStyle {
             size: 1.0,
             caption_height: 0.74,
             font: None,
+            outline: [0; 3],
+            outline_width: 0.09,
+            shadow: None,
+            background: None,
+            align: TextAlign::Center,
+            letter_spacing: 0.0,
+            line_spacing: 1.0,
+            rest_size: 1.0,
+            line_letters: None,
+            caption_lines: 2,
         }
     }
 }
@@ -685,6 +721,14 @@ impl TextStyle {
         (0.4..=2.5).contains(&self.size)
             && (0.05..=0.95).contains(&self.caption_height)
             && self.font.as_ref().is_none_or(has_font)
+            && (0.0..=0.3).contains(&self.outline_width)
+            && self.shadow.as_ref().is_none_or(TextShadow::is_valid)
+            && self.background.as_ref().is_none_or(TextBox::is_valid)
+            && (-0.1..=1.0).contains(&self.letter_spacing)
+            && (0.6..=3.0).contains(&self.line_spacing)
+            && (0.2..=2.0).contains(&self.rest_size)
+            && self.line_letters.is_none_or(|letters| letters >= 8)
+            && (1..=6).contains(&self.caption_lines)
     }
 }
 

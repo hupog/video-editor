@@ -1,6 +1,7 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::brand;
+use crate::captions::{self, Captions};
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{
@@ -30,8 +31,8 @@ use contracts::{
     AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
     CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState, JobStatusDto,
     LutDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError,
-    TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
-    TrimStyle,
+    SubtitleOutputDto, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto,
+    TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -83,6 +84,9 @@ pub(crate) enum Message {
     JumpedTo(i64),
     TextTyped(String),
     TextAccepted,
+    TextEdited(iced::widget::text_editor::Action),
+    Captions(captions::Message),
+    SubtitlesChosen(SubtitleOutputDto),
     ChooseFiles,
     FilesChosen(Vec<PathBuf>),
     Place(Uuid, PlaceMode),
@@ -165,6 +169,7 @@ struct Exporting {
     formats: Vec<FormatDto>,
     social_loudness: bool,
     platform: Option<PlatformDto>,
+    subtitles: SubtitleOutputDto,
 }
 
 impl Exporting {
@@ -178,7 +183,12 @@ impl Exporting {
         self.social_loudness = true;
     }
 
-    fn view(&self, duration: i64, offers: bool, language: Language) -> Element<'_, Message> {
+    fn view(
+        &self,
+        duration: i64,
+        (offers, asks_subtitles): (bool, bool),
+        language: Language,
+    ) -> Element<'_, Message> {
         let platforms = (offers || self.platform.is_some()).then(|| {
             let platforms = posts::platforms(|platform| self.platform == Some(platform));
             row![
@@ -202,7 +212,9 @@ impl Exporting {
                     .style(text::warning),
             ]
         });
-        column![platforms, self.options(language), notice]
+        let subtitles = (asks_subtitles || self.subtitles != SubtitleOutputDto::InVideo)
+            .then(|| captions::outputs(self.subtitles, language, Message::SubtitlesChosen));
+        column![platforms, self.options(language), subtitles, notice]
             .spacing(8)
             .into()
     }
@@ -324,6 +336,7 @@ pub(crate) struct Editor {
     kit: Arc<BrandKitDto>,
     presets: Presets,
     meters: Meters,
+    captions: Captions,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -461,6 +474,7 @@ impl Editor {
             kit: Arc::default(),
             presets: Presets::default(),
             meters: Meters::default(),
+            captions: Captions::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -707,6 +721,8 @@ impl Editor {
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::TrackEffects(track) => self.open_track_effects(track, language),
+            Choice::Captions => self.captions_changed(captions::Message::Shown(true), language),
+            Choice::ImportSubtitles => self.captions_changed(captions::Message::Import, language),
             Choice::Export => self.export(Message::ShowExport(true)),
             Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
             Choice::FindPauses => {
@@ -1208,6 +1224,12 @@ impl Editor {
                 });
                 return command.map_or_else(Task::none, |command| self.apply(vec![command]));
             }
+            Message::TextEdited(action) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.write(action);
+                }
+            }
+            Message::Captions(message) => return self.captions_changed(message, language),
             Message::ToolChosen(tool) => self.tool = tool,
             Message::SnappingToggled => self.snapping = !self.snapping,
             Message::ZoomChosen(zoom) => self.zoom_to(zoom, seconds(self.playhead)),
@@ -1266,6 +1288,9 @@ impl Editor {
     }
 
     fn web_event(&mut self, event: web::Event, language: Language) -> Task<Message> {
+        if matches!(event, web::Event::Shown(_)) {
+            self.captions.is_open = false;
+        }
         match event {
             web::Event::Adding(started) => return Task::done(Message::JobStarted(started)),
             web::Event::CopyCredits => return self.credits(web::Event::CreditsReady),
@@ -1311,6 +1336,76 @@ impl Editor {
         Task::perform(async move { services.credits(id).await }, move |found| {
             Message::Web(then(found))
         })
+    }
+
+    fn captions_changed(
+        &mut self,
+        message: captions::Message,
+        language: Language,
+    ) -> Task<Message> {
+        self.captions.update(&message);
+        let services = Arc::clone(&self.services);
+        let id = self.project.id;
+        match message {
+            captions::Message::Accepted(clip) => {
+                let timeline = self.timeline.clone();
+                let accepted = timeline.map(|timeline| self.captions.accepted(&timeline, clip));
+                match accepted.flatten() {
+                    Some(commands) if commands.is_empty() => {}
+                    Some(commands) => return self.apply(commands),
+                    None => {
+                        let wrong = language.pick(
+                            "Ese tiempo no es válido. Escribe minutos y segundos, como 01:05.20.",
+                            "That time is not valid. Write minutes and seconds, like 01:05.20.",
+                        );
+                        self.notice = Some(wrong.into());
+                    }
+                }
+            }
+            captions::Message::Do(command) => return self.apply(vec![command]),
+            captions::Message::JumpedTo(at) => self.seek_program(at),
+            captions::Message::Import => {
+                return Task::perform(captions::choose_file(), |path| {
+                    Message::Captions(captions::Message::Chosen(path))
+                });
+            }
+            captions::Message::Chosen(Some(path)) => {
+                let path = path.to_string_lossy().into_owned();
+                return Task::perform(
+                    async move { services.import_subtitles(id, path).await },
+                    |found| Message::Captions(captions::Message::Imported(found)),
+                );
+            }
+            captions::Message::Imported(Ok(found)) => {
+                self.notice = Some(captions::imported(&found, language));
+                self.captions.is_open = true;
+                return self.reload();
+            }
+            captions::Message::Export => {
+                return Task::perform(captions::choose_output(self.project.name.clone()), |path| {
+                    Message::Captions(captions::Message::SavedAs(path))
+                });
+            }
+            captions::Message::SavedAs(Some(path)) => {
+                let path = path.to_string_lossy().into_owned();
+                return Task::perform(
+                    async move {
+                        services.export_subtitles(id, path.clone()).await?;
+                        Ok(path)
+                    },
+                    |saved| Message::Captions(captions::Message::Exported(saved)),
+                );
+            }
+            captions::Message::Exported(Ok(path)) => {
+                let saved = language.pick("Subtítulos guardados en", "Captions saved to");
+                self.notice = Some(format!("{saved} {path}"));
+            }
+            captions::Message::Imported(Err(error)) | captions::Message::Exported(Err(error)) => {
+                self.fail(&error, language);
+            }
+            _ => {}
+        }
+        Task::none()
     }
 
     fn dictate(&mut self, target: Prompt) -> Task<Message> {
@@ -1536,6 +1631,7 @@ impl Editor {
                     formats: current.into_iter().collect(),
                     social_loudness: true,
                     platform: None,
+                    subtitles: SubtitleOutputDto::default(),
                 });
             }
             Message::FormatToggled(format) => {
@@ -1553,6 +1649,11 @@ impl Editor {
             Message::PlatformToggled(platform) => {
                 if let Some(exporting) = &mut self.exporting {
                     exporting.toggle(platform);
+                }
+            }
+            Message::SubtitlesChosen(subtitles) => {
+                if let Some(exporting) = &mut self.exporting {
+                    exporting.subtitles = subtitles;
                 }
             }
             Message::LoudnessToggled => {
@@ -1582,6 +1683,7 @@ impl Editor {
                     formats: exporting.formats,
                     social_loudness: exporting.social_loudness,
                     platform: exporting.platform,
+                    subtitles: exporting.subtitles,
                 };
                 if let Some(platform) = exporting.platform {
                     self.posts.choose(platform);
@@ -1661,6 +1763,7 @@ impl Editor {
             Message::ShowExport(_)
             | Message::FormatToggled(_)
             | Message::LoudnessToggled
+            | Message::SubtitlesChosen(_)
             | Message::PlatformToggled(_)
             | Message::ChooseExport
             | Message::ExportChosen(Some(_)) => return self.export(message),
@@ -2321,7 +2424,9 @@ impl Editor {
         match &self.exporting {
             Some(exporting) => {
                 let offers = self.toolbox.visible().shows("export.platform");
-                let options = exporting.view(self.duration(), offers, language);
+                let has_captions = self.timeline.as_deref().is_some_and(captions::has_any);
+                let asks = has_captions && self.toolbox.shows("export.subtitles");
+                let options = exporting.view(self.duration(), (offers, asks), language);
                 let options = container(options).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }
@@ -2330,24 +2435,37 @@ impl Editor {
     }
 
     fn media(&self, language: Language) -> Element<'_, Message> {
+        let listed = self.captions.is_open;
         let place = |label, web| {
             button(text(label).size(12))
                 .padding([4, 10])
-                .style(style::toggle(self.web.shown == web))
+                .style(style::toggle(self.web.shown == web && !listed))
                 .on_press(Message::Web(web::Event::Shown(web)))
         };
+        let offers = listed || self.toolbox.shows("title.caption-list");
+        let captions = offers.then(|| {
+            button(text(language.pick("Subtítulos", "Captions")).size(12))
+                .padding([4, 10])
+                .style(style::toggle(listed))
+                .on_press(Message::Captions(captions::Message::Shown(true)))
+        });
         let places = row![
             place(language.pick("Medios", "Media"), false),
             place(
                 language.pick("Buscar en internet", "Search the internet"),
                 true
             ),
+            captions,
         ]
         .spacing(4)
         .wrap()
         .vertical_spacing(4);
         let places = choices(places);
-        let content = if self.web.shown {
+        let timeline = self.timeline.as_ref().filter(|_| listed);
+        let content = if let Some(timeline) = timeline {
+            let list = self.captions.view(timeline, self.playhead, language);
+            list.map(Message::Captions)
+        } else if self.web.shown {
             self.web.view(&self.assets, language).map(Message::Web)
         } else {
             self.own_media(language)

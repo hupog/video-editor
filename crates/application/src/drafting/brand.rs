@@ -9,14 +9,13 @@ use std::fmt::Write;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UseBrandTemplate {
-    #[schemars(description = "Name of the template exactly as it appears in <brand>.")]
+    #[schemars(description = "As it appears in <brand>.")]
     name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetBrand {
-    #[schemars(description = "False removes them.")]
     shown: bool,
 }
 

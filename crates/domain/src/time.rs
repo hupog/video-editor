@@ -62,7 +62,8 @@ impl TimeCode {
         self.0 < 0
     }
 
-    pub(crate) fn scaled(self, numerator: i64, denominator: i64) -> Self {
+    #[must_use]
+    pub fn scaled(self, numerator: i64, denominator: i64) -> Self {
         let wide = i128::from(self.0) * i128::from(numerator);
         let half = i128::from(denominator) / 2;
         let rounded = (wide + half).div_euclid(i128::from(denominator));

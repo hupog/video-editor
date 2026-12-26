@@ -139,6 +139,7 @@ mod tests {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            graphic: contracts::GraphicDto::default(),
         };
         TrackDto {
             id: Uuid::now_v7(),

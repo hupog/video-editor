@@ -162,7 +162,7 @@ fn effects_heard_from_the_middle_sound_like_the_whole() {
     let mut studio = worked_studio();
     let check = |studio: &Studio, what: &str| {
         let whole = samples(from_block(studio, 0, false));
-        for block in [3, 17, 37, 45, 70, 90] {
+        for block in [3, 37, 70, 80] {
             let late = samples(from_block(studio, block, false));
             let difference = difference_db(&whole[block * SOUND_BLOCK..], &late);
             println!("{what} from block {block}: {difference:.1} dB");

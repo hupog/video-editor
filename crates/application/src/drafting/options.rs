@@ -1,10 +1,10 @@
 use super::effects::{Movement, Pace};
-use super::{Drafting, parse, sound, spec};
+use super::{Drafting, parse, sound, spec, titles};
 use crate::effects::curve;
 use crate::manual::{self, Transcripts};
 use contracts::{
-    ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError,
-    TimelineCommandDto, TrackType, TrimStyle,
+    ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError, ShapeDto,
+    ShapeKindDto, TimelineCommandDto, TrackType, TrimStyle,
 };
 use domain::{
     Animated, Asset, BlendMode, Clip, ClipId, ColorAdjust, Content, EditCommand, KeyScreen, Mask,
@@ -146,7 +146,7 @@ struct SetMask {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Action {
+pub(super) enum Action {
     Split,
     SplitAll,
     Duplicate,
@@ -160,6 +160,14 @@ enum Action {
     FollowFace,
     SetText,
     AddAdjustmentLayer,
+    AddRectangle,
+    AddEllipse,
+    AddLine,
+    AddArrow,
+    AddLowerThird,
+    AddCredits,
+    AddCounter,
+    AddProgressBar,
     AddMarker,
     RemoveMarker,
     CreateCaptions,
@@ -176,7 +184,6 @@ struct Arrange {
     action: Action,
     #[serde(default)]
     refs: Vec<String>,
-    #[schemars(description = "Time in the edit.")]
     #[serde(default)]
     at_ms: Option<i64>,
     #[serde(default)]
@@ -208,7 +215,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     [
         spec::<AdjustClips>(
             "adjust_clips",
-            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation. Sound effects also work on audio tracks (t1) and stop with an empty value: pan -100..100; equalizer low cut Hz, high cut Hz, then Hz, dB and sharpness of up to 3 bands (phone: 300, 3400; clear voice: 90, 20000, 250, -3, 1, 3000, 3, 0.9); compressor threshold dB, ratio, makeup dB (-20, 3, 4); noise_gate dB (-45); de_esser dB (8); reverb percent, seconds (20, 1.2).",
+            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation. Sound effects, also on audio tracks (t1), off with an empty value: pan -100..100; equalizer low cut, high cut, then Hz, dB, sharpness of up to 3 bands (phone 300, 3400; clear voice 90, 20000, 3000, 3, 1); compressor threshold dB, ratio, makeup dB (-20, 3, 4); noise_gate dB (-45); de_esser dB (8); reverb percent, seconds (20, 1.2).",
         ),
         spec::<SetMask>(
             "set_mask",
@@ -216,7 +223,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time of the edit. add_adjustment_layer goes from at_ms to until_ms and its colors change everything below. move_to works on the other clips (x1, x2) and until_ms sets their new end.",
+            "Does one editing action on clips or at a time of the edit. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
@@ -380,7 +387,7 @@ impl Drafting {
         done
     }
 
-    fn request(&mut self, command: TimelineCommandDto) -> Result<(), String> {
+    pub(super) fn request(&mut self, command: TimelineCommandDto) -> Result<(), String> {
         let library = &self.library;
         let commands = manual::commands(
             command,
@@ -463,6 +470,7 @@ impl Drafting {
                         || "media".into(),
                         |name| name.to_string_lossy().into_owned(),
                     ),
+                Content::Shape { shape } => format!("shape {:?}", shape.kind),
                 Content::Caption { .. } => continue,
             };
             let _ = writeln!(
@@ -644,6 +652,30 @@ impl Drafting {
             Action::AddAdjustmentLayer => TimelineCommandDto::PlaceAdjustment {
                 at_ticks: at()?.ticks(),
                 duration_ticks: (self.until(request)? - at()?).ticks(),
+            },
+            Action::AddRectangle | Action::AddEllipse | Action::AddLine | Action::AddArrow => {
+                let shape = ShapeDto::new(match request.action {
+                    Action::AddEllipse => ShapeKindDto::Ellipse,
+                    Action::AddLine => ShapeKindDto::Line,
+                    Action::AddArrow => ShapeKindDto::Arrow,
+                    _ => ShapeKindDto::Rectangle,
+                });
+                TimelineCommandDto::PlaceShape {
+                    shape,
+                    at_ticks: at()?.ticks(),
+                    duration_ticks: (self.until(request)? - at()?).ticks(),
+                }
+            }
+            Action::AddLowerThird
+            | Action::AddCredits
+            | Action::AddCounter
+            | Action::AddProgressBar => TimelineCommandDto::PlaceGraphic {
+                graphic: titles::ready(request.action, request.text.as_deref().unwrap_or(""))?,
+                at_ticks: match request.action {
+                    Action::AddCredits => self.main_end().ticks(),
+                    Action::AddProgressBar => 0,
+                    _ => at()?.ticks(),
+                },
             },
             Action::CreateCaptions => TimelineCommandDto::CreateCaptions,
             Action::AddVideoTrack => TimelineCommandDto::AddTrack {

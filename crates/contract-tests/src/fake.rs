@@ -61,6 +61,7 @@ impl Default for FakeServices {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            graphic: contracts::GraphicDto::default(),
         };
         let timeline = TimelineDto {
             project_id: project,

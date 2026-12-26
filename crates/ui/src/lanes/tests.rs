@@ -23,6 +23,7 @@ fn clip(start: i64, length: i64) -> ClipDto {
         keyframes: Vec::new(),
         effects: Vec::new(),
         blend: contracts::BlendDto::Normal,
+        graphic: contracts::GraphicDto::default(),
     }
 }
 
