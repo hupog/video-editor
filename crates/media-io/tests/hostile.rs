@@ -1,6 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
-use domain::{CancelFlag, MediaProbe, TimeCode};
+use domain::{CancelFlag, MediaProbe, TimeCode, TimeRange};
 use ffmpeg_next as ffmpeg;
 use media_io::{AudioFormat, Probe, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
@@ -154,4 +154,39 @@ fn a_file_that_only_points_to_other_files_is_refused() {
         }
     }
     assert!(opened.is_empty(), "{opened:?}");
+}
+
+fn sound_of_one_sample_per_second(folder: &Path) -> PathBuf {
+    let part = |name: &[u8], body: &[u8]| {
+        let length = u32::try_from(body.len()).unwrap();
+        [name, &length.to_be_bytes(), body].concat()
+    };
+    let common = [
+        &1_u16.to_be_bytes()[..],
+        &2048_u32.to_be_bytes(),
+        &16_u16.to_be_bytes(),
+        &[0x3F, 0xFF, 0x80, 0, 0, 0, 0, 0, 0, 0],
+    ]
+    .concat();
+    let body = [
+        b"AIFF".to_vec(),
+        part(b"COMM", &common),
+        part(b"SSND", &[0; 8 + 4096]),
+    ]
+    .concat();
+    let path = folder.join("slow.aiff");
+    std::fs::write(&path, part(b"FORM", &body)).unwrap();
+    path
+}
+
+#[test]
+fn a_sound_with_an_impossible_sample_rate_is_refused_without_reserving_its_length() {
+    let folder = TempDir::new().unwrap();
+    let path = sound_of_one_sample_per_second(folder.path());
+    let format = AudioFormat {
+        sample_rate: 48_000,
+        channels: 2,
+    };
+    let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(1000)).unwrap();
+    assert!(read_audio(&path, Some(range), format, &CancelFlag::default()).is_err());
 }

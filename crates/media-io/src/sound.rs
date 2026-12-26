@@ -7,6 +7,7 @@ use std::path::Path;
 
 const FILTER_ROOM: usize = 1024;
 const PREROLL: TimeCode = TimeCode::from_millis(200);
+const LONGEST_FRAME: TimeCode = TimeCode::from_millis(60_000);
 const LONGEST: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 const MAX_DRIFT_MS: i64 = 20;
 
@@ -133,7 +134,7 @@ impl SoundReader {
                 .map_err(failed("prepare the audio converter"))?,
             ),
         };
-        let mut converted = room_for(decoded, self.format);
+        let mut converted = room_for(decoded, self.format)?;
         resampler
             .run(decoded, &mut converted)
             .map_err(failed("convert the audio"))?;
@@ -209,11 +210,22 @@ fn too_long() -> MediaError {
     MediaError::Unsupported("the sound is too long".into())
 }
 
-fn room_for(decoded: &ffmpeg::frame::Audio, format: AudioFormat) -> ffmpeg::frame::Audio {
+fn room_for(
+    decoded: &ffmpeg::frame::Audio,
+    format: AudioFormat,
+) -> Result<ffmpeg::frame::Audio, MediaError> {
     let rate = u64::from(decoded.rate().max(1));
-    let longest = decoded.samples() as u64 * u64::from(format.sample_rate) / rate;
-    let samples = usize::try_from(longest).unwrap_or(0) + FILTER_ROOM;
-    ffmpeg::frame::Audio::new(Sample::F32(Type::Packed), samples, format.layout())
+    let length = decoded.samples() as u64 * u64::from(format.sample_rate) / rate;
+    let samples = i64::try_from(length)
+        .ok()
+        .filter(|length| *length <= format.frames(LONGEST_FRAME))
+        .and_then(|length| usize::try_from(length).ok())
+        .ok_or_else(too_long)?;
+    Ok(ffmpeg::frame::Audio::new(
+        Sample::F32(Type::Packed),
+        samples + FILTER_ROOM,
+        format.layout(),
+    ))
 }
 
 fn lengthen(samples: &mut Vec<f32>, length: usize) -> Result<(), MediaError> {
