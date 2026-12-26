@@ -65,6 +65,7 @@ fn shown(source: &Path, folder: &Path) -> Vec<[u8; 3]> {
     let mut reader = VideoReader::open(&output).unwrap();
     reader.next_picture().unwrap();
     let picture = reader.upright_within(640).unwrap().unwrap();
+    drop(reader);
     std::fs::remove_file(&output).unwrap();
     PATCHES
         .iter()
