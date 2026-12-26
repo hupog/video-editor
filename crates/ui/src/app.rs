@@ -4,20 +4,26 @@ use crate::editor::{self, Editor};
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices};
 use crate::keys::{Keys, Shortcut};
+use crate::monitor::Monitor;
 use crate::profile::{self, Profile};
 use crate::setup::{self, Form, SharedSetup};
 use crate::shortcuts::{self, Shortcuts};
 use crate::style;
+use crate::support::{self, Support};
 use crate::texts::Language;
 use contracts::{EditorialProfileDto, ProjectSummary, Result, SetupDto, ThemeDto};
 use iced::keyboard;
-use iced::widget::{Column, column, container, opaque, row, scrollable, stack, text, text_input};
+use iced::widget::{
+    Column, column, container, opaque, row, scrollable, shader, stack, text, text_input,
+};
 use iced::{Center, Element, Event, Fill, Size, Subscription, Task, event, window};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
 use video_surface::VideoSurface;
 
+const GRAPHICS_CHECK: Duration = Duration::from_secs(2);
 const WINDOW: Size = Size::new(1500.0, 920.0);
 
 #[derive(Clone, Debug)]
@@ -39,6 +45,8 @@ enum Message {
     LanguageChanged,
     ThemeChanged,
     Shortcuts(shortcuts::Message),
+    Support(support::Message),
+    GraphicsChecked,
     NewVersion(Option<String>),
     NewVersionShown,
     Frame,
@@ -72,6 +80,7 @@ struct App {
     profile: Profile,
     assistants: Assistants,
     examples: Examples,
+    support: Support,
     tab: Tab,
     choosing_ai: bool,
     notice: Option<String>,
@@ -82,6 +91,7 @@ pub(crate) fn run(
     services: SharedServices,
     surface: Arc<dyn VideoSurface>,
     setup: SharedSetup,
+    after_loss: bool,
 ) -> iced::Result {
     iced::application(
         move || {
@@ -89,6 +99,7 @@ pub(crate) fn run(
                 Arc::clone(&services),
                 Arc::clone(&surface),
                 Arc::clone(&setup),
+                after_loss,
             )
         },
         App::update,
@@ -126,6 +137,7 @@ impl App {
         services: SharedServices,
         surface: Arc<dyn VideoSurface>,
         setup: SharedSetup,
+        after_loss: bool,
     ) -> (Self, Task<Message>) {
         let form = Form::new(Arc::clone(&setup), false);
         let current = setup.current();
@@ -152,6 +164,7 @@ impl App {
             profile: Profile::default(),
             assistants: Assistants::default(),
             examples: Examples::default(),
+            support: Support::new(after_loss),
             tab: Tab::default(),
             choosing_ai: false,
             notice: None,
@@ -167,6 +180,7 @@ impl App {
             profile,
             app.load_learned(),
             app.load_assistants(),
+            Support::load(&app.services).map(Message::Support),
             news,
         ]);
         (app, task)
@@ -207,6 +221,7 @@ impl App {
         let events = Subscription::batch([
             event::listen_with(listen),
             window::close_requests().map(|_| Message::Closing),
+            iced::time::every(GRAPHICS_CHECK).map(|_| Message::GraphicsChecked),
         ]);
         if self.editor.is_some() {
             Subscription::batch([events, window::frames().map(|_| Message::Frame)])
@@ -250,7 +265,16 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.surface.is_lost() {
+            self.remember_panels();
+            return iced::exit();
+        }
         match message {
+            Message::GraphicsChecked => {}
+            Message::Support(message) => {
+                let changed = self.support.update(&self.services, self.language, message);
+                return changed.map(Message::Support);
+            }
             Message::Editor(editor::Message::Leave) => return self.leave(),
             Message::Editor(editor::Message::ChooseAssistants) => {
                 self.choosing_ai = true;
@@ -261,7 +285,8 @@ impl App {
             Message::AssistantsClosed => self.choosing_ai = false,
             Message::TabChosen(tab) => {
                 self.tab = tab;
-                return Task::batch([self.load_learned(), self.load_examples()]);
+                let space = Support::load(&self.services).map(Message::Support);
+                return Task::batch([self.load_learned(), self.load_examples(), space]);
             }
             Message::Setup(message) => return self.form.update(message).map(Message::Setup),
             Message::Assistants(message) => {
@@ -462,6 +487,20 @@ impl App {
         )
     }
 
+    fn setup_page(&self) -> Element<'_, Message> {
+        let page = if self.support.is_shown() {
+            self.support.view(self.language).map(Message::Support)
+        } else {
+            self.form.view().map(Message::Setup)
+        };
+        column![
+            self.support.switch(self.language).map(Message::Support),
+            page
+        ]
+        .spacing(12)
+        .into()
+    }
+
     fn settings(&self) -> Element<'_, Message> {
         let tab = |label, tab| {
             button(text(label).size(13))
@@ -487,7 +526,7 @@ impl App {
             Tab::Examples => self.examples.page(self.language).map(Message::Examples),
             Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
             Tab::Shortcuts => self.shortcuts.view(self.language).map(Message::Shortcuts),
-            Tab::Setup => self.form.view().map(Message::Setup),
+            Tab::Setup => self.setup_page(),
         };
         container(column![choices(tabs), content].spacing(16))
             .padding(16)
@@ -557,6 +596,14 @@ impl App {
                 .align_y(Center),
             );
         }
+        for notice in self.support.graphics_notices(language) {
+            projects = projects.push(text(notice).size(13));
+        }
+        projects = projects.push(
+            shader(Monitor(Arc::clone(&self.surface)))
+                .width(1)
+                .height(1),
+        );
         let mut page = row![
             container(projects)
                 .padding(20)

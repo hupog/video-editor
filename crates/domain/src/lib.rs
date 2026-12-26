@@ -12,6 +12,7 @@ mod nesting;
 mod ports;
 mod project;
 mod rhythm;
+mod support;
 mod time;
 mod timeline;
 mod toolbox;
@@ -43,6 +44,10 @@ pub use project::{
     Project, StoredProject, VoiceScript,
 };
 pub use rhythm::{beats_in, music, tempo};
+pub use support::{
+    AiCall, AiCallLog, AiOutcome, AiPurpose, Graphics, LogLine, Machine, OwnFiles, SettingsFacts,
+    SpaceUse, StoredFile, UNFINISHED_PREFIX, UNFINISHED_SUFFIX,
+};
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Lut, Marker,

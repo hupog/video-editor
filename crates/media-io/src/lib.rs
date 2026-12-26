@@ -17,6 +17,19 @@ const SELF_CONTAINED: &str = "mov,matroska,avi,mpegts,mpeg,mpegvideo,m4v,h264,he
     gif,gif_pipe,apng,image2,png_pipe,jpeg_pipe,webp_anim,webp_pipe,bmp_pipe,tiff_pipe,ppm_pipe,\
     jpegxl_anim,jpegxl_pipe";
 
+pub fn library_version() -> String {
+    [
+        ("avcodec", ffmpeg::codec::version()),
+        ("avformat", ffmpeg::format::version()),
+        ("avutil", ffmpeg::util::version()),
+    ]
+    .map(|(name, version)| {
+        let (major, minor, patch) = (version >> 16, version >> 8 & 0xFF, version & 0xFF);
+        format!("{name} {major}.{minor}.{patch}")
+    })
+    .join(", ")
+}
+
 fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
     move |error| MediaError::Failed {
         context: context.into(),

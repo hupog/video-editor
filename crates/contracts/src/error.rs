@@ -43,6 +43,8 @@ pub enum SetupError {
     SpeechModel,
     #[error("the Ollama address is not valid")]
     OllamaUrl,
+    #[error("the space for light copies is not valid")]
+    LightCopies,
     #[error("the settings could not be saved")]
     NotSaved,
     #[error("the application could not restart")]

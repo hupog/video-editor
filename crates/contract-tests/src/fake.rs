@@ -1,4 +1,5 @@
 use crate::studio::Studio;
+use crate::support::Storeroom;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
@@ -30,6 +31,7 @@ pub struct FakeServices {
     pub project: Uuid,
     pub job: JobId,
     pub studio: Studio,
+    pub storeroom: Storeroom,
     state: Mutex<State>,
     events: broadcast::Sender<EventEnvelope>,
 }
@@ -84,6 +86,7 @@ impl Default for FakeServices {
             project,
             job,
             studio: Studio::default(),
+            storeroom: Storeroom::default(),
             events: broadcast::channel(64).0,
             state: Mutex::new(State {
                 projects: vec![ProjectSummary {

@@ -14,7 +14,6 @@ bootstrap.workspace = true
 clap = { version = "4", features = ["derive"] }
 cli.workspace = true
 tokio.workspace = true
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [lints]
 workspace = true

@@ -1,10 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use bootstrap::{Config, Setup};
-use std::fs::{File, create_dir_all};
+use bootstrap::{LogSource, Setup};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::process::ExitCode;
 use std::sync::Arc;
-use tracing_subscriber::EnvFilter;
+use std::time::{Duration, Instant};
+
+const AFTER_LOSS: &str = "--after-graphics-loss";
+const SHORTEST_RUN: Duration = Duration::from_mins(1);
 
 fn main() -> ExitCode {
     let setup = match Setup::load() {
@@ -14,35 +17,57 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let ran = if setup.is_ready() {
-        let config = setup.config();
-        record(&config);
-        match bootstrap::start_with_player(&config) {
-            Ok((core, surface)) => ui::run(Arc::new(core), surface, setup),
-            Err(error) => {
-                ui::show_start_error(&error.to_string());
-                ui::run_setup(setup)
-            }
+    if !setup.is_ready() {
+        return finish(&ui::run_setup(setup));
+    }
+    let config = setup.config();
+    bootstrap::record(&config.data_dir, LogSource::Window);
+    let (core, surface) = match bootstrap::start_with_player(&config) {
+        Ok(started) => started,
+        Err(error) => {
+            ui::show_start_error(&error.to_string());
+            return finish(&ui::run_setup(setup));
         }
-    } else {
-        ui::run_setup(setup)
     };
+    let after_loss = std::env::args().any(|argument| argument == AFTER_LOSS);
+    let started = Instant::now();
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        let setup = Arc::clone(&setup);
+        ui::run(Arc::new(core), Arc::clone(&surface), setup, after_loss)
+    }));
+    if surface.is_lost() {
+        if after_loss && started.elapsed() < SHORTEST_RUN {
+            ui::show_graphics_error(setup.as_ref());
+            return ExitCode::FAILURE;
+        }
+        return match setup.start_again(&[AFTER_LOSS]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                ui::show_graphics_error(setup.as_ref());
+                ExitCode::FAILURE
+            }
+        };
+    }
+    match ran {
+        Ok(ran) => finish_with_window(&ran, setup.as_ref()),
+        Err(stop) => resume_unwind(stop),
+    }
+}
+
+fn finish_with_window(ran: &ui::Finished, setup: &Setup) -> ExitCode {
+    if ui::has_no_graphics(ran) {
+        ui::show_graphics_error(setup);
+        return ExitCode::FAILURE;
+    }
+    finish(ran)
+}
+
+fn finish(ran: &ui::Finished) -> ExitCode {
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             ui::show_start_error(&error.to_string());
             ExitCode::FAILURE
         }
-    }
-}
-
-fn record(config: &Config) {
-    let filter = EnvFilter::try_from_env("VIDEO_EDITOR_LOG").unwrap_or_else(|_| "warn".into());
-    let log = tracing_subscriber::fmt().with_env_filter(filter);
-    let file = create_dir_all(&config.data_dir)
-        .and_then(|()| File::create(config.data_dir.join("editor.log")));
-    match file {
-        Ok(file) => log.with_ansi(false).with_writer(file).init(),
-        Err(_) => log.with_writer(std::io::stderr).init(),
     }
 }

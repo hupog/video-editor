@@ -1,5 +1,5 @@
 use crate::format::{EXTENSIONS, extension, file_stem};
-use crate::{CONNECT_LIMIT, SILENCE_LIMIT, commons, hex, openverse};
+use crate::{CONNECT_LIMIT, SILENCE_LIMIT, commons, hex, openverse, unfinished};
 use async_trait::async_trait;
 use domain::{MediaKind, WebError, WebItem, WebLibrary, WebPage, WebQuery, WebSource};
 use reqwest::header::CONTENT_TYPE;
@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use tempfile::NamedTempFile;
 use tokio::sync::Semaphore;
 
 const COMMONS: &str = "https://commons.wikimedia.org/w/api.php";
@@ -243,7 +242,7 @@ impl WebLibrary for Library {
             return Err(WebError::TooLarge);
         }
         std::fs::create_dir_all(folder)?;
-        let mut partial = NamedTempFile::new_in(folder)?;
+        let mut partial = unfinished(folder)?;
         let mut head = Vec::with_capacity(HEAD);
         let mut done = 0;
         while let Some(part) = response.chunk().await.map_err(|error| failed(&error))? {

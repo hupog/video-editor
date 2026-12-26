@@ -85,9 +85,10 @@ impl Person {
             theme: ThemeDto::Dark,
             shortcuts: std::collections::BTreeMap::new(),
             announce_versions: false,
+            light_copies_gb: 20,
         }));
         let shared = Arc::clone(&services) as SharedServices;
-        let (app, task) = App::new(shared, Arc::new(Dark), Arc::new(setup));
+        let (app, task) = App::new(shared, Arc::new(Dark), Arc::new(setup), false);
         let mut person = Self {
             app,
             screen: Screen::new(WINDOW),

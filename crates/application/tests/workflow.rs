@@ -6,6 +6,8 @@ mod examples;
 mod nesting;
 #[path = "workflow/rhythm.rs"]
 mod rhythm;
+#[path = "workflow/support.rs"]
+mod support;
 #[path = "workflow/toolbox.rs"]
 mod toolbox;
 #[path = "workflow/voice.rs"]
@@ -38,7 +40,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use storage::SqliteRepository;
+use storage::{DataFolder, SqliteRepository};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use uuid::Uuid;
@@ -338,7 +340,8 @@ fn core_seeing(
     Core::new(Ports {
         projects: storage.clone(),
         settings: storage.clone(),
-        examples: storage,
+        examples: storage.clone(),
+        calls: storage,
         probe: Arc::new(FakeMedia),
         analyzer: Arc::new(FakeMedia),
         exporter,
@@ -351,6 +354,9 @@ fn core_seeing(
         light_copies: folder.path().join("light-copies"),
         web: Arc::new(web::FakeLibrary),
         web_folder: folder.path().join("web-media"),
+        files: Arc::new(DataFolder::open(folder.path())),
+        light_copies_limit: 100,
+        machine: Arc::new(support::FakeMachine),
     })
 }
 

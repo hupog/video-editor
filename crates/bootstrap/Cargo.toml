@@ -15,12 +15,14 @@ dirs = "6"
 domain.workspace = true
 media-io.workspace = true
 pipeline.workspace = true
+render.workspace = true
 serde_json.workspace = true
 storage.workspace = true
 sys-locale = "0.3"
 tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 tokio.workspace = true
 tokio-stream.workspace = true
 video-surface.workspace = true

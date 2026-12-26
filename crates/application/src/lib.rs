@@ -11,6 +11,7 @@ mod mapping;
 mod masking;
 mod multicam;
 mod narration;
+mod recorded;
 mod rhythm;
 mod script;
 mod toolbox;

@@ -5,6 +5,7 @@ mod openverse;
 
 pub use library::Library;
 
+use domain::{UNFINISHED_PREFIX, UNFINISHED_SUFFIX};
 use reqwest::Client;
 use reqwest::header::LOCATION;
 use reqwest::redirect::Policy;
@@ -63,6 +64,13 @@ fn is_expected(path: &Path, file: &RemoteFile<'_>) -> std::io::Result<bool> {
     }
 }
 
+pub(crate) fn unfinished(folder: &Path) -> std::io::Result<NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(UNFINISHED_PREFIX)
+        .suffix(UNFINISHED_SUFFIX)
+        .tempfile_in(folder)
+}
+
 pub fn download(
     file: &RemoteFile<'_>,
     folder: &Path,
@@ -73,7 +81,7 @@ pub fn download(
     if is_expected(&target, file)? {
         return Ok(target);
     }
-    let partial = NamedTempFile::new_in(folder)?;
+    let partial = unfinished(folder)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
