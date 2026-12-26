@@ -40,6 +40,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Dos exportaciones a la vez podían quedarse bloqueadas.
 - Los vídeos de 10 bits perdían matices al leerse.
 - Un archivo de sonido manipulado cerraba el programa.
+- Un proyecto dañado con una velocidad imposible podía agotar la memoria.
 - Exportar a varios formatos podía sustituir vídeos anteriores.
 - La memoria crecía sin parar al leer vídeos y sonidos.
 - El sonido que no estaba a 48 kHz sonaba hasta 40 ms tarde y perdía fragmentos.
