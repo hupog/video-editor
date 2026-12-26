@@ -229,10 +229,12 @@ impl App {
             window::close_requests().map(|_| Message::Closing),
             iced::time::every(GRAPHICS_CHECK).map(|_| Message::GraphicsChecked),
         ]);
-        if self.editor.is_some() {
-            Subscription::batch([events, window::frames().map(|_| Message::Frame)])
-        } else {
-            events
+        match &self.editor {
+            Some(editor) => {
+                let frames = editor.frames().map(|()| Message::Frame);
+                Subscription::batch([events, frames])
+            }
+            None => events,
         }
     }
 

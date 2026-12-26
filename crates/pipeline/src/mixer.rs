@@ -1,16 +1,12 @@
-use audio::{Ducking, Heard, clean_voice, frames, heard_clips, limit, mix_clip};
-use domain::{
-    Asset, AssetId, CancelFlag, Content, MediaError, Sequence, SequenceId, TimeCode, TimeRange,
-    Timeline, Track,
-};
-use media_io::{AudioFormat, read_audio};
-use std::collections::HashMap;
-use std::sync::Arc;
+mod recording;
 
-const FORMAT: AudioFormat = AudioFormat {
-    sample_rate: audio::SAMPLE_RATE,
-    channels: 2,
+use audio::{Ducking, Heard, Resampling, SOUND_BLOCK, Tape, frames, heard_clips, limit, mix_clip};
+use domain::{
+    Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
 };
+use recording::Recording;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unreadable {
@@ -18,252 +14,263 @@ pub(crate) enum Unreadable {
     Silence,
 }
 
-#[derive(Clone)]
-struct Piece {
-    asset: AssetId,
-    clean: bool,
-    range: TimeRange,
-    samples: Arc<Vec<f32>>,
+#[derive(Clone, Copy)]
+pub(crate) struct Scene<'a> {
+    pub(crate) timeline: &'a Timeline,
+    pub(crate) assets: &'a HashMap<AssetId, Asset>,
+    pub(crate) unreadable: Unreadable,
+    pub(crate) cancel: &'a CancelFlag,
 }
 
-impl Piece {
-    fn covers(&self, asset: AssetId, clean: bool, range: TimeRange) -> bool {
-        self.asset == asset
-            && self.clean == clean
-            && self.range.start() <= range.start()
-            && range.end() <= self.range.end()
+pub(crate) struct Mixer<'a> {
+    layers: Layers<'a>,
+}
+
+impl<'a> Mixer<'a> {
+    pub(crate) fn starting(scene: Scene<'a>, block: usize) -> Self {
+        let timeline = scene.timeline;
+        let at = block * SOUND_BLOCK;
+        Self {
+            layers: Layers::starting(scene, timeline.tracks(), timeline.duration(), false, at),
+        }
     }
 
-    fn from(&self, start: TimeCode) -> &[[f32; 2]] {
-        let samples = self.samples.as_chunks::<2>().0;
-        let skipped = frames(start - self.range.start());
-        samples.get(skipped..).unwrap_or_default()
-    }
-}
-
-fn silence(length: usize) -> Result<Vec<[f32; 2]>, MediaError> {
-    let mut samples = Vec::new();
-    samples
-        .try_reserve_exact(length)
-        .map_err(|error| MediaError::Failed {
-            context: "hold the sound in memory".into(),
-            source: Box::new(error),
-        })?;
-    samples.resize(length, [0.0; 2]);
-    Ok(samples)
-}
-
-#[derive(Default)]
-pub(crate) struct Mixer {
-    decoded: Vec<Piece>,
-}
-
-impl Mixer {
-    pub(crate) fn mix(
-        &mut self,
-        timeline: &Timeline,
-        assets: &HashMap<AssetId, Asset>,
-        unreadable: Unreadable,
-        cancel: &CancelFlag,
-    ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let mut mixing = Mixing {
-            timeline,
-            assets,
-            unreadable,
-            cancel,
-            decoded: &self.decoded,
-            used: Vec::new(),
-            mixed: HashMap::new(),
-        };
-        let mut output = mixing.layered(timeline.tracks(), timeline.duration(), false)?;
-        self.decoded = mixing.used;
-        limit(&mut output);
-        Ok(output)
+    pub(crate) fn next_block(&mut self) -> Result<Option<Vec<[f32; 2]>>, MediaError> {
+        let mut block = self.layers.next_block()?;
+        if let Some(block) = &mut block {
+            limit(block);
+        }
+        Ok(block)
     }
 }
 
-struct Mixing<'a> {
-    timeline: &'a Timeline,
-    assets: &'a HashMap<AssetId, Asset>,
-    unreadable: Unreadable,
-    cancel: &'a CancelFlag,
-    decoded: &'a [Piece],
-    used: Vec<Piece>,
-    mixed: HashMap<(SequenceId, bool), Arc<Vec<[f32; 2]>>>,
+pub(crate) fn check_recordings(scene: Scene<'_>) -> Result<(), MediaError> {
+    let (mut opened, mut visited) = (HashSet::new(), HashSet::new());
+    let mut pending = vec![scene.timeline.tracks()];
+    while let Some(tracks) = pending.pop() {
+        for heard in heard_clips(scene.timeline, tracks) {
+            match heard.clip.content {
+                Content::Asset { asset_id, .. } if opened.insert(asset_id) => {
+                    if let Some(asset) = scene.assets.get(&asset_id) {
+                        recording::check(asset)?;
+                    }
+                }
+                Content::Nested { sequence, .. } if visited.insert(sequence) => {
+                    pending.extend(scene.timeline.sequence(sequence).map(Sequence::tracks));
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
-impl<'a> Mixing<'a> {
-    fn layered(
-        &mut self,
+struct Layers<'a> {
+    voices: Vec<Voice<'a>>,
+    lowered: Vec<Voice<'a>>,
+    ducking: Option<Ducking>,
+    ahead: Tape,
+    at: usize,
+    length: usize,
+}
+
+impl<'a> Layers<'a> {
+    fn starting(
+        scene: Scene<'a>,
         tracks: &'a [Track],
         length: TimeCode,
         clean: bool,
-    ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let mut output = silence(frames(length))?;
-        let (lowered, voices): (Vec<_>, Vec<_>) = heard_clips(self.timeline, tracks)
+        at: usize,
+    ) -> Self {
+        let (lowered, voices): (Vec<_>, Vec<_>) = heard_clips(scene.timeline, tracks)
             .into_iter()
-            .partition(|heard| heard.clip.sound.duck_db > 0.0);
-        for heard in voices {
-            self.add(&heard, clean, None, &mut output)?;
+            .filter_map(|heard| Voice::of(scene, heard, clean))
+            .partition(|voice| voice.heard.clip.sound.duck_db > 0.0);
+        let first = if lowered.is_empty() {
+            at
+        } else {
+            at.saturating_sub(Ducking::BEHIND)
+        };
+        Self {
+            ducking: (!lowered.is_empty()).then(|| Ducking::starting(first)),
+            voices,
+            lowered,
+            ahead: Tape::starting(first),
+            at,
+            length: frames(length),
         }
-        let ducking = (!lowered.is_empty()).then(|| Ducking::under(&output));
-        for heard in lowered {
-            self.add(&heard, clean, ducking.as_ref(), &mut output)?;
-        }
-        Ok(output)
     }
 
-    fn add(
-        &mut self,
-        heard: &Heard<'a>,
-        clean: bool,
-        ducking: Option<&Ducking>,
-        output: &mut [[f32; 2]],
-    ) -> Result<(), MediaError> {
-        let Some(range) = heard.clip.source_range() else {
-            return Ok(());
-        };
+    fn next_block(&mut self) -> Result<Option<Vec<[f32; 2]>>, MediaError> {
+        if self.at >= self.length {
+            return Ok(None);
+        }
+        let end = (self.at + SOUND_BLOCK).min(self.length);
+        let heard = self.ducking.as_ref().map_or(0, |_| Ducking::AHEAD);
+        self.listen((end + heard).min(self.length))?;
+        let mut output = self.ahead.get(self.at..end).to_vec();
+        for voice in &mut self.lowered {
+            voice.add(self.ducking.as_ref(), self.at, &mut output)?;
+        }
+        self.ahead.forget(end);
+        if let Some(ducking) = &mut self.ducking {
+            ducking.forget(end.saturating_sub(SOUND_BLOCK));
+        }
+        self.at = end;
+        Ok(Some(output))
+    }
+
+    fn listen(&mut self, until: usize) -> Result<(), MediaError> {
+        while self.ahead.end() < until {
+            let start = self.ahead.end();
+            let end = (start + SOUND_BLOCK).min(until);
+            let mut mixed = vec![[0.0; 2]; end - start];
+            for voice in &mut self.voices {
+                voice.add(None, start, &mut mixed)?;
+            }
+            if let Some(ducking) = &mut self.ducking {
+                ducking.hear(&mixed);
+            }
+            self.ahead.write(signed(start), &mixed);
+        }
+        Ok(())
+    }
+}
+
+fn signed(frame: usize) -> i64 {
+    i64::try_from(frame).unwrap_or(i64::MAX)
+}
+
+struct Voice<'a> {
+    heard: Heard<'a>,
+    resampling: Resampling,
+    source: Source<'a>,
+}
+
+enum Source<'a> {
+    Recording(Box<Recording<'a>>),
+    Nested(Box<Nested<'a>>),
+}
+
+impl<'a> Voice<'a> {
+    fn of(scene: Scene<'a>, heard: Heard<'a>, clean: bool) -> Option<Self> {
+        let range = heard.clip.source_range()?;
         let clean = clean || heard.clean_voice;
-        match heard.clip.content {
+        let (source, length) = match heard.clip.content {
             Content::Asset { asset_id, .. } => {
-                if let Some(piece) = self.piece(asset_id, clean, range)? {
-                    mix_clip(heard, piece.from(range.start()), ducking, output);
-                    self.used.push(piece);
-                }
+                let asset = scene.assets.get(&asset_id)?;
+                let recording = Recording::new(scene, asset, range, clean);
+                let length = recording.length();
+                (Source::Recording(Box::new(recording)), length)
             }
             Content::Nested { sequence, .. } => {
-                if let Some(sequence) = self.timeline.sequence(sequence) {
-                    let samples = self.nested(sequence, range, clean)?;
-                    mix_clip(heard, &samples, ducking, output);
-                }
+                let sequence = scene.timeline.sequence(sequence)?;
+                let nested = Nested::new(scene, sequence, range, clean);
+                let length = nested.length;
+                (Source::Nested(Box::new(nested)), length)
             }
             Content::Title { .. }
             | Content::Adjustment
             | Content::Caption { .. }
-            | Content::Shape { .. } => {}
+            | Content::Shape { .. } => return None,
+        };
+        Some(Self {
+            resampling: Resampling::new(length, frames(heard.clip.duration)),
+            heard,
+            source,
+        })
+    }
+
+    fn add(
+        &mut self,
+        ducking: Option<&Ducking>,
+        at: usize,
+        output: &mut [[f32; 2]],
+    ) -> Result<(), MediaError> {
+        let window = at..at + output.len();
+        let length = self.resampling.length();
+        let Some(all) = self.heard.frames_in(&window, length) else {
+            self.source.close();
+            return Ok(());
+        };
+        let step = self.resampling.within(SOUND_BLOCK);
+        for start in all.clone().step_by(step) {
+            let frames = start..(start + step).min(all.end);
+            let samples = self.samples(frames.clone())?;
+            mix_clip(&self.heard, frames, &samples, ducking, at, output);
         }
         Ok(())
     }
 
-    fn nested(
-        &mut self,
-        sequence: &'a Sequence,
-        range: TimeRange,
-        clean: bool,
-    ) -> Result<Vec<[f32; 2]>, MediaError> {
-        let key = (sequence.id(), clean);
-        let known = self.mixed.get(&key).cloned();
-        let whole = if let Some(known) = known {
-            known
-        } else {
-            let mixed = self.layered(sequence.tracks(), sequence.duration(), clean)?;
-            Arc::clone(self.mixed.entry(key).insert_entry(Arc::new(mixed)).get())
-        };
-        let (start, end) = (frames(range.start()), frames(range.end()));
-        let mut samples = whole[start.min(whole.len())..end.min(whole.len())].to_vec();
-        samples.extend(silence(end - start - samples.len())?);
-        Ok(samples)
+    fn samples(&mut self, frames: Range<usize>) -> Result<Vec<[f32; 2]>, MediaError> {
+        let source = self.source.read(self.resampling.needed(&frames))?;
+        Ok(self.resampling.apply(frames, source))
+    }
+}
+
+impl Source<'_> {
+    fn read(&mut self, range: Range<usize>) -> Result<&[[f32; 2]], MediaError> {
+        match self {
+            Self::Recording(recording) => recording.read(range),
+            Self::Nested(nested) => nested.read(range),
+        }
     }
 
-    fn piece(
-        &self,
-        asset_id: AssetId,
-        clean: bool,
-        range: TimeRange,
-    ) -> Result<Option<Piece>, MediaError> {
-        let Some(asset) = self.assets.get(&asset_id) else {
-            return Ok(None);
-        };
-        let known = self
-            .used
-            .iter()
-            .chain(self.decoded)
-            .find(|piece| piece.covers(asset_id, clean, range));
-        if let Some(piece) = known {
-            return Ok(Some(piece.clone()));
+    fn close(&mut self) {
+        match self {
+            Self::Recording(recording) => recording.close(),
+            Self::Nested(nested) => nested.opened = None,
         }
-        match read_audio(&asset.path, Some(range), FORMAT, self.cancel) {
-            Ok(mut samples) => {
-                if clean {
-                    clean_voice(&mut samples, FORMAT.channels);
-                }
-                Ok(Some(Piece {
-                    asset: asset_id,
-                    clean,
-                    range,
-                    samples: Arc::new(samples),
-                }))
-            }
-            Err(error) if self.unreadable == Unreadable::Silence => {
-                tracing::warn!(%error, "a clip will be silent");
-                Ok(None)
-            }
-            Err(error) => Err(error),
+    }
+}
+
+struct Nested<'a> {
+    scene: Scene<'a>,
+    sequence: &'a Sequence,
+    clean: bool,
+    first: usize,
+    length: usize,
+    opened: Option<(Layers<'a>, Tape)>,
+}
+
+impl<'a> Nested<'a> {
+    fn new(scene: Scene<'a>, sequence: &'a Sequence, range: TimeRange, clean: bool) -> Self {
+        let first = frames(range.start());
+        Self {
+            scene,
+            sequence,
+            clean,
+            first,
+            length: frames(range.end()) - first,
+            opened: None,
         }
+    }
+
+    fn read(&mut self, range: Range<usize>) -> Result<&[[f32; 2]], MediaError> {
+        let range = self.first + range.start..self.first + range.end;
+        let (layers, tape) = self.opened.get_or_insert_with(|| {
+            let at = range.start / SOUND_BLOCK * SOUND_BLOCK;
+            let (tracks, length) = (self.sequence.tracks(), self.sequence.duration());
+            let layers = Layers::starting(self.scene, tracks, length, self.clean, at);
+            (layers, Tape::starting(at))
+        });
+        tape.forget(range.start);
+        while tape.end() < range.end {
+            let at = layers.at;
+            match layers.next_block()? {
+                Some(block) => tape.write(signed(at), &block),
+                None => tape.silence(range.end),
+            }
+        }
+        Ok(tape.get(range))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use domain::{
-        Canvas, Clip, ClipId, EditCommand, MediaInfo, MediaKind, Placement, SequenceId, Speed,
-        TrackId, TrackKind, apply,
-    };
+mod long;
 
-    #[test]
-    fn a_sound_that_does_not_fit_in_memory_is_an_error() {
-        assert_eq!(silence(3).unwrap().len(), 3);
-        assert!(silence(usize::MAX / 32).is_err());
-    }
+#[cfg(test)]
+pub(crate) mod tests;
 
-    #[test]
-    fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {
-        let id = AssetId::generate();
-        let second = TimeCode::from_millis(1000);
-        let asset = Asset {
-            id,
-            path: "missing.mp4".into(),
-            content_hash: String::new(),
-            info: MediaInfo {
-                kind: MediaKind::Audio,
-                duration: Some(second),
-                width: 0,
-                height: 0,
-                has_audio: true,
-                frame_rate: None,
-                is_hdr: false,
-                rotation_degrees: 0,
-            },
-        };
-        let track = TrackId::generate();
-        let content = Content::Asset {
-            asset_id: id,
-            source_start: TimeCode::ZERO,
-            speed: Speed::NORMAL,
-        };
-        let commands = [
-            EditCommand::AddTrack {
-                id: track,
-                kind: TrackKind::Audio,
-                name: "A1".into(),
-                index: 0,
-            },
-            EditCommand::AddClips {
-                clips: vec![(
-                    track,
-                    Clip::new(ClipId::generate(), TimeCode::ZERO, second, content),
-                )],
-                placement: Placement::Strict,
-            },
-        ];
-        let base = Timeline::new(SequenceId::generate(), Canvas::VERTICAL).unwrap();
-        let facts = HashMap::from([(id, asset.facts())]);
-        let timeline = apply(&base, &commands, &facts).unwrap();
-        let assets = HashMap::from([(id, asset)]);
-        let cancel = CancelFlag::default();
-        let mix = |unreadable| Mixer::default().mix(&timeline, &assets, unreadable, &cancel);
-        assert_eq!(mix(Unreadable::Silence).unwrap().len(), 48_000);
-        assert!(mix(Unreadable::Fail).is_err());
-    }
-}
+#[cfg(test)]
+mod whole;
