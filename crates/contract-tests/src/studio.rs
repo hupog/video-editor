@@ -3,11 +3,12 @@ use crate::toolbox::Tools;
 use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
-    DictationService, ExampleDto, ExportDto, ExportService, JobId, JobOutcome, JobState,
-    LanguageDto, LimitDto, MediaLibraryService, MomentDto, MontageDto, MontageService, PausesDto,
-    PlatformDto, PlaybackService, PlaybackStateDto, PostDto, PostService, ProjectSummary, Result,
-    TICKS_PER_SECOND, ThumbnailDto, TimelineDto, TimelineService, VersionDto, VoiceScriptDto,
-    VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
+    DictationService, ExampleDto, ExportDto, ExportService, FileFormatDto, ImportEditDto, JobId,
+    JobOutcome, JobState, LanguageDto, LimitDto, MediaLibraryService, MomentDto, MontageDto,
+    MontageService, PausesDto, PlatformDto, PlaybackService, PlaybackStateDto, PostDto,
+    PostService, ProjectSummary, Result, TICKS_PER_SECOND, ThumbnailDto, TimelineDto,
+    TimelineService, VersionDto, VoiceScriptDto, VoiceService, WebItemDto, WebMediaService,
+    WebPageDto, WebQueryDto,
 };
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
@@ -24,6 +25,7 @@ pub struct Studio {
     pub cleaned: Mutex<Vec<(usize, PausesDto)>>,
     pub montage: Mutex<Vec<MontageDto>>,
     pub versions: Mutex<Vec<VersionDto>>,
+    pub edits: Mutex<Vec<ImportEditDto>>,
 }
 
 impl FakeServices {
@@ -192,6 +194,12 @@ impl ExportService for FakeServices {
         let paths = vec![options.output.clone()];
         self.studio.exports.lock().unwrap().push(options);
         Ok(self.finish(JobOutcome::Exported { paths }))
+    }
+
+    async fn export_formats(&self) -> Result<Vec<FileFormatDto>> {
+        let missing = [FileFormatDto::H265TenBits];
+        let works = |format: &FileFormatDto| !missing.contains(format);
+        Ok(FileFormatDto::ALL.into_iter().filter(works).collect())
     }
 }
 

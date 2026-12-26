@@ -179,10 +179,14 @@ impl Timeline {
         for track in &mut flat.tracks {
             track.state.locked = false;
         }
-        let first = |own: &Self| nested_clips(&own.tracks).next().map(|(clip, _)| clip.id);
-        while let Some(clip) = first(&flat) {
+        let mut kept = Vec::new();
+        let next = |own: &Self, kept: &[ClipId]| {
+            let mut clips = nested_clips(&own.tracks).map(|(clip, _)| clip.id);
+            clips.find(|clip| !kept.contains(clip))
+        };
+        while let Some(clip) = next(&flat, &kept) {
             if flat.unnest(clip).is_err() {
-                break;
+                kept.push(clip);
             }
         }
         flat.normalize();

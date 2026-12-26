@@ -92,6 +92,8 @@ Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición
 | Títulos y gráficos | Títulos animados, rótulos, formas, créditos, pegatinas, e importar y exportar subtítulos SRT y VTT. **Hecho el 26-12-2026**; de pegatinas, solo los emojis dentro de un título |
 | Formatos de cine | H.265, ProRes, secuencia de imágenes, solo sonido, 23,976 a 60 fps, 4K, e intercambio de montajes con otros editores |
 
+**Formatos de cine:** hecho el 26-12-2026. Falta abrir los archivos en DaVinci Resolve, Final Cut y Premiere.
+
 ## Preguntas abiertas
 1. **CI.** Hace falta un repositorio en GitHub. **Propuesta:** crearlo privado al empezar 1a.
 2. **Firma de Windows.** ¿Hay certificado de empresa? Se necesita para 1c.

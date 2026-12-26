@@ -103,6 +103,28 @@ Por línea de comandos: `options list`, `options show <proyecto>`, `options use 
 ## Exportar
 Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está. Si se piden varios y ya existe un archivo con ese nombre, el nuevo lleva un número detrás: no se borra nada.
 
+## Formatos de cine e intercambio
+En **Exportar**, además del formato y la plataforma (si no ves algún ajuste, pulsa **Más ajustes**):
+
+- **Tipo de archivo:** H.264, H.265 (de 8 o 10 bits), ProRes (Proxy, LT, 422, HQ, 4444) y DNxHR (LB, SQ, HQ, HQX, 444) en MOV con sonido PCM de 24 bits, solo sonido (WAV o AAC), secuencia de imágenes PNG o la imagen del punto en el que estás. Solo aparecen los que funcionan en tu ordenador: el programa abre cada codificador para comprobarlo. H.265 de 10 bits necesita una tarjeta gráfica que lo admita.
+- **Tamaño, fotogramas, calidad y sonido:** de 720p a 4K; 23,976, 24, 25, 29,97, 30, 50, 59,94 o 60 fotogramas por segundo; calidad normal, alta o en kb/s; y 44,1, 48 o 96 kHz. Cambian solo el archivo, no el proyecto.
+- **Parte:** exporta entre dos puntos del montaje. Los subtítulos en archivo se ajustan a esa parte.
+- **Preparar otro después:** deja el panel abierto para poner varios archivos en cola. Arriba se ve el avance de cada uno.
+
+Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás.
+
+**Qué se conserva de los 10 bits:** el programa lee, mezcla y escribe con 10 bits de verdad en ProRes, DNxHR HQX y 444 y H.265 de 10 bits. Al leer, el color se reduce a 4:2:0 aunque el original tenga más. El resultado es siempre Rec. 709 (SDR): el material HDR se convierte, y no se exporta HDR. ProRes 4444 sale sin transparencia.
+
+**Lienzo y fotogramas:** en **Más opciones…**, *Lienzo y fotogramas* cambia el proyecto a 16:9, 9:16, 1:1, 4:5, 4:3, 1.85:1, 2.39:1 o las medidas que escribas, y sus fotogramas por segundo. Se deshace en un paso y cada clip sigue en su segundo exacto. La IA también puede hacerlo.
+
+**Otros editores:** *Llevar a otro editor* guarda los cortes, velocidades, títulos y marcadores en FCPXML 1.9 (DaVinci Resolve, Final Cut y, convertido, Premiere) o los cortes en EDL CMX3600. *Traer un montaje* abre esos dos formatos, enseña antes qué falta y lo añade al final del montaje. En los dos sentidos se dice lo que no se ha podido llevar: color, efectos, formas, diseño de los títulos, animaciones, transiciones y subtítulos se quedan fuera.
+
+- Los vídeos se buscan por su nombre entre los del proyecto y en las carpetas que elijas. Las rutas escritas dentro del archivo no se abren nunca. Si falta uno, sus clips quedan marcados y se arreglan al importar un vídeo con ese nombre.
+- Un EDL no dice sus fotogramas por segundo: se usan los del proyecto, así que ajústalos antes.
+- El FCPXML se ha validado con la definición de Apple y el EDL con las columnas de CMX3600, pero no se han abierto en esos programas.
+
+Por línea de comandos: `export <proyecto> <archivo> --as prores-hq --as wav --size 4K --fps 23.976 --quality high --sample-rate 48000 --from 1000 --to 5000 --replace`, `formats list`, `formats canvas <proyecto> 1920x804 --fps 24`, `formats send <proyecto> corte.fcpxml` y `formats bring <proyecto> corte.edl --media <carpeta> --fps 25 --check`.
+
 ## Publicar
 La aplicación prepara el vídeo y su texto, pero no sube nada: lo publicas tú.
 

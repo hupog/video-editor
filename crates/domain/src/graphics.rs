@@ -254,7 +254,7 @@ pub struct Graphic {
 }
 
 impl Graphic {
-    pub(crate) fn is_plain(&self) -> bool {
+    pub fn is_plain(&self) -> bool {
         *self == Self::default()
     }
 

@@ -2,6 +2,7 @@ use crate::brand::BrandFileDto;
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
+use crate::formats::{ExportSettingsDto, FrameRateDto};
 use crate::graphics::{
     GraphicDto, MotionDto, ReadyGraphicDto, ShapeDto, TextAlignDto, TextBoxDto, TextShadowDto,
 };
@@ -320,6 +321,7 @@ pub struct ExportDto {
     #[serde(default)]
     pub platform: Option<PlatformDto>,
     #[serde(default)]
+    pub settings: ExportSettingsDto,
     pub subtitles: SubtitleOutputDto,
 }
 
@@ -759,6 +761,11 @@ pub enum TimelineCommandDto {
     },
     SetFormat {
         format: FormatDto,
+    },
+    SetCanvas {
+        width: u32,
+        height: u32,
+        frame_rate: Option<FrameRateDto>,
     },
     SetColor {
         clip: Uuid,

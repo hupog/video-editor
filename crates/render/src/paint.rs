@@ -89,12 +89,12 @@ impl Sheet {
         for down in 0..=radius * 2 {
             let distance = down.abs_diff(radius);
             let reach = (radius * radius - distance * distance).isqrt();
-            for row in 0..rows {
+            for (row, edge) in edges.iter().enumerate() {
                 let Some(target) = (row + down).checked_sub(radius).filter(|row| *row < rows)
                 else {
                     continue;
                 };
-                for &(column, amount) in &edges[row] {
+                for &(column, amount) in edge {
                     let from = target * columns + column.saturating_sub(reach);
                     let to = target * columns + (column + reach + 1).min(columns);
                     for value in &mut border[from..to] {

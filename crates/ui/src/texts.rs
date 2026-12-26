@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 84] = [
+const REASONS: [(&str, &str, &str); 98] = [
     (
         "the subtitle file cannot be read",
         "No se puede leer ese archivo de subtítulos.",
@@ -428,6 +428,76 @@ const REASONS: [(&str, &str, &str); 84] = [
         NO_SHARED_SOUND,
         "No encuentro un sonido común a todas. Esta no coincide con las demás",
         "No sound is shared by all of them. This one does not match the others",
+    ),
+    (
+        "nothing between the two marks",
+        "No hay nada entre esos dos puntos.",
+        "There is nothing between those two points.",
+    ),
+    (
+        "the bit rate must be",
+        "La calidad tiene que estar entre 500 y 200000 kb/s.",
+        "The quality must be between 500 and 200000 kb/s.",
+    ),
+    (
+        "the canvas must have",
+        "El lienzo tiene que medir números pares y como mucho 8192 píxeles de lado.",
+        "The canvas must have even sides of at most 8192 pixels.",
+    ),
+    (
+        "only .fcpxml and .edl",
+        "Solo se pueden traer archivos .fcpxml y .edl.",
+        "Only .fcpxml and .edl files can be brought.",
+    ),
+    (
+        "an EDL has at most",
+        "Un EDL admite 999 cortes como mucho y este montaje tiene más. Usa FCPXML.",
+        "An EDL allows at most 999 cuts and this edit has more. Use FCPXML.",
+    ),
+    (
+        "nothing that can be placed",
+        "Ese montaje no tiene nada que se pueda traer.",
+        "That edit has nothing that can be brought.",
+    ),
+    (
+        "the file cannot be written",
+        "No se ha podido guardar el archivo. Comprueba la carpeta.",
+        "The file could not be saved. Check the folder.",
+    ),
+    (
+        "the file defines entities",
+        "Ese archivo no es de fiar y no se ha abierto.",
+        "That file is not safe and was not opened.",
+    ),
+    (
+        "not valid XML",
+        "Ese archivo está dañado o no es un montaje.",
+        "That file is damaged or is not an edit.",
+    ),
+    (
+        "not an FCPXML",
+        "Ese archivo no es un FCPXML.",
+        "That file is not an FCPXML.",
+    ),
+    (
+        "has no edit inside",
+        "Ese archivo no contiene ningún montaje.",
+        "That file contains no edit.",
+    ),
+    (
+        "the file has no cuts",
+        "Ese EDL no contiene ningún corte.",
+        "That EDL contains no cuts.",
+    ),
+    (
+        "is not a valid time",
+        "Ese montaje tiene un tiempo imposible y no se ha abierto.",
+        "That edit has an impossible time and was not opened.",
+    ),
+    (
+        "too many clips",
+        "Ese montaje tiene demasiados clips.",
+        "That edit has too many clips.",
     ),
 ];
 

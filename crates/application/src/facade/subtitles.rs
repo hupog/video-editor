@@ -1,13 +1,14 @@
 use super::{Core, Shared, blocking, view};
 use crate::jobs::JobHandle;
 use crate::mapping::{self, invalid};
-use crate::subtitles::{self, LARGEST_FILE};
+use crate::subtitles::{self, Cue, LARGEST_FILE};
 use async_trait::async_trait;
 use contracts::{
     ImportedSubtitlesDto, Result, SubtitleFormatDto, SubtitleOutputDto, SubtitleService,
 };
 use domain::{
-    AssetCatalog, EditCommand, ExportRequest, Origin, ProjectId, Timeline, TrackKind, TrackState,
+    AssetCatalog, Container, EditCommand, ExportRequest, Origin, ProjectId, Timeline, TrackKind,
+    TrackState,
 };
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -63,8 +64,8 @@ fn beside(video: &Path, format: SubtitleFormatDto, replaces: bool) -> PathBuf {
         .unwrap_or(first)
 }
 
-fn save(path: &Path, timeline: &Timeline, format: SubtitleFormatDto) -> Result<()> {
-    let text = subtitles::written(&subtitles::cues(timeline), format);
+fn save(path: &Path, cues: &[Cue], format: SubtitleFormatDto) -> Result<()> {
+    let text = subtitles::written(cues, format);
     std::fs::write(path, text).map_err(|_| invalid("the subtitle file cannot be written"))
 }
 
@@ -76,7 +77,16 @@ impl Shared {
         job: &JobHandle,
         report: &dyn Fn(f32),
     ) -> Result<Option<PathBuf>> {
-        let has_captions = !subtitles::cues(&request.timeline).is_empty();
+        let output = match request.encoding.container {
+            Container::Image => SubtitleOutputDto::InVideo,
+            _ => output,
+        };
+        let cues = subtitles::cues(&request.timeline);
+        let cues = match request.range {
+            Some(range) => subtitles::within(cues, range),
+            None => cues,
+        };
+        let has_captions = !cues.is_empty();
         let replaces = request.output.exists();
         let apart = if output.is_in_video() || !has_captions {
             None
@@ -102,7 +112,7 @@ impl Shared {
             return Ok(None);
         };
         let path = beside(&request.output, format, replaces);
-        save(&path, &request.timeline, format)?;
+        save(&path, &cues, format)?;
         Ok(Some(path))
     }
 
@@ -130,10 +140,11 @@ impl Shared {
             .find(|format| is(*format))
             .ok_or_else(|| invalid("the file must end in .srt or .vtt"))?;
         let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        if subtitles::cues(&timeline).is_empty() {
+        let cues = subtitles::cues(&timeline);
+        if cues.is_empty() {
             return Err(invalid("the video has no captions"));
         }
-        save(path, &timeline, format)
+        save(path, &cues, format)
     }
 }
 

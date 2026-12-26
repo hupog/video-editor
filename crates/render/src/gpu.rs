@@ -13,6 +13,8 @@ pub enum RenderError {
     Lost(#[from] wgpu::PollError),
     #[error("the rendered frame could not be read")]
     Unreadable(#[from] wgpu::BufferAsyncError),
+    #[error("the picture is too large for the graphics card")]
+    TooLarge,
 }
 
 fn adapter(only_software: bool) -> Result<Adapter, RenderError> {

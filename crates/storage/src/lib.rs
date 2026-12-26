@@ -433,7 +433,7 @@ impl ProjectRepository for SqliteRepository {
         let stored: String = transaction
             .query_row(
                 "INSERT INTO asset (id, path, content_hash, info) VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (content_hash) DO UPDATE SET path = excluded.path
+                 ON CONFLICT (content_hash) DO UPDATE SET path = excluded.path, info = excluded.info
                  RETURNING id",
                 params![
                     asset.id.to_string(),
