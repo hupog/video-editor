@@ -443,6 +443,13 @@ impl<'a> Room<'a> {
 }
 
 fn needs(option: &ToolOption, language: Language) -> String {
+    if option.area() == Some(Area::Export) {
+        let hint = language.pick(
+            "Si está a la vista, aparece en la pantalla del proyecto",
+            "While it is shown, it appears on the project screen",
+        );
+        return hint.into();
+    }
     if option.clips.is_empty() {
         let hint = language.pick(
             "Clic derecho en una pista o en la regla",
@@ -489,6 +496,16 @@ mod tests {
         let page = space().width(Fill).height(Fill).into();
         let size = iced::Size::new(1000.0, 5000.0);
         Simulator::with_size(iced::Settings::default(), size, room.over(page))
+    }
+
+    #[test]
+    fn an_option_outside_the_timeline_does_not_send_the_user_to_a_track() {
+        for id in ["export.post", "export.rating"] {
+            let hint = needs(found(id), Language::Spanish);
+            assert!(!hint.contains("pista"), "{id}: {hint}");
+        }
+        let marker = needs(found("timeline.marker"), Language::Spanish);
+        assert!(marker.contains("regla"), "{marker}");
     }
 
     fn searching(search: &str) -> Toolbox {
