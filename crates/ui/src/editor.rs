@@ -1,5 +1,6 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
+use crate::brand;
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{Inspected, Property, heading};
@@ -19,10 +20,10 @@ use crate::timeline::{
 use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
-    AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, CreditDto, Curve,
-    ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode,
-    ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto,
-    TimelineDto, TrackDto, TrackType, TrimStyle,
+    AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
+    CreditDto, Curve, ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto,
+    PlaceMode, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto,
+    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -120,6 +121,8 @@ pub(crate) enum Message {
     Voice(voice::Message),
     MenuAsked(Rectangle),
     Examples(examples::Message),
+    BrandLoaded(Result<BrandKitDto>),
+    Branded(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +197,7 @@ enum Change {
     Apply(Vec<TimelineCommandDto>),
     FollowFace(Uuid),
     MaskFace(Uuid),
+    Branded(bool),
     Undo,
     Redo,
 }
@@ -254,6 +258,7 @@ pub(crate) struct Editor {
     duty: Option<&'static str>,
     voice: Voice,
     examples: Examples,
+    kit: Arc<BrandKitDto>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -384,14 +389,26 @@ impl Editor {
             duty: None,
             voice: Voice::default(),
             examples: Examples::default(),
+            kit: Arc::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let voice = Voice::load(&editor.services, id).map(Message::Voice);
         let examples = Examples::load(&editor.services).map(Message::Examples);
-        let task = Task::batch([load, editor.load_assets(), voice, examples]);
+        let task = Task::batch([
+            load,
+            editor.load_assets(),
+            voice,
+            examples,
+            editor.load_kit(),
+        ]);
         (editor, task)
+    }
+
+    fn load_kit(&self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        Task::perform(async move { services.brand().await }, Message::BrandLoaded)
     }
 
     pub(crate) fn layout(&self) -> Vec<f32> {
@@ -473,6 +490,7 @@ impl Editor {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
                     Change::FollowFace(clip) => services.follow_face(id, clip).await,
                     Change::MaskFace(clip) => services.mask_face(id, clip).await,
+                    Change::Branded(branded) => services.set_branded(id, branded).await,
                     Change::Undo => services.undo(id).await,
                     Change::Redo => services.redo(id).await,
                 }
@@ -725,7 +743,9 @@ impl Editor {
         let chosen: Vec<_> = self
             .clips()
             .filter(|(_, clip)| self.selection.contains(&clip.id))
-            .map(|(track, clip)| Inspected::new(track.kind, clip, &timeline))
+            .map(|(track, clip)| {
+                Inspected::new(track.kind, clip, &timeline).with_kit(Arc::clone(&self.kit))
+            })
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
             Ok([only]) => Some(only),
@@ -871,6 +891,7 @@ impl Editor {
                     "New videos will start with this design.",
                 );
                 self.notice = Some(saved.into());
+                return self.load_kit();
             }
             Message::JumpedTo(at) => self.seek_program(*at),
             _ => {}
@@ -885,6 +906,7 @@ impl Editor {
             Message::Loaded(Err(error))
             | Message::Copied(_, Err(error))
             | Message::AssetsLoaded(Err(error))
+            | Message::BrandLoaded(Err(error))
             | Message::BrandSaved(Err(error)) => {
                 self.fail(&error, language);
             }
@@ -919,6 +941,11 @@ impl Editor {
             Message::Gesture(gesture) => return self.gesture(gesture, language),
             Message::Shortcut(shortcut) => return self.shortcut(shortcut),
             Message::Edit(command) => return self.apply(vec![command]),
+            Message::Branded(branded) => return self.change(Change::Branded(branded)),
+            Message::BrandLoaded(Ok(kit)) => {
+                self.kit = Arc::new(kit);
+                self.inspect();
+            }
             Message::Adjusting(..)
             | Message::Adjusted(_)
             | Message::ColorMoved(_)
@@ -1846,6 +1873,13 @@ impl Editor {
                 .style(style::notice),
             );
         }
+        let missing = self
+            .timeline
+            .as_ref()
+            .and_then(|timeline| timeline.missing_font.as_ref());
+        if let Some(font) = missing {
+            page = page.push(brand::missing_font(font, language));
+        }
         let page = page.push(panels).into();
         match (self.menu, &self.timeline) {
             (Some(menu), Some(timeline)) => menu.over(
@@ -2187,6 +2221,8 @@ impl Editor {
         if !self.replies.is_empty() {
             content = content.push(container(scrollable(replies).width(Fill)).max_height(140));
         }
+        let is_branded = self.timeline.as_ref().is_some_and(|own| own.is_branded);
+        content = content.push(brand::switch(&self.kit, is_branded, language));
         let voice = self.voice.view(!self.brief.trim().is_empty(), language);
         scrollable(content.push(voice.map(Message::Voice)).padding(12))
             .height(Fill)
