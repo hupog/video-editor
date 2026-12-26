@@ -40,13 +40,11 @@ fn main() -> ExitCode {
             ui::show_graphics_error(setup.as_ref());
             return ExitCode::FAILURE;
         }
-        return match setup.start_again(&[AFTER_LOSS]) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(_) => {
-                ui::show_graphics_error(setup.as_ref());
-                ExitCode::FAILURE
-            }
-        };
+        if setup.start_again(&[AFTER_LOSS]).is_ok() {
+            return ExitCode::SUCCESS;
+        }
+        ui::show_graphics_error(setup.as_ref());
+        return ExitCode::FAILURE;
     }
     match ran {
         Ok(ran) => finish_with_window(&ran, setup.as_ref()),
