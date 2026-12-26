@@ -1,6 +1,9 @@
+mod coloring;
+
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::brand;
+use crate::coloring as coloring_panel;
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{Group, Inspected, PresetMessage, Presets, Property, Section, heading};
@@ -24,8 +27,8 @@ use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
-    CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState, JobStatusDto,
-    LutDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError,
+    ColorSourceDto, CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState,
+    JobStatusDto, LutDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError,
     TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
     TrimStyle,
 };
@@ -71,6 +74,7 @@ pub(crate) enum Message {
     CurveAccepted(Group),
     Unfolded(Section),
     Presets(PresetMessage),
+    Coloring(coloring_panel::Message),
     FollowFace(Uuid),
     MaskFace(Uuid),
     SaveBrand,
@@ -249,6 +253,9 @@ enum Change {
     Apply(Vec<TimelineCommandDto>),
     FollowFace(Uuid),
     MaskFace(Uuid),
+    BalanceColor(Uuid, i64),
+    MatchColor(Vec<Uuid>, ColorSourceDto),
+    FollowWithStep(Uuid, Uuid),
     CutOnBeat(Vec<Uuid>),
     RemovePauses(u64, Vec<Uuid>, PausesDto),
     Branded(bool),
@@ -317,6 +324,7 @@ pub(crate) struct Editor {
     rhythm: Rhythm,
     kit: Arc<BrandKitDto>,
     presets: Presets,
+    coloring: coloring_panel::Coloring,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -452,6 +460,7 @@ impl Editor {
             rhythm: Rhythm::default(),
             kit: Arc::default(),
             presets: Presets::default(),
+            coloring: coloring_panel::Coloring::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
@@ -468,6 +477,7 @@ impl Editor {
             examples,
             editor.load_kit(),
             editor.load_presets(),
+            editor.load_colors(),
             tools,
         ]);
         (editor, task)
@@ -557,6 +567,13 @@ impl Editor {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
                     Change::FollowFace(clip) => services.follow_face(id, clip).await,
                     Change::MaskFace(clip) => services.mask_face(id, clip).await,
+                    Change::BalanceColor(clip, at) => services.balance_color(id, clip, at).await,
+                    Change::MatchColor(clips, source) => {
+                        services.match_color(id, clips, source).await
+                    }
+                    Change::FollowWithStep(clip, step) => {
+                        services.follow_with_step(id, clip, step).await
+                    }
                     Change::CutOnBeat(clips) => services.cut_on_beat(id, clips).await,
                     Change::RemovePauses(revision, clips, pauses) => {
                         services.remove_pauses(id, revision, clips, pauses).await
@@ -920,6 +937,7 @@ impl Editor {
             }
             Err(_) => None,
         };
+        self.settle_colors();
     }
 
     fn load_pictures(&mut self) -> Task<Message> {
@@ -1026,7 +1044,7 @@ impl Editor {
             Message::ScopesToggled => {
                 let watching = self.scopes.is_none();
                 self.scopes = watching.then(Scopes::default);
-                self.surface.watch_colors(watching);
+                self.watch_scopes();
             }
             Message::CurveMoved(handles, group) => {
                 if let Some(inspected) = &mut self.inspected {
@@ -1173,6 +1191,7 @@ impl Editor {
             Message::Rhythm(message) => return self.rhythm_changed(message, language),
             Message::Posts(message) => return self.posts_changed(message, language),
             Message::Presets(message) => return self.preset_changed(message, language),
+            Message::Coloring(message) => return self.coloring_changed(message, language),
             other => return self.work(other, language),
         }
         Task::none()
@@ -1310,7 +1329,7 @@ impl Editor {
             .posts
             .flush(&self.services, self.project.id)
             .map(Message::Posts);
-        let saved = Task::batch([saved, posts]);
+        let saved = Task::batch([saved, posts, self.stop_comparing()]);
         if self.dictating.take().is_none() {
             return saved;
         }
@@ -1440,6 +1459,7 @@ impl Editor {
                 if let Some(asset) = found {
                     self.source = Some(Source::new(asset, STILL_SECONDS * TICKS_PER_SECOND));
                     self.watch_source(true, language);
+                    return self.stop_comparing();
                 }
             }
             Message::ViewChosen(source) => self.watch_source(*source, language),
@@ -2466,11 +2486,18 @@ impl Editor {
         ]
         .spacing(6)
         .align_y(Center);
+        let picture = shader(Monitor(Arc::clone(&self.surface)))
+            .width(Fill)
+            .height(Fill);
+        let target = shown.filter(|_| self.coloring.picking.is_some());
+        let target = target.map(|timeline| {
+            let size = (timeline.width, timeline.height);
+            coloring_panel::eyedropper(size, self.coloring.aim)
+        });
         let mut content = column![
             views,
-            shader(Monitor(Arc::clone(&self.surface)))
-                .width(Fill)
-                .height(Fill),
+            self.coloring.divider(language),
+            stack![picture].extend(target),
         ]
         .spacing(8)
         .padding(8);
@@ -2493,9 +2520,16 @@ impl Editor {
     }
 
     fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
-        let content = match &self.inspected {
-            Some(inspected) => inspected.view(language, self.playhead, self.scopes.as_ref()),
-            None => self.assistant(language, assistants),
+        let content = if let Some(inspected) = &self.inspected {
+            inspected.view(language, self.playhead, self.scopes.as_ref())
+        } else {
+            let clips = self.colored().len();
+            let has = |option: &str| self.toolbox.shows(option);
+            let colors = (clips > 1).then(|| self.coloring.together(clips, &has, language));
+            Column::new()
+                .push(colors.flatten())
+                .push(self.assistant(language, assistants))
+                .into()
         };
         container(content)
             .width(Fill)
