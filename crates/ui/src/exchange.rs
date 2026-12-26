@@ -2,7 +2,7 @@ use crate::SharedServices;
 use crate::focus::{self, button};
 use crate::style;
 use crate::texts::Language;
-use contracts::{ExchangeKindDto, ExchangeReportDto, ImportEditDto, Result};
+use contracts::{ExchangeKindDto, ExchangeReportDto, ImportEditDto, Result, clip_count};
 use iced::widget::{Column, column, container, row, text};
 use iced::{Center, Element, Fill, Task};
 use std::path::{Path, PathBuf};
@@ -235,13 +235,13 @@ fn told<'a>(
     let head = match sent {
         Some(true) => {
             let label = language.pick("Guardado en", "Saved to");
-            format!("{label} {} ({} clips)", report.path, report.clips)
+            format!("{label} {} ({})", report.path, clip_count(report.clips))
         }
         Some(false) => {
             let label = language.pick("Montaje añadido", "Edit added");
-            format!("{label}: {} ({} clips)", report.name, report.clips)
+            format!("{label}: {} ({})", report.name, clip_count(report.clips))
         }
-        None => format!("{} ({} clips)", report.name, report.clips),
+        None => format!("{} ({})", report.name, clip_count(report.clips)),
     };
     let lost: Vec<_> = report
         .media

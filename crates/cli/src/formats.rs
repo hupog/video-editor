@@ -3,6 +3,7 @@ use clap::{Args, Subcommand};
 use contracts::{
     ExchangeKindDto, ExchangeReportDto, ExportDto, ExportSettingsDto, FileFormatDto, FrameRateDto,
     ImportEditDto, LanguageDto, QualityDto, ResolutionDto, ServiceError, TimelineCommandDto,
+    clip_count,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -152,7 +153,7 @@ pub enum FormatAction {
 }
 
 fn told(report: &ExchangeReportDto, out: &mut (dyn Write + Send)) -> std::io::Result<()> {
-    writeln!(out, "{}: {} clips", report.name, report.clips)?;
+    writeln!(out, "{}: {}", report.name, clip_count(report.clips))?;
     for media in report.media.iter().filter(|media| !media.found) {
         writeln!(out, "No se encuentra: {}", media.name)?;
     }

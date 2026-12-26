@@ -40,7 +40,7 @@ pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
 pub use exchange::{
     ExchangeKindDto, ExchangeReportDto, ExchangeService, ImportEditDto, LossDto, LossKindDto,
-    MediaReferenceDto,
+    MediaReferenceDto, clip_count,
 };
 pub use formats::{ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto};
 pub use graphics::{

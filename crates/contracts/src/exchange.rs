@@ -1,3 +1,5 @@
+mod single;
+
 use crate::error::Result;
 use crate::formats::FrameRateDto;
 use crate::model::LanguageDto;
@@ -178,8 +180,21 @@ pub struct LossDto {
 
 impl LossDto {
     pub fn explained(self, language: LanguageDto) -> String {
+        if self.count == 1 {
+            let (spanish, english) = self.kind.single();
+            let told = match language {
+                LanguageDto::Spanish => spanish,
+                LanguageDto::English => english,
+            };
+            return told.into();
+        }
         format!("{} {}", self.count, self.kind.explained(language))
     }
+}
+
+pub fn clip_count(count: usize) -> String {
+    let noun = if count == 1 { "clip" } else { "clips" };
+    format!("{count} {noun}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,4 +230,34 @@ pub trait ExchangeService: Send + Sync {
     ) -> Result<ExchangeReportDto>;
     async fn check_edit(&self, project: Uuid, edit: ImportEditDto) -> Result<ExchangeReportDto>;
     async fn import_edit(&self, project: Uuid, edit: ImportEditDto) -> Result<ExchangeReportDto>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_item_is_told_in_singular_and_more_in_plural() {
+        let told = |count, language| {
+            let kind = LossKindDto::Transitions;
+            LossDto { kind, count }.explained(language)
+        };
+        let (es, en) = (LanguageDto::Spanish, LanguageDto::English);
+        assert_eq!(told(1, es), "1 transición, que queda como corte");
+        assert_eq!(told(2, es), "2 transiciones, que quedan como cortes");
+        assert_eq!(told(1, en), "1 transition, kept as a cut");
+        assert_eq!(told(2, en), "2 transitions, kept as cuts");
+        assert_eq!(clip_count(1), "1 clip");
+        assert_eq!(clip_count(0), "0 clips");
+    }
+
+    #[test]
+    fn a_different_frame_rate_is_not_counted() {
+        let loss = LossDto {
+            kind: LossKindDto::FrameRate,
+            count: 1,
+        };
+        let told = loss.explained(LanguageDto::Spanish);
+        assert!(told.starts_with("Los fotogramas"), "{told}");
+    }
 }

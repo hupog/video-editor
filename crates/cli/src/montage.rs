@@ -2,7 +2,7 @@ use crate::{CliError, Services, clock, edit, finish, show, ticks};
 use clap::{Subcommand, ValueEnum};
 use contracts::{
     AttributeGroup, Curve, LimitDto, MontageDto, RatePointDto, ServiceError, TimelineCommandDto,
-    TintDto,
+    TintDto, clip_count,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -343,8 +343,10 @@ async fn saved<S: Services>(
                 let length = clock(version.duration_ticks);
                 writeln!(
                     out,
-                    "{}  {length}  {} clips  {}",
-                    version.id, version.clips, version.name
+                    "{}  {length}  {}  {}",
+                    version.id,
+                    clip_count(version.clips),
+                    version.name
                 )?;
             }
         }
