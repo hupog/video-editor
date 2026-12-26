@@ -2,7 +2,7 @@ use crate::style::{self, Colors};
 use crate::texts::Language;
 use contracts::LevelsDto;
 use iced::widget::canvas::{self, Canvas, Frame, Geometry};
-use iced::widget::{Row, container, text};
+use iced::widget::{Row, text};
 use iced::{Center, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 use std::time::Instant;
 use uuid::Uuid;
@@ -11,8 +11,7 @@ const LOWEST_DB: f32 = -60.0;
 const LOUD_DB: f32 = -9.0;
 const FALL_DB_PER_SECOND: f32 = 24.0;
 pub(crate) const BAR: f32 = 3.0;
-const WIDTH: f32 = 110.0;
-const WARNING_WIDTH: f32 = 62.0;
+const WIDTH: f32 = 90.0;
 
 type Peak = [f32; 2];
 
@@ -82,14 +81,14 @@ impl Meters {
         let bars = Canvas::new(Master(self.shown.master))
             .width(WIDTH)
             .height(2.0 * BAR + 1.0);
-        let warning = self.shown.overloaded.then(|| {
-            let label = language.pick("SATURA", "OVERLOAD");
-            text(label).size(10).style(style::danger)
-        });
+        let label = if self.shown.overloaded {
+            text(language.pick("SATURA", "OVERLOAD")).style(style::danger)
+        } else {
+            text("dB").style(style::muted)
+        };
         Row::new()
-            .push(text("dB").size(11).style(style::muted))
+            .push(label.size(11))
             .push(bars)
-            .push(container(warning.unwrap_or_else(|| text("").size(10))).width(WARNING_WIDTH))
             .spacing(6)
             .align_y(Center)
             .into()
