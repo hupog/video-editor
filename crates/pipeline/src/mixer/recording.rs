@@ -20,6 +20,7 @@ fn readable<T>(
     unreadable: Unreadable,
 ) -> Result<Option<T>, MediaError> {
     match result {
+        Err(MediaError::Cancelled) => Err(MediaError::Cancelled),
         Err(error) if unreadable == Unreadable::Silence => {
             tracing::warn!(%error, "a clip will be silent");
             Ok(None)
