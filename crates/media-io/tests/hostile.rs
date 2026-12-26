@@ -231,3 +231,34 @@ fn a_sound_with_an_impossible_sample_rate_is_refused_without_reserving_its_lengt
     let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(1000)).unwrap();
     assert!(read_audio(&path, Some(range), format, &CancelFlag::default()).is_err());
 }
+
+#[test]
+fn a_sound_with_impossible_values_only_gives_values_that_can_be_mixed() {
+    let folder = TempDir::new().unwrap();
+    let samples: Vec<_> = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX, 0.5]
+        .into_iter()
+        .cycle()
+        .take(8000)
+        .flat_map(f32::to_le_bytes)
+        .collect();
+    let format = [
+        &3_u16.to_le_bytes()[..],
+        &1_u16.to_le_bytes(),
+        &8000_u32.to_le_bytes(),
+        &32_000_u32.to_le_bytes(),
+        &4_u16.to_le_bytes(),
+        &32_u16.to_le_bytes(),
+    ]
+    .concat();
+    let body = [
+        b"WAVE".to_vec(),
+        chunk(*b"fmt ", &format),
+        chunk(*b"data", &samples),
+    ]
+    .concat();
+    let path = folder.path().join("impossible.wav");
+    std::fs::write(&path, chunk(*b"RIFF", &body)).unwrap();
+    let heard = read_audio(&path, None, MONO, &CancelFlag::default()).unwrap();
+    assert!(heard.iter().all(|sample| sample.abs() <= 1000.0));
+    assert!(heard.iter().any(|sample| (sample - 0.5).abs() < 1e-3));
+}

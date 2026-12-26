@@ -9,6 +9,7 @@ const FILTER_ROOM: usize = 1024;
 const PREROLL: TimeCode = TimeCode::from_millis(200);
 const LONGEST_FRAME: TimeCode = TimeCode::from_millis(60_000);
 const LONGEST: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
+const LOUDEST: f32 = 1000.0;
 const MAX_DRIFT_MS: i64 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,7 +159,7 @@ impl SoundReader {
             .0
             .iter()
             .take(count * self.format.channels)
-            .map(|bytes| f32::from_ne_bytes(*bytes))
+            .map(|bytes| possible(f32::from_ne_bytes(*bytes)))
             .collect();
         self.cursor = Some(at + i64::try_from(count).unwrap_or(0));
         Ok((at, values))
@@ -210,6 +211,14 @@ pub fn visit_audio(
         }
     }
     Ok(())
+}
+
+const fn possible(sample: f32) -> f32 {
+    if sample.is_finite() {
+        sample.clamp(-LOUDEST, LOUDEST)
+    } else {
+        0.0
+    }
 }
 
 fn too_long() -> MediaError {
