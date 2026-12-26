@@ -118,3 +118,11 @@ fn marks_that_are_never_closed_do_not_hold_the_reading() {
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
+
+#[test]
+fn many_subtitles_at_the_same_moment_do_not_join_into_an_endless_text() {
+    let cue = format!("00:01.000 --> 00:02.000\n{}\n\n", "palabra ".repeat(100));
+    let read = read(cue.repeat(1000).as_bytes()).unwrap();
+    assert_eq!(read.cues.len(), 1);
+    assert!(read.cues[0].text.chars().count() <= 1000);
+}

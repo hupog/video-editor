@@ -174,7 +174,9 @@ fn in_turns(cues: Vec<Cue>) -> Vec<Cue> {
         match result.last_mut() {
             Some(last) if last.start == cue.start => {
                 last.end = last.end.max(cue.end);
-                last.text = format!("{} {}", last.text, cue.text);
+                let used = last.text.chars().count();
+                let more = format!(" {}", cue.text);
+                last.text.extend(more.chars().take(LONGEST_TEXT - used));
             }
             Some(last) => {
                 last.end = last.end.min(cue.start);
