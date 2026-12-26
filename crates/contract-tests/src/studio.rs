@@ -236,6 +236,12 @@ impl MontageService for FakeServices {
     }
 
     async fn duplicate(&self, project: Uuid, name: String) -> Result<ProjectSummary> {
-        Ok(ProjectSummary { id: project, name })
+        let mut state = self.known(project)?;
+        let copy = ProjectSummary {
+            id: Uuid::now_v7(),
+            name,
+        };
+        state.projects.push(copy.clone());
+        Ok(copy)
     }
 }

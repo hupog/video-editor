@@ -590,7 +590,6 @@ impl Montage {
             Some(Message::PanelChosen(None)),
         );
         container(column![content, close].spacing(10).padding(12))
-            .id(crate::focus::DIALOG)
             .width(Fill)
             .height(Fill)
             .into()

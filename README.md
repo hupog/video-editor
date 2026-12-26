@@ -146,6 +146,43 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 
 El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
 
+## Edición profesional
+Todo lo de esta sección es un solo paso de deshacer, lo puede hacer también la IA y funciona dentro de los clips anidados. Las opciones están en el clic derecho, en el inspector y en los atajos, que se pueden cambiar.
+
+**Huecos y marcas**
+- **Cerrar huecos:** clic derecho en una pista vacía, de esa pista o de todo el montaje. Si al cerrar uno se chocaría con otro clip, ese hueco se queda.
+- **Marcas:** `I` y `O` señalan un tramo del montaje. `;` lo **levanta** (deja el hueco) y `'` lo **extrae** (cierra el hueco). Las pistas bloqueadas no cambian.
+- **Tres puntos:** pon marcas en el origen y en el montaje, y pulsa `,` o `.`. Con tres se calcula la cuarta; con las cuatro, manda el tramo del montaje.
+- **Sustituir un clip:** abre el medio en **Origen** y elige **Sustituir por lo abierto en Origen**. Conserva sitio, duración y ajustes, y rehace los subtítulos si es la pista principal.
+- **Buscar en el origen:** `F` abre el medio en el mismo fotograma. Desde el origen, `F` te lleva a donde se usa en el montaje.
+- **Cortar por escenas:** corta el clip en cada cambio de plano que encontró el análisis.
+
+**Velocidad**
+- **Congelar:** `Mayús+F` mantiene la imagen del cursor 2 segundos; estira el clip para cambiarlo. El sonido del clip se calla y continúa después.
+- **Al revés:** imagen y sonido.
+- **Velocidad variable:** añade puntos en el cursor y mueve su porcentaje. El sonido, los subtítulos, las máscaras y los fotogramas clave siguen a la imagen.
+- **Que dure:** escribe los segundos y se ajusta la velocidad, entre 10 % y 1000 %.
+- **Conservar el tono de voz:** la voz no suena aguda ni grave. Está pensado para voz: con música o fuera de 50 %-200 % se nota.
+- Si el vídeo y su audio no empiezan y acaban a la vez, sepáralos antes de usar velocidad variable o al revés.
+
+**Ajustes, grupos y nombres**
+- **Pegar ajustes** (`Ctrl+Alt+V`) y **Quitar ajustes**: eliges cuáles (imagen, color, máscara, sonido, velocidad, transición) y en qué clips.
+- **Agrupar** (`Ctrl+G`): los clips se eligen y se mueven juntos.
+- **Nombre y color** del clip en el inspector. Los **marcadores** tienen nombre, color y nota, y una lista para saltar a ellos.
+
+**Cambios de la IA solo en una parte**
+- Clic derecho en los clips elegidos y **Pedir un cambio a la IA solo aquí…**, o pon marcas y elige **Cambiar solo entre las marcas**.
+- Lo que está fuera no cambia: lo que viene después puede desplazarse, nada más. Los subtítulos y títulos que caen encima de un clip elegido cuentan como suyos.
+- Con marcas, los clips que cruzan una marca se cortan en ella.
+
+**Versiones y copias**
+- **Versiones** guarda el montaje con un nombre. Al abrir una se puede deshacer, así que no pierdes lo que tenías.
+- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje y los medios, pero no las versiones ni el historial de deshacer.
+
+Un clip anidado con velocidad variable o al revés no se puede desanidar hasta que vuelva a su velocidad normal.
+
+Por línea de comandos: `montage <proyecto> …` (`montage --help` muestra la lista).
+
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.
 

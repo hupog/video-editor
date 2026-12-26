@@ -15,7 +15,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 pub(crate) struct State {
-    projects: Vec<ProjectSummary>,
+    pub(crate) projects: Vec<ProjectSummary>,
     pub(crate) timeline: TimelineDto,
     done: Vec<Vec<TrackDto>>,
     undone: Vec<Vec<TrackDto>>,
@@ -169,7 +169,7 @@ impl FakeServices {
         self.state.lock().unwrap()
     }
 
-    fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
+    pub(crate) fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
         let state = self.state();
         if state.projects.iter().any(|known| known.id == project) {
             Ok(state)

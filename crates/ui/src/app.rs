@@ -28,6 +28,8 @@ enum Message {
     Create,
     Created(Result<ProjectSummary>),
     Open(Uuid),
+    Duplicate(Uuid),
+    Duplicated(Result<ProjectSummary>),
     ProfileLoaded(Result<Option<EditorialProfileDto>>),
     Assistants(assistants::Message),
     Examples(examples::Message),
@@ -176,6 +178,20 @@ impl App {
         self.language.pick("Editor de vídeo", "Video editor").into()
     }
 
+    fn duplicate(&self, id: Uuid) -> Task<Message> {
+        let found = self.projects.iter().find(|project| project.id == id);
+        let Some(project) = found else {
+            return Task::none();
+        };
+        let kept: String = project.name.chars().take(70).collect();
+        let name = format!("{kept} ({})", self.language.pick("copia", "copy"));
+        let services = Arc::clone(&self.services);
+        Task::perform(
+            async move { services.duplicate(id, name).await },
+            Message::Duplicated,
+        )
+    }
+
     fn load_projects(&self) -> Task<Message> {
         let services = Arc::clone(&self.services);
         Task::perform(async move { services.list().await }, Message::Projects)
@@ -306,6 +322,8 @@ impl App {
                     return self.open(project);
                 }
             }
+            Message::Duplicate(id) => return self.duplicate(id),
+            Message::Duplicated(Ok(_)) => return self.load_projects(),
             Message::ProfileLoaded(Ok(profile)) => self.profile.load(profile.unwrap_or_default()),
             Message::Profile(message) => return self.edit_profile(message),
             Message::ProfileSaved(Ok(())) => {
@@ -314,6 +332,7 @@ impl App {
             }
             Message::Projects(Err(error))
             | Message::Created(Err(error))
+            | Message::Duplicated(Err(error))
             | Message::ProfileLoaded(Err(error))
             | Message::ProfileSaved(Err(error)) => {
                 self.notice = Some(self.language.error(&error));
@@ -505,11 +524,18 @@ impl App {
             .iter()
             .fold(Column::new().spacing(6), |list, project| {
                 list.push(
-                    button(text(&project.name).size(14))
-                        .width(Fill)
-                        .padding(10)
-                        .style(style::quiet)
-                        .on_press(Message::Open(project.id)),
+                    row![
+                        button(text(&project.name).size(14))
+                            .width(Fill)
+                            .padding(10)
+                            .style(style::quiet)
+                            .on_press(Message::Open(project.id)),
+                        button(text(language.pick("Duplicar", "Duplicate")).size(12))
+                            .style(style::quiet)
+                            .on_press(Message::Duplicate(project.id)),
+                    ]
+                    .spacing(6)
+                    .align_y(Center),
                 )
             });
         let other_theme = match self.setup.current().theme {
