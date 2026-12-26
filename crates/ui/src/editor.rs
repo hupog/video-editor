@@ -9,6 +9,7 @@ use crate::menu::{Choice, Context, Menu};
 use crate::monitor::Monitor;
 use crate::multicam;
 use crate::nested::Nested;
+use crate::posts::{self, Posts};
 use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
 use crate::style;
@@ -21,8 +22,8 @@ use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto, CreditDto, Curve,
     ExportDto, FormatDto, JobId, JobOutcome, JobState, JobStatusDto, LutDto, PlaceMode,
-    ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto,
-    TimelineDto, TrackDto, TrackType, TrimStyle,
+    PlatformDto, ProjectSummary, Result, ServiceError, TICKS_PER_SECOND, ThumbnailDto,
+    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -118,6 +119,8 @@ pub(crate) enum Message {
     NestedClosed,
     Web(web::Event),
     Voice(voice::Message),
+    Posts(posts::Message),
+    PlatformToggled(PlatformDto),
     MenuAsked(Rectangle),
     Examples(examples::Message),
 }
@@ -144,10 +147,48 @@ pub(crate) enum Afterwards {
 struct Exporting {
     formats: Vec<FormatDto>,
     social_loudness: bool,
+    platform: Option<PlatformDto>,
 }
 
 impl Exporting {
-    fn view(&self, language: Language) -> Element<'_, Message> {
+    fn toggle(&mut self, platform: PlatformDto) {
+        if self.platform == Some(platform) {
+            self.platform = None;
+            return;
+        }
+        self.platform = Some(platform);
+        self.formats = vec![platform.preset().format];
+        self.social_loudness = true;
+    }
+
+    fn view(&self, duration: i64, language: Language) -> Element<'_, Message> {
+        let platforms = posts::platforms(|platform| self.platform == Some(platform));
+        let platforms = row![
+            Space::new().width(Fill),
+            text(language.pick("Ajustar a", "Set up for")).size(12),
+            Element::from(platforms).map(Message::PlatformToggled),
+        ]
+        .spacing(8)
+        .align_y(Center);
+        let notice = self
+            .platform
+            .and_then(|platform| platform.length_notice(duration, language.into()));
+        let notice = notice.map(|notice| {
+            let anyway =
+                language.pick("Puedes exportarlo igualmente.", "You can export it anyway.");
+            row![
+                Space::new().width(Fill),
+                text(format!("{notice} {anyway}"))
+                    .size(12)
+                    .style(text::warning),
+            ]
+        });
+        column![platforms, self.options(language), notice]
+            .spacing(8)
+            .into()
+    }
+
+    fn options(&self, language: Language) -> Element<'_, Message> {
         let toggle = |label, active, message| {
             button(text(label).size(12))
                 .padding([4, 10])
@@ -253,6 +294,7 @@ pub(crate) struct Editor {
     web: web::Search,
     duty: Option<&'static str>,
     voice: Voice,
+    posts: Posts,
     examples: Examples,
 }
 
@@ -383,6 +425,7 @@ impl Editor {
             web: web::Search::default(),
             duty: None,
             voice: Voice::default(),
+            posts: Posts::new(language),
             examples: Examples::default(),
         };
         let services = Arc::clone(&editor.services);
@@ -390,7 +433,8 @@ impl Editor {
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let voice = Voice::load(&editor.services, id).map(Message::Voice);
         let examples = Examples::load(&editor.services).map(Message::Examples);
-        let task = Task::batch([load, editor.load_assets(), voice, examples]);
+        let posts = Posts::load(&editor.services, id).map(Message::Posts);
+        let task = Task::batch([load, editor.load_assets(), voice, posts, examples]);
         (editor, task)
     }
 
@@ -954,6 +998,7 @@ impl Editor {
             Message::NoticeClosed => self.notice = None,
             Message::Web(event) => return self.web_event(event, language),
             Message::Voice(message) => return self.voice_changed(message, language),
+            Message::Posts(message) => return self.posts_changed(message, language),
             other => return self.work(other, language),
         }
         Task::none()
@@ -1046,6 +1091,11 @@ impl Editor {
             .voice
             .flush(&self.services, self.project.id)
             .map(Message::Voice);
+        let posts = self
+            .posts
+            .flush(&self.services, self.project.id)
+            .map(Message::Posts);
+        let saved = Task::batch([saved, posts]);
         if self.dictating.take().is_none() {
             return saved;
         }
@@ -1105,6 +1155,50 @@ impl Editor {
             }
         }
         Task::none()
+    }
+
+    fn posts_changed(&mut self, message: posts::Message, language: Language) -> Task<Message> {
+        let project = self.project.id;
+        let told = match message {
+            posts::Message::Loaded(Ok(posts)) => {
+                self.posts.show_all(posts);
+                return Task::none();
+            }
+            posts::Message::Loaded(Err(error)) | posts::Message::CreditsReady(Err(error)) => {
+                self.fail(&error, language);
+                return Task::none();
+            }
+            posts::Message::Write => {
+                let (platform, language) = self.posts.target();
+                return self.ask(AiRequestDto::Post { platform, language });
+            }
+            posts::Message::Saved(result) => {
+                if let Err(error) = result {
+                    self.fail(&error, language);
+                }
+                let next = self.posts.saved(&self.services, project);
+                return next.map(Message::Posts);
+            }
+            posts::Message::CopyTitle => (
+                self.posts.copied_title(),
+                language.pick("Título copiado.", "Title copied.").into(),
+            ),
+            posts::Message::CopyText => {
+                let services = Arc::clone(&self.services);
+                return Task::perform(
+                    async move { services.credits(project).await },
+                    posts::Message::CreditsReady,
+                )
+                .map(Message::Posts);
+            }
+            posts::Message::CreditsReady(Ok(credits)) => self.posts.copied_text(&credits, language),
+            change => {
+                self.posts.edit(change);
+                return self.posts.save(&self.services, project).map(Message::Posts);
+            }
+        };
+        self.notice = Some(told.1);
+        iced::clipboard::write(told.0)
     }
 
     fn microphone(&self, target: Prompt, language: Language) -> Element<'_, Message> {
@@ -1179,6 +1273,7 @@ impl Editor {
                 self.exporting = shown.then(|| Exporting {
                     formats: current.into_iter().collect(),
                     social_loudness: true,
+                    platform: None,
                 });
             }
             Message::FormatToggled(format) => {
@@ -1193,13 +1288,25 @@ impl Editor {
                     }
                 }
             }
+            Message::PlatformToggled(platform) => {
+                if let Some(exporting) = &mut self.exporting {
+                    exporting.toggle(platform);
+                }
+            }
             Message::LoudnessToggled => {
                 if let Some(exporting) = &mut self.exporting {
                     exporting.social_loudness = !exporting.social_loudness;
                 }
             }
             Message::ChooseExport => {
-                let name = format!("{}.mp4", self.project.name);
+                let platform = self
+                    .exporting
+                    .as_ref()
+                    .and_then(|exporting| exporting.platform);
+                let suffix = platform.map_or_else(String::new, |platform| {
+                    format!("-{}", platform.preset().slug)
+                });
+                let name = format!("{}{suffix}.mp4", self.project.name);
                 return Task::perform(choose_output(name), Message::ExportChosen);
             }
             Message::ExportChosen(Some(path)) => {
@@ -1212,7 +1319,11 @@ impl Editor {
                     output: path.to_string_lossy().into_owned(),
                     formats: exporting.formats,
                     social_loudness: exporting.social_loudness,
+                    platform: exporting.platform,
                 };
+                if let Some(platform) = exporting.platform {
+                    self.posts.choose(platform);
+                }
                 return Task::perform(
                     async move { services.export(id, options).await },
                     Message::JobStarted,
@@ -1288,6 +1399,7 @@ impl Editor {
             Message::ShowExport(_)
             | Message::FormatToggled(_)
             | Message::LoudnessToggled
+            | Message::PlatformToggled(_)
             | Message::ChooseExport
             | Message::ExportChosen(Some(_)) => return self.export(message),
             Message::JobStarted(Ok(job)) | Message::PreviewStarted(Ok(Some(job))) => {
@@ -1375,6 +1487,9 @@ impl Editor {
                     AiRequestDto::Draft { brief } => services.generate_draft(id, brief).await,
                     AiRequestDto::Change { request } => services.refine(id, request).await,
                     AiRequestDto::Script { brief } => services.write_script(id, brief).await,
+                    AiRequestDto::Post { platform, language } => {
+                        services.write_post(id, platform, language).await
+                    }
                 }
             },
             Message::JobStarted,
@@ -1424,6 +1539,10 @@ impl Editor {
                 self.voice.show(&voice);
                 Task::none()
             }
+            JobOutcome::PostWritten { post } => {
+                self.posts.show(post);
+                Task::none()
+            }
             JobOutcome::VoiceAttached {
                 without_captions, ..
             } => {
@@ -1449,6 +1568,7 @@ impl Editor {
             JobOutcome::Exported { paths } => {
                 let label = language.pick("Exportado en", "Exported to");
                 self.notice = Some(format!("{label} {}", paths.join(" · ")));
+                self.examples.ask_rating();
                 let examples = Examples::load(&self.services).map(Message::Examples);
                 Task::batch([self.credits(web::Event::Exported), examples])
             }
@@ -1846,6 +1966,9 @@ impl Editor {
                 .style(style::notice),
             );
         }
+        if let Some(question) = self.examples.question(self.project.id, language) {
+            page = page.push(question.map(Message::Examples));
+        }
         let page = page.push(panels).into();
         match (self.menu, &self.timeline) {
             (Some(menu), Some(timeline)) => menu.over(
@@ -1861,6 +1984,12 @@ impl Editor {
             ),
             _ => stack![page].into(),
         }
+    }
+
+    fn duration(&self) -> i64 {
+        self.timeline
+            .as_ref()
+            .map_or(0, |timeline| timeline.duration_ticks)
     }
 
     fn bar(&self, language: Language) -> Element<'_, Message> {
@@ -1892,7 +2021,8 @@ impl Editor {
         );
         match &self.exporting {
             Some(exporting) => {
-                let options = container(exporting.view(language)).id(focus::DIALOG);
+                let options =
+                    container(exporting.view(self.duration(), language)).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }
             None => column![bar].into(),
@@ -2188,9 +2318,12 @@ impl Editor {
             content = content.push(container(scrollable(replies).width(Fill)).max_height(140));
         }
         let voice = self.voice.view(!self.brief.trim().is_empty(), language);
-        scrollable(content.push(voice.map(Message::Voice)).padding(12))
-            .height(Fill)
-            .into()
+        let posts = self.posts.view(self.clips().next().is_some(), language);
+        content = content
+            .push(voice.map(Message::Voice))
+            .push(posts.map(Message::Posts))
+            .push(engine(assistants.summary(Job::Posts, language), language));
+        scrollable(content.padding(12)).height(Fill).into()
     }
 
     fn timeline_view(&self, language: Language) -> Element<'_, Message> {

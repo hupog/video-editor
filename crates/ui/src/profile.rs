@@ -228,8 +228,8 @@ impl Profile {
         let mut list = column![
             text(pick("Lo que he aprendido de ti", "What I learned from you")).size(13),
             text(pick(
-                "Si corriges lo mismo en 5 vídeos exportados, los borradores siguientes ya lo traen. Todo se queda en tu equipo.",
-                "When you correct the same thing in 5 exported videos, the next drafts include it. Everything stays on your computer.",
+                "Si corriges lo mismo en 5 vídeos exportados, los borradores siguientes ya lo traen. Los que marcas con «Me gusta» cuentan doble y los de «No me gusta» no cuentan. Todo se queda en tu equipo.",
+                "When you correct the same thing in 5 exported videos, the next drafts include it. The ones you like count twice and the ones you dislike do not count. Everything stays on your computer.",
             ))
             .size(12)
             .style(style::muted),

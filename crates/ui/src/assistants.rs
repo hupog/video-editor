@@ -12,6 +12,7 @@ use std::sync::Arc;
 pub(crate) enum Job {
     Drafts,
     Changes,
+    Posts,
 }
 
 #[derive(Clone, Debug)]
@@ -69,16 +70,16 @@ const fn hint(connection: AiConnectionDto, language: Language) -> &'static str {
             "Uses Ollama. Nothing leaves your computer.",
         ),
         AiConnectionDto::ClaudePlan => language.pick(
-            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
-            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to Anthropic.",
+            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
         AiConnectionDto::ChatGptPlan => language.pick(
-            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
-            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to OpenAI.",
+            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to OpenAI.",
         ),
         AiConnectionDto::ClaudeKey => language.pick(
-            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
-            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos, your request, your profile and the measures and lines of your example videos to Anthropic.",
+            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
     }
 }
@@ -141,6 +142,7 @@ impl Assistants {
         match job {
             Job::Drafts => self.settings.drafts.as_ref(),
             Job::Changes => self.settings.changes.as_ref(),
+            Job::Posts => self.settings.posts.as_ref(),
         }
     }
 
@@ -151,9 +153,20 @@ impl Assistants {
 
     pub(crate) fn summary(&self, job: Job, language: Language) -> String {
         self.chosen(job).map_or_else(
-            || language.pick("Sin IA", "No AI").into(),
+            || self.without_choice(job, language).into(),
             |chosen| format!("{} · {}", label(chosen.connection, language), chosen.model),
         )
+    }
+
+    const fn without_choice(&self, job: Job, language: Language) -> &'static str {
+        if matches!(job, Job::Posts) && !self.settings.is_off() {
+            language.pick(
+                "La de los borradores, con un modelo más ligero si lo hay",
+                "The one for drafts, with a lighter model if there is one",
+            )
+        } else {
+            language.pick("Sin IA", "No AI")
+        }
     }
 
     fn choose(
@@ -167,6 +180,7 @@ impl Assistants {
         match job {
             Job::Drafts => self.settings.drafts = chosen,
             Job::Changes => self.settings.changes = chosen,
+            Job::Posts => self.settings.posts = chosen,
         }
         let services = Arc::clone(services);
         let settings = self.settings.clone();
@@ -280,6 +294,14 @@ impl Assistants {
                 ),
                 language,
             ))
+            .push(self.job(
+                Job::Posts,
+                pick(
+                    "Escribir el título, la descripción y los hashtags",
+                    "Write the title, the description and the hashtags",
+                ),
+                language,
+            ))
             .push(fixed(
                 pick("Transcribir lo que se dice", "Transcribe speech"),
                 pick(
@@ -313,7 +335,7 @@ impl Assistants {
     fn job(&self, job: Job, title: &'static str, language: Language) -> Element<'_, Message> {
         let connection = self.connection(job);
         let off = chip(
-            language.pick("Sin IA", "No AI").into(),
+            self.without_choice(job, language).into(),
             connection.is_none(),
             Message::ConnectionChosen(job, None),
         );
@@ -482,6 +504,7 @@ mod tests {
             settings: AiSettingsDto {
                 drafts: Some(plan.clone()),
                 changes: Some(model(AiConnectionDto::ChatGptPlan, "gpt-5.6-terra")),
+                posts: None,
             },
             models: HashMap::from([
                 (

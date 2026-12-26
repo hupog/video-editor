@@ -94,6 +94,17 @@ Espacio reproduce salvo si el marco está en un botón o escribes en un campo de
 ## Exportar
 Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está. Si se piden varios y ya existe un archivo con ese nombre, el nuevo lleva un número detrás: no se borra nada.
 
+## Publicar
+La aplicación prepara el vídeo y su texto, pero no sube nada: lo publicas tú.
+
+- **Ajustar a una plataforma:** al pulsar **Exportar**, elige TikTok, Instagram Reels, YouTube Shorts, LinkedIn o YouTube. Se ponen solos el formato, la resolución, 30 fotogramas por segundo, la calidad y el volumen; los formatos y el volumen se pueden cambiar después. Si el vídeo pasa de un límite de la plataforma, avisa y deja exportar. Si ya existe un archivo con ese nombre, el nuevo lleva un número detrás. Las opciones de cada plataforma están en `crates/contracts/src/platforms.rs`.
+- **👍 o 👎:** aparecen tras exportar y también en la pestaña **Ejemplos**; son opcionales. Un vídeo que te gusta cuenta más como ejemplo y vale doble en lo que la aplicación aprende de tus correcciones; uno que no te gusta no se usa. Pulsa otra vez para quitarlo. Exportar de nuevo conserva la valoración.
+- **Texto para publicar:** está al final del panel de la IA. **Escribir texto con IA** redacta el título, la descripción y los hashtags para la plataforma y el idioma elegidos (español o inglés). Se edita a mano y se guarda uno por plataforma. **Copiar texto** añade los créditos obligatorios del material de internet.
+
+La IA de estos textos se elige en **Ajustes de IA**. Si no eliges ninguna, se usa la de los borradores; con Claude, en su modelo ligero (Haiku). Con una IA en la nube sale lo que se dice en el montaje, sus títulos y subtítulos, la última petición con la que se generó un borrador y tu perfil. No salen los nombres de los archivos ni la valoración.
+
+Por línea de comandos: `export <proyecto> <archivo> --platform reels`, `rate <proyecto> like` (o `dislike`, `none`), `post write <proyecto> tiktok --language en`, `post preview` con los mismos datos para ver lo que se enviaría, `post show <proyecto>` y `ai set posts claude-plan haiku`.
+
 ## Vídeos de ejemplo
 Cada vídeo que exportas guarda un resumen de su estilo: duración, planos y su ritmo, subtítulos, títulos, transiciones y palabras por minuto. Los borradores nuevos reciben como guía los tres más parecidos, según la petición y tu perfil. Exportar otra vez el mismo proyecto actualiza su resumen.
 

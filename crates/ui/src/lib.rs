@@ -11,6 +11,7 @@ mod menu;
 mod monitor;
 mod multicam;
 mod nested;
+mod posts;
 mod profile;
 mod scopes;
 mod setup;
@@ -24,7 +25,7 @@ mod web;
 
 use contracts::{
     AiEditService, AnalysisService, DictationService, EventStream, ExampleService, ExportService,
-    JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
+    JobService, MediaLibraryService, PlaybackService, PostService, ProjectService, SettingsService,
     SetupService, TimelineService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
@@ -45,6 +46,7 @@ pub trait Services:
     + EventStream
     + WebMediaService
     + ExampleService
+    + PostService
 {
 }
 
@@ -63,6 +65,7 @@ impl<T> Services for T where
         + EventStream
         + WebMediaService
         + ExampleService
+        + PostService
 {
 }
 
