@@ -37,6 +37,13 @@ fn open(path: &Path) -> Result<ffmpeg::format::context::Input, MediaError> {
     })
 }
 
+fn next_packet(
+    input: &mut ffmpeg::format::context::Input,
+) -> Result<ffmpeg::Packet, ffmpeg::Error> {
+    let mut packet = ffmpeg::Packet::empty();
+    packet.read(input).map(|()| packet)
+}
+
 fn to_time(value: i64, base: ffmpeg::Rational) -> TimeCode {
     let ticks = i128::from(value) * i128::from(base.numerator()) * i128::from(TICKS_PER_SECOND)
         / i128::from(base.denominator().max(1));

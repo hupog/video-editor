@@ -1,4 +1,4 @@
-use crate::{failed, open, origin, seek, to_time};
+use crate::{failed, next_packet, open, origin, seek, to_time};
 use domain::{CancelFlag, MediaError, TICKS_PER_SECOND, TimeCode, TimeRange};
 use ffmpeg::ChannelLayout;
 use ffmpeg::format::sample::{Sample, Type};
@@ -36,7 +36,6 @@ pub struct SoundReader {
     format: AudioFormat,
     resampler: Option<ffmpeg::software::resampling::Context>,
     cursor: Option<i64>,
-    packet: ffmpeg::Packet,
     frame: ffmpeg::frame::Audio,
     finished: bool,
 }
@@ -70,7 +69,6 @@ impl SoundReader {
             format,
             resampler: None,
             cursor: None,
-            packet: ffmpeg::Packet::empty(),
             frame: ffmpeg::frame::Audio::empty(),
             finished: false,
         })
@@ -95,9 +93,9 @@ impl SoundReader {
     }
 
     fn feed(&mut self) -> Result<(), MediaError> {
-        match self.packet.read(&mut self.input) {
-            Ok(()) if self.packet.stream() != self.stream => Ok(()),
-            Ok(()) => match self.decoder.send_packet(&self.packet) {
+        match next_packet(&mut self.input) {
+            Ok(packet) if packet.stream() != self.stream => Ok(()),
+            Ok(packet) => match self.decoder.send_packet(&packet) {
                 Ok(()) | Err(ffmpeg::Error::InvalidData) => Ok(()),
                 Err(error) => Err(failed("decode the audio")(error)),
             },

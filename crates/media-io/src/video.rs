@@ -277,11 +277,10 @@ impl VideoReader {
     }
 
     fn feed(&mut self) -> Result<(), MediaError> {
-        let mut packet = ffmpeg::Packet::empty();
-        loop {
-            match packet.read(&mut self.input) {
-                Ok(()) if packet.stream() == self.index => break,
-                Ok(()) => {}
+        let packet = loop {
+            match next_packet(&mut self.input) {
+                Ok(packet) if packet.stream() == self.index => break packet,
+                Ok(_) => {}
                 Err(ffmpeg::Error::Eof) => {
                     self.draining = true;
                     return self
@@ -291,7 +290,7 @@ impl VideoReader {
                 }
                 Err(error) => return Err(failed("read the file")(error)),
             }
-        }
+        };
         match self.decoder.send_packet(&packet) {
             Ok(()) => Ok(()),
             Err(ffmpeg::Error::InvalidData) => {
