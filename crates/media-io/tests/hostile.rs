@@ -1,8 +1,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
-use domain::{CancelFlag, MediaProbe, TimeCode, TimeRange};
+use domain::{CancelFlag, MediaError, MediaProbe, TimeCode, TimeRange};
 use ffmpeg_next as ffmpeg;
-use media_io::{AudioFormat, Probe, VideoReader, read_audio};
+use media_io::{AudioFormat, Probe, VideoReader, read_audio, visit_audio};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -88,7 +88,7 @@ fn upside_down_video(folder: &Path) -> PathBuf {
     path
 }
 
-fn sound_with_a_distant_packet(folder: &Path) -> PathBuf {
+fn sound_with_a_gap(folder: &Path, gap_ms: i64) -> PathBuf {
     ffmpeg::init().unwrap();
     let source = sound(folder, "source.wav");
     let path = folder.join("distant.mkv");
@@ -112,7 +112,7 @@ fn sound_with_a_distant_packet(folder: &Path) -> PathBuf {
         packet.set_dts(packet.pts());
         packet.set_stream(0);
         packet.write_interleaved(&mut output).unwrap();
-        distance = 1_000_000_000_000;
+        distance = gap_ms;
     }
     output.write_trailer().unwrap();
     path
@@ -121,8 +121,24 @@ fn sound_with_a_distant_packet(folder: &Path) -> PathBuf {
 #[test]
 fn a_sound_with_impossible_times_is_refused_without_reserving_its_length() {
     let folder = TempDir::new().unwrap();
-    let path = sound_with_a_distant_packet(folder.path());
+    let path = sound_with_a_gap(folder.path(), 1_000_000_000_000);
     assert!(read_audio(&path, None, MONO, &CancelFlag::default()).is_err());
+}
+
+#[test]
+fn a_silence_of_more_than_an_hour_inside_a_sound_is_refused() {
+    let folder = TempDir::new().unwrap();
+    let minutes = |count: i64| sound_with_a_gap(folder.path(), count * 60_000);
+    let read = |path: &Path| read_audio(path, None, MONO, &CancelFlag::default());
+    let length = read(&minutes(50)).unwrap().len() / 8000;
+    assert!((3000..=3002).contains(&length), "{length}");
+    let path = minutes(70);
+    assert!(matches!(read(&path), Err(MediaError::Unsupported(_))));
+    let visited = visit_audio(&path, MONO, &CancelFlag::default(), |_, _| {});
+    assert!(matches!(visited, Err(MediaError::Unsupported(_))));
+    let range = TimeRange::new(TimeCode::ZERO, TimeCode::from_millis(2000)).unwrap();
+    let part = read_audio(&path, Some(range), MONO, &CancelFlag::default());
+    assert_eq!(part.unwrap().len(), 16_000);
 }
 
 #[test]

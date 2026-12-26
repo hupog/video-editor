@@ -91,18 +91,21 @@ fn times(line: &str) -> Option<(TimeCode, TimeCode)> {
 fn without_marks(text: &str) -> String {
     let mut kept = String::with_capacity(text.len());
     let mut rest = text;
+    let mut closed = ['>', '}'].map(|close| text.contains(close));
     while let Some(place) = rest.find(['<', '{']) {
         let (before, marked) = rest.split_at(place);
         kept.push_str(before);
         let inside = marked[1..].chars().next();
-        let (close, is_mark) = if marked.starts_with('<') {
+        let (kind, close, is_mark) = if marked.starts_with('<') {
             let is_mark =
                 inside.is_some_and(|letter| letter == '/' || letter.is_ascii_alphanumeric());
-            ('>', is_mark)
+            (0, '>', is_mark)
         } else {
-            ('}', inside == Some('\\'))
+            (1, '}', inside == Some('\\'))
         };
-        let end = marked.find(close).filter(|_| is_mark);
+        let is_mark = is_mark && closed[kind];
+        let end = is_mark.then(|| marked.find(close)).flatten();
+        closed[kind] &= end.is_some() || !is_mark;
         let next = end.map_or(1, |end| end + 1);
         if end.is_none() {
             kept.push_str(&marked[..1]);
@@ -171,7 +174,9 @@ fn in_turns(cues: Vec<Cue>) -> Vec<Cue> {
         match result.last_mut() {
             Some(last) if last.start == cue.start => {
                 last.end = last.end.max(cue.end);
-                last.text = format!("{} {}", last.text, cue.text);
+                let used = last.text.chars().count();
+                let more = format!(" {}", cue.text);
+                last.text.extend(more.chars().take(LONGEST_TEXT - used));
             }
             Some(last) => {
                 last.end = last.end.min(cue.start);
