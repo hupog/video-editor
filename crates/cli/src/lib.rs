@@ -1,8 +1,10 @@
 mod brand;
+mod color;
 mod effects;
 mod examples;
 mod formats;
 mod messages;
+mod montage;
 mod options;
 mod publishing;
 mod rhythm;
@@ -13,19 +15,21 @@ mod web;
 
 pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+pub use color::{ColorAction, Source};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
-    BriefDto, ClipKind, EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService,
-    ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome,
-    JobService, JobState, LanguageDto, MediaLibraryService, PostService, ProjectService,
-    RhythmService, ServiceError, SettingsService, SubtitleOutputDto, SubtitleService,
-    SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
-    ToolboxService, TrackDto, VoiceService, WebMediaService,
+    BriefDto, ClipKind, ColorService, EditorialProfileDto, EffectPresetService, ExampleChoiceDto,
+    ExampleService, ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId,
+    JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, MontageService,
+    PostService, ProjectService, RhythmService, ServiceError, SettingsService, SubtitleOutputDto,
+    SubtitleService, SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
+    TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use effects::{EffectAction, Target};
 pub use examples::ExampleAction;
 pub use formats::{File, FormatAction};
 use futures_util::StreamExt;
+pub use montage::MontageAction;
 pub use options::OptionAction;
 pub use publishing::{Opinion, Platform, PostAction, PostLanguage};
 pub use rhythm::{Only, RhythmAction};
@@ -43,6 +47,7 @@ pub trait Services:
     + AnalysisService
     + AiEditService
     + TimelineService
+    + MontageService
     + ExportService
     + JobService
     + SettingsService
@@ -55,6 +60,7 @@ pub trait Services:
     + BrandService
     + PostService
     + EffectPresetService
+    + ColorService
     + ExchangeService
     + SubtitleService
 {
@@ -66,6 +72,7 @@ impl<T> Services for T where
         + AnalysisService
         + AiEditService
         + TimelineService
+        + MontageService
         + ExportService
         + JobService
         + SettingsService
@@ -78,6 +85,7 @@ impl<T> Services for T where
         + BrandService
         + PostService
         + EffectPresetService
+        + ColorService
         + ExchangeService
         + SubtitleService
 {
@@ -290,6 +298,14 @@ pub enum Command {
         #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
         inside: Option<Uuid>,
     },
+    #[command(about = "Edición profesional: huecos, velocidad, ajustes, marcadores y versiones")]
+    Montage {
+        project: Uuid,
+        #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
+        inside: Option<Uuid>,
+        #[command(subcommand)]
+        action: MontageAction,
+    },
     #[command(about = "Deshace el último cambio")]
     Undo { project: Uuid },
     #[command(about = "Rehace el último cambio")]
@@ -397,6 +413,11 @@ pub enum Command {
     Sound {
         #[command(subcommand)]
         action: SoundAction,
+    },
+    #[command(about = "Cambia, iguala, guarda y copia el color de los clips")]
+    Color {
+        #[command(subcommand)]
+        action: ColorAction,
     },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
@@ -509,12 +530,18 @@ pub async fn run<S: Services>(
         Command::Title { action } => titles::run(services, action, out).await?,
         Command::Post { action } => publishing::run(services, action, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
+        Command::Montage {
+            project,
+            inside,
+            action,
+        } => montage::run(services, project, inside, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Options { action } => options::run(services, action, out).await?,
         Command::Rhythm { action } => rhythm::run(services, action, out).await?,
         Command::Brand { action } => brand::run(services, action, out).await?,
         Command::Effects { action } => effects::run(services, action, out).await?,
         Command::Sound { action } => sound::run(services, action, out).await?,
+        Command::Color { action } => color::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,
@@ -586,7 +613,7 @@ async fn change_clips<S: Services>(
         } => (project, inside, TimelineCommandDto::Unnest { clip }),
         other => unreachable!("{other:?} does not change clips"),
     };
-    edit(services, project, inside, command, out).await
+    edit(services, project, inside, vec![command], out).await
 }
 
 fn export_options(output: String, formats: &[String], social_loudness: bool) -> ExportDto {
@@ -786,11 +813,11 @@ async fn edit<S: Services>(
     services: &S,
     project: Uuid,
     inside: Option<Uuid>,
-    command: TimelineCommandDto,
+    commands: Vec<TimelineCommandDto>,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
     let revision = services.snapshot(project).await?.revision;
-    let commands = TimelineCommandDto::inside(inside, vec![command]);
+    let commands = TimelineCommandDto::inside(inside, commands);
     show(&*services.apply(project, revision, commands).await?, out)
 }
 

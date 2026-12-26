@@ -2,6 +2,7 @@ mod app;
 mod assistants;
 mod brand;
 mod captions;
+mod coloring;
 mod delivery;
 mod easing;
 mod editor;
@@ -15,6 +16,7 @@ mod lanes;
 mod menu;
 mod meters;
 mod monitor;
+mod montage;
 mod multicam;
 mod nested;
 mod posts;
@@ -35,11 +37,11 @@ mod watch;
 mod web;
 
 use contracts::{
-    AiEditService, AnalysisService, BrandService, DictationService, EffectPresetService,
-    EventStream, ExampleService, ExchangeService, ExportService, JobService, MediaLibraryService,
-    PlaybackService, PostService, ProjectService, RhythmService, SettingsService, SetupService,
-    SubtitleService, SupportService, TimelineService, ToolboxService, VoiceService,
-    WebMediaService,
+    AiEditService, AnalysisService, BrandService, ColorService, DictationService,
+    EffectPresetService, EventStream, ExampleService, ExchangeService, ExportService, JobService,
+    MediaLibraryService, MontageService, PlaybackService, PostService, ProjectService,
+    RhythmService, SettingsService, SetupService, SubtitleService, SupportService, TimelineService,
+    ToolboxService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -50,6 +52,7 @@ pub trait Services:
     + AnalysisService
     + AiEditService
     + TimelineService
+    + MontageService
     + ExportService
     + JobService
     + SettingsService
@@ -65,6 +68,7 @@ pub trait Services:
     + BrandService
     + PostService
     + EffectPresetService
+    + ColorService
     + ExchangeService
     + SubtitleService
 {
@@ -76,6 +80,7 @@ impl<T> Services for T where
         + AnalysisService
         + AiEditService
         + TimelineService
+        + MontageService
         + ExportService
         + JobService
         + SettingsService
@@ -91,6 +96,7 @@ impl<T> Services for T where
         + BrandService
         + PostService
         + EffectPresetService
+        + ColorService
         + ExchangeService
         + SubtitleService
 {

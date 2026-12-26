@@ -3,12 +3,13 @@ use crate::support::Storeroom;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, BrandFileDto, BrandFileKindDto,
-    BrandKitDto, BrandService, CONTRACT_VERSION, ClipDto, ClipKind, ColorDto, EditorialProfileDto,
-    EffectPresetDto, EffectPresetService, EventEnvelope, EventStream, ExampleDto, ExampleService,
-    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    LookDto, PreferenceDto, ProjectService, ProjectSummary, RatingDto, Result, ServiceError,
-    SettingsService, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, TrackType, VolumeDto,
+    BrandKitDto, BrandService, CONTRACT_VERSION, ClipDto, ClipKind, ColorDto, ColorLookDto,
+    ColorService, ColorSourceDto, CompareDto, EditorialProfileDto, EffectPresetDto,
+    EffectPresetService, EventEnvelope, EventStream, ExampleDto, ExampleService, HabitDto,
+    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto, LookDto,
+    PreferenceDto, ProjectService, ProjectSummary, RatingDto, Result, ServiceError,
+    SettingsService, StillDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
+    TimelineService, ToneDto, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,7 +18,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 pub(crate) struct State {
-    projects: Vec<ProjectSummary>,
+    pub(crate) projects: Vec<ProjectSummary>,
     pub(crate) timeline: TimelineDto,
     done: Vec<Vec<TrackDto>>,
     undone: Vec<Vec<TrackDto>>,
@@ -61,6 +62,9 @@ impl Default for FakeServices {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            details: contracts::ClipDetailsDto::default(),
+            color_steps: Vec::new(),
+            camera: contracts::CameraLogDto::None,
             graphic: contracts::GraphicDto::default(),
         };
         let timeline = TimelineDto {
@@ -181,7 +185,7 @@ impl FakeServices {
         self.state.lock().unwrap()
     }
 
-    fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
+    pub(crate) fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
         let state = self.state();
         if state.projects.iter().any(|known| known.id == project) {
             Ok(state)
@@ -251,6 +255,10 @@ impl TimelineService for FakeServices {
         }
         let mut tracks = state.timeline.tracks.clone();
         for command in commands {
+            if let TimelineCommandDto::Montage { edit } = command {
+                self.studio.montage.lock().unwrap().push(edit);
+                continue;
+            }
             if let TimelineCommandDto::SetCanvas {
                 width,
                 height,
@@ -355,6 +363,60 @@ impl EffectPresetService for FakeServices {
     async fn forget_effect_preset(&self, _: String) -> Result<()> {
         Err(missing("effects"))
     }
+}
+
+#[async_trait]
+impl ColorService for FakeServices {
+    async fn color_looks(&self) -> Result<Vec<ColorLookDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_color_look(&self, _: Uuid, _: Uuid, _: String) -> Result<()> {
+        Ok(())
+    }
+
+    async fn forget_color_look(&self, _: String) -> Result<()> {
+        Err(missing("color look"))
+    }
+
+    async fn tone_at(&self, _: Uuid, _: Uuid, _: Uuid, _: i64, _: [f32; 2]) -> Result<ToneDto> {
+        Ok(ToneDto::SKIN)
+    }
+
+    async fn balance_color(&self, project: Uuid, _: Uuid, _: i64) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
+    async fn match_color(
+        &self,
+        project: Uuid,
+        _: Vec<Uuid>,
+        _: ColorSourceDto,
+    ) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
+    async fn follow_with_step(&self, project: Uuid, _: Uuid, _: Uuid) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
+    async fn stills(&self, _: Uuid) -> Result<Vec<StillDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_still(&self, _: Uuid, _: String, _: i64) -> Result<()> {
+        Ok(())
+    }
+
+    async fn forget_still(&self, _: Uuid, _: String) -> Result<()> {
+        Err(missing("still"))
+    }
+
+    async fn compare_color(&self, _: Uuid, _: Option<CompareDto>) -> Result<()> {
+        Ok(())
+    }
+
+    fn show_tone(&self, _: Option<Uuid>) {}
 }
 
 #[async_trait]

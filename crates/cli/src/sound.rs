@@ -158,7 +158,7 @@ pub(crate) async fn run<S: Services>(
             entity: "clip".into(),
         })?
     };
-    edit(services, target.project, target.inside, command, out).await
+    edit(services, target.project, target.inside, vec![command], out).await
 }
 
 #[cfg(test)]

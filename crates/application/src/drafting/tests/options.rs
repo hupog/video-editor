@@ -2,7 +2,7 @@ use super::*;
 use crate::drafting::options::Following;
 use contracts::options;
 
-const BUDGET: usize = 15_500;
+const BUDGET: usize = 16_200;
 
 const BY_HAND: &[(&str, &str)] = &[
     ("clip.cut", "removing and moving clips do the same"),
@@ -19,6 +19,13 @@ const BY_HAND: &[(&str, &str)] = &[
         "export.platform",
         "exporting writes files, so a person starts it",
     ),
+    ("edit.three-point", "add_clip takes both ends of the source"),
+    ("edit.match-frame", "it moves the screen to the source"),
+    ("edit.find-use", "it moves the screen to the edit"),
+    ("timeline.marks", "the times of a request do the same"),
+    ("timeline.marker-list", "it is a list on screen"),
+    ("timeline.versions", "a person saves and opens versions"),
+    ("timeline.limit-change", "a person sets the limit of the AI"),
     (
         "export.format",
         "exporting writes files, so a person starts it",
@@ -46,6 +53,7 @@ const BY_HAND: &[(&str, &str)] = &[
     ("export.subtitles", "a person chooses the file"),
     ("color.scopes", "it only measures the picture on screen"),
     ("track.meters", "they only measure the sound on screen"),
+    ("color.compare", "it only changes what the viewer shows"),
 ];
 
 const USED_WITH: &[(&str, &[&str])] = &[
@@ -69,6 +77,14 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "color.wheels",
             "color.curve",
             "color.lut",
+            "color.steps",
+            "color.curves",
+            "color.hue-curves",
+            "color.tone",
+            "color.balance",
+            "color.match",
+            "color.looks",
+            "color.camera",
             "sound.gain",
             "sound.fades",
             "sound.duck",
@@ -172,6 +188,20 @@ const USED_WITH: &[(&str, &[&str])] = &[
     ("set_caption_style", &["title.caption-style"]),
     ("add_title", &["title.add"]),
     ("remove_clip", &["clip.ripple-delete"]),
+    (
+        "set_playback",
+        &[
+            "speed.backwards",
+            "speed.ramp",
+            "speed.fit",
+            "speed.keep-pitch",
+        ],
+    ),
+    ("replace_media", &["edit.replace"]),
+    (
+        "copy_settings",
+        &["clip.paste-attributes", "clip.clear-attributes"],
+    ),
     ("trim_clip", &["edit.trim-start", "edit.trim-end"]),
     ("nest_clips", &["clip.nest"]),
     ("open_nested", &["clip.open-nested"]),
@@ -190,6 +220,14 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "title.text",
             "title.captions",
             "timeline.marker",
+            "clip.group",
+            "clip.name",
+            "clip.tint",
+            "edit.close-all-gaps",
+            "edit.lift",
+            "edit.extract",
+            "edit.scenes",
+            "speed.freeze",
             "timeline.adjustment",
             "title.shape",
             "title.lower-third",
@@ -625,4 +663,34 @@ fn a_marker_outside_the_longest_edit_is_refused() {
         "arrange",
         &json!({"action": "add_marker", "at_ms": 0, "text": "Idea"}),
     );
+}
+
+#[test]
+fn impossible_moments_never_break_the_edit() {
+    let extremes = [i64::MIN, -1, 0, 1000, i64::MAX];
+    for (action, from) in ["freeze", "lift", "extract", "split"]
+        .into_iter()
+        .flat_map(|action| extremes.map(|from| (action, from)))
+    {
+        for until in extremes {
+            let mut draft = two_clips();
+            let request =
+                json!({"action": action, "refs": ["c1"], "at_ms": from, "until_ms": until});
+            let _ = draft.call("arrange", &request);
+            assert!(
+                draft.timeline().clips().all(|(_, clip)| {
+                    !clip.start.is_negative() && clip.duration > TimeCode::ZERO
+                })
+            );
+        }
+    }
+    let mut draft = two_clips();
+    for request in [
+        json!({"ref": "c1", "duration_ms": i64::MAX}),
+        json!({"ref": "c1", "duration_ms": i64::MIN}),
+        json!({"ref": "c1", "ramp": [{"at_ms": i64::MIN, "percent": 100}]}),
+        json!({"ref": "c1", "ramp": [{"at_ms": 0, "percent": 0}]}),
+    ] {
+        assert!(draft.call("set_playback", &request).is_err(), "{request}");
+    }
 }

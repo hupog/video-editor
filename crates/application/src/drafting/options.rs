@@ -1,4 +1,5 @@
 use super::effects::{Movement, Pace};
+use super::montage::Tag;
 use super::{Drafting, parse, sound, spec, titles};
 use crate::effects::curve;
 use crate::formats;
@@ -94,11 +95,17 @@ pub(super) struct AdjustClips {
     #[schemars(description = "Name of saved effects, instead of its own.")]
     #[serde(default)]
     pub(super) saved_effects: Option<String>,
+    #[schemars(description = "Looks, auto, match, curves, one tone; send help first.")]
+    #[serde(default)]
+    color: Option<String>,
 }
 
 impl AdjustClips {
     pub(super) const fn has_only_changes(&self) -> bool {
-        self.blend.is_none() && self.movement.is_none() && self.saved_effects.is_none()
+        self.blend.is_none()
+            && self.movement.is_none()
+            && self.saved_effects.is_none()
+            && self.color.is_none()
     }
 
     const fn is_empty(&self) -> bool {
@@ -115,7 +122,7 @@ pub(super) struct Change {
     )]
     pub(super) value: Vec<f32>,
     #[schemars(
-        description = "Only to animate position, scale, rotation or opacity: time from the start of the clip. Send one change per moment."
+        description = "Only to animate position, scale, rotation or opacity: time in the clip, one change per moment."
     )]
     #[serde(default)]
     at_ms: Option<i64>,
@@ -177,6 +184,14 @@ pub(super) enum Action {
     FormatVertical,
     FormatSquare,
     FormatHorizontal,
+    SplitScenes,
+    Freeze,
+    Lift,
+    Extract,
+    CloseAllGaps,
+    Group,
+    Ungroup,
+    Label,
     SetCanvas,
 }
 
@@ -192,6 +207,10 @@ struct Arrange {
     until_ms: Option<i64>,
     #[serde(default)]
     text: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
+    color: Option<Tag>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -217,21 +236,21 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     [
         spec::<AdjustClips>(
             "adjust_clips",
-            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation. Sound effects, also on audio tracks (t1), off with an empty value: pan -100..100; equalizer low cut, high cut, then Hz, dB, sharpness of up to 3 bands (phone 300, 3400; clear voice 90, 20000, 3000, 3, 1); compressor threshold dB, ratio, makeup dB (-20, 3, 4); noise_gate dB (-45); de_esser dB (8); reverb percent, seconds (20, 1.2).",
+            "Changes the look, movement, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation. Sound effects, also for tracks (t1), off if empty: pan -100..100; equalizer low cut, high cut, then Hz, dB, sharpness of up to 3 bands (phone 300, 3400; clear voice 90, 20000, 3000, 3, 1); compressor threshold dB, ratio, makeup dB (-20, 3, 4); noise_gate dB (-45); de_esser dB (8); reverb percent, seconds (20, 1.2).",
         ),
         spec::<SetMask>(
             "set_mask",
-            "Shows a clip, or applies an adjustment layer, only inside an area. On a video the rest disappears: to hide or brighten a face, add an adjustment layer over it, change its pixelate or exposure and mask that layer with follow_face.",
+            "Shows a clip, or applies an adjustment layer, only inside an area. To hide or brighten a face, add an adjustment layer over it, change its pixelate or exposure and mask that layer with follow_face.",
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976.",
+            "Does one editing action on clips or at a time. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976. freeze holds the picture from at_ms to until_ms; lift and extract empty that range and extract closes it. label names and colors clips.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
 }
 
-fn told(error: ServiceError) -> String {
+pub(super) fn told(error: ServiceError) -> String {
     match error {
         ServiceError::Invalid { reason } => reason,
         other => other.to_string(),
@@ -362,6 +381,7 @@ impl Drafting {
 
     pub(super) fn option_call(&mut self, name: &str, input: &Value) -> Result<String, String> {
         let followed = self.followed.len();
+        let asked = self.palette.count();
         let done = match name {
             "adjust_clips" => {
                 let request = parse(input)?;
@@ -385,6 +405,7 @@ impl Drafting {
         };
         if done.is_err() {
             self.followed.truncate(followed);
+            self.palette.forget_after(asked);
         }
         done
     }
@@ -514,6 +535,9 @@ impl Drafting {
                     .map_err(|error| format!("{name} {:?}: {error}", change.property))?;
             }
             self.dress(name, request)?;
+            if let Some(color) = &request.color {
+                self.recolor(name, color)?;
+            }
         }
         Ok(())
     }
@@ -619,6 +643,9 @@ impl Drafting {
         if !is_allowed {
             return Err("only video clips and masks of adjustment layers can follow a face".into());
         }
+        if self.is_protected(clip.id) {
+            return Err("that clip is protected in this change".into());
+        }
         self.followed.push(Followed {
             scope: self.scope,
             clip: clip.id,
@@ -646,10 +673,21 @@ impl Drafting {
                 track: *self.main.as_uuid(),
                 at_ticks: at()?.ticks(),
             },
-            Action::AddMarker => TimelineCommandDto::AddMarker {
-                at_ticks: at()?.ticks(),
-                label: request.text.clone().unwrap_or_default(),
-            },
+            Action::AddMarker => {
+                let text = request.text.as_deref().unwrap_or_default();
+                let note = request.note.as_deref().unwrap_or_default();
+                return self.mark(at()?, text, note, request.color);
+            }
+            Action::Lift | Action::Extract => {
+                return self.edit(vec![EditCommand::ClearRange {
+                    start: at()?,
+                    end: self.until(request)?,
+                    ripple: request.action == Action::Extract,
+                }]);
+            }
+            Action::CloseAllGaps => {
+                return self.edit(vec![EditCommand::CloseGaps { track: None }]);
+            }
             Action::RemoveMarker => return self.remove_marker(at()?),
             Action::AddAdjustmentLayer => TimelineCommandDto::PlaceAdjustment {
                 at_ticks: at()?.ticks(),
@@ -729,6 +767,11 @@ impl Drafting {
                 self.name_new_clips();
                 return Ok(());
             }
+            Action::SplitScenes
+            | Action::Freeze
+            | Action::Group
+            | Action::Ungroup
+            | Action::Label => return self.arrange_montage(request, clips),
             Action::Duplicate => return self.duplicate(clips),
             Action::MoveTo => return self.move_other(request, clips),
             Action::SetText => {
@@ -748,6 +791,36 @@ impl Drafting {
             other => return Err(format!("{other:?} does not work on clips")),
         };
         self.request(command)
+    }
+
+    fn arrange_montage(&mut self, request: &Arrange, clips: &[Clip]) -> Result<(), String> {
+        match request.action {
+            Action::Group => self.group(clips, true),
+            Action::Ungroup => self.group(clips, false),
+            Action::Freeze => {
+                let [clip] = clips else {
+                    return Err("freeze one clip at a time".into());
+                };
+                let at = request.at_ms.ok_or("at_ms is missing")?;
+                let at = self.moment(at);
+                self.freeze(clip, at, self.until(request)?)?;
+                self.name_new_clips();
+                Ok(())
+            }
+            Action::SplitScenes => {
+                for clip in clips {
+                    self.split_scenes(clip)?;
+                }
+                self.name_new_clips();
+                Ok(())
+            }
+            _ => {
+                for clip in clips {
+                    self.label(clip, request.text.as_deref(), request.color)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn with_partners(&self, clips: &[Clip]) -> Vec<Uuid> {

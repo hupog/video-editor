@@ -498,3 +498,85 @@ fn thousands_of_clips_at_the_same_moment_do_not_fill_the_screen_with_tracks() {
     let left = losses.iter().find(|loss| loss.kind == LossKindDto::Tracks);
     assert_eq!(left.unwrap().count, 3900);
 }
+
+#[test]
+fn clips_of_another_speed_leave_with_their_mean_one_and_are_reported() {
+    let Sample { timeline, assets } = sample(canvas(24, 1));
+    let clip = timeline.tracks()[0].clips[0].id;
+    let paced = |pace| {
+        let command = EditCommand::SetPace {
+            clip,
+            speed: Speed::NORMAL,
+            pace,
+            ripple: true,
+        };
+        let changed = edited(&timeline, &[command], &assets);
+        let montage = taken("Escena", &changed, &assets);
+        let shown = changed.clip(clip).unwrap().1.clone();
+        (shown, montage)
+    };
+    let (_, back) = paced(domain::Pace {
+        direction: domain::Direction::Backward,
+        ..domain::Pace::default()
+    });
+    let kinds = |montage: &Montage| -> Vec<_> {
+        let losses = montage.losses.listed();
+        losses.into_iter().map(|loss| loss.kind).collect()
+    };
+    assert!(kinds(&back).contains(&LossKindDto::Reversed));
+    assert_eq!(back.lanes[0].cuts[0].speed, Speed::NORMAL);
+    let fast = domain::Animated::Keyframes(vec![domain::Keyframe {
+        at: TimeCode::ZERO,
+        value: 2.0,
+        easing: domain::Easing::Linear,
+    }]);
+    let (shown, ramped) = paced(domain::Pace {
+        ramp: Some(fast),
+        keep_pitch: true,
+        ..domain::Pace::default()
+    });
+    assert!(kinds(&ramped).contains(&LossKindDto::SpeedChanges));
+    assert!(kinds(&ramped).contains(&LossKindDto::KeptPitch));
+    let cut = &ramped.lanes[0].cuts[0];
+    assert_eq!(cut.speed.num(), 2 * cut.speed.den());
+    assert_eq!(cut.duration, shown.duration);
+    assert!(cut.has_sound);
+}
+
+#[test]
+fn the_sound_effects_of_clips_and_tracks_stay_behind_and_are_reported() {
+    let Sample { timeline, assets } = sample(canvas(24, 1));
+    let worked = |timeline: &Timeline| {
+        let losses = taken("Escena", timeline, &assets).losses.listed();
+        let mut found = losses.iter();
+        found
+            .find(|loss| loss.kind == LossKindDto::SoundEffects)
+            .map_or(0, |loss| loss.count)
+    };
+    assert_eq!(worked(&timeline), 0);
+    let effects = domain::SoundEffects {
+        pan: 0.5,
+        ..domain::SoundEffects::default()
+    };
+    let mut tracks = timeline.tracks().iter();
+    let track = tracks
+        .find(|track| track.kind == TrackKind::Audio && !track.clips.is_empty())
+        .unwrap();
+    let on_track = EditCommand::SetTrackState {
+        id: track.id,
+        state: domain::TrackState {
+            effects,
+            ..track.state
+        },
+    };
+    let on_clip = EditCommand::SetSound {
+        clip: track.clips[0].id,
+        sound: domain::Sound {
+            effects,
+            ..track.clips[0].sound.clone()
+        },
+    };
+    let one = edited(&timeline, &[on_track], &assets);
+    assert_eq!(worked(&one), 1);
+    assert_eq!(worked(&edited(&one, &[on_clip], &assets)), 2);
+}

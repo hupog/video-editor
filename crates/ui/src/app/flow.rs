@@ -1,3 +1,5 @@
+mod montage;
+
 use super::*;
 use crate::focus::testing::{Screen, Seen, pressed, released};
 use async_trait::async_trait;

@@ -62,10 +62,11 @@ pub(crate) fn refine_message(
     profile: Option<&EditorialProfile>,
 ) -> String {
     format!(
-        "{}{}Change the current edit as requested. Touch only what the request needs.\n<request>\n{}\n</request>\n\n<current_edit>\n{}</current_edit>\n\n<material>\n{}</material>",
+        "{}{}Change the current edit as requested. Touch only what the request needs.\n<request>\n{}\n</request>\n{}\n<current_edit>\n{}</current_edit>\n\n<material>\n{}</material>",
         profile_text(profile),
         drafting.describe_brand(),
         request.trim(),
+        drafting.describe_limits(),
         drafting.describe_timeline(),
         drafting.describe_sources(),
     )

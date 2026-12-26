@@ -68,6 +68,13 @@ pub(crate) fn beats_in(beats: &Beats, track: &TrackDto, clip: &ClipDto) -> Vec<i
         return Vec::new();
     }
     let known = beats.get(&asset).into_iter().flatten();
+    if !clip.details.is_steady() {
+        let mut heard: Vec<_> = known
+            .filter_map(|beat| Some(clip.start_ticks + clip.elapsed_at(*beat)?))
+            .collect();
+        heard.sort_unstable();
+        return heard;
+    }
     known
         .map(|beat| ((beat - source_start) as f64 / speed) as i64)
         .filter(|elapsed| (0..clip.duration_ticks).contains(elapsed))

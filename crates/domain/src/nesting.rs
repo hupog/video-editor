@@ -12,7 +12,7 @@ pub(crate) const MAX_DEPTH: usize = 4;
 const MAX_CLIPS: usize = 10_000;
 const SAME_GAIN: f32 = 0.001;
 
-const fn opened(clip: &Clip) -> Option<SequenceId> {
+pub(crate) const fn opened(clip: &Clip) -> Option<SequenceId> {
     match clip.content {
         Content::Nested { sequence, .. } => Some(sequence),
         _ => None,
@@ -180,10 +180,14 @@ impl Timeline {
         for track in &mut flat.tracks {
             track.state.locked = false;
         }
-        let first = |own: &Self| nested_clips(&own.tracks).next().map(|(clip, _)| clip.id);
-        while let Some(clip) = first(&flat) {
+        let mut kept = Vec::new();
+        let next = |own: &Self, kept: &[ClipId]| {
+            let mut clips = nested_clips(&own.tracks).map(|(clip, _)| clip.id);
+            clips.find(|clip| !kept.contains(clip))
+        };
+        while let Some(clip) = next(&flat, &kept) {
             if flat.unnest(clip).is_err() {
-                break;
+                kept.push(clip);
             }
         }
         flat.normalize();
@@ -365,7 +369,10 @@ impl Timeline {
     }
 
     pub(crate) fn unnest(&mut self, id: ClipId) -> Outcome {
-        let sequence = opened(self.locate(id)?.1).ok_or(EditError::NotApplicable)?;
+        let holder = self.locate(id)?.1;
+        let sequence = opened(holder)
+            .filter(|_| holder.pace.is_steady())
+            .ok_or(EditError::NotApplicable)?;
         let mut parts = self.linked(&[id])?;
         parts.retain(|part| self.clip(*part).and_then(|(_, clip)| opened(clip)) == Some(sequence));
         let holders = self.scopes().flat_map(nested_clips);

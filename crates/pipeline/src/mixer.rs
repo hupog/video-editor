@@ -1,13 +1,15 @@
+mod paced;
 mod recording;
 mod strip;
 
 use audio::{
-    BlockLevels, Ducking, Heard, Resampling, SOUND_BLOCK, SoundBlock, Tape, frames, heard_clips,
-    limit, mix_clip, peaks,
+    BlockLevels, Ducking, Heard, SOUND_BLOCK, SoundBlock, Tape, frames, heard_clips, limit,
+    mix_clip, peaks,
 };
 use domain::{
     Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
 };
+use paced::Timing;
 use recording::Recording;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -247,7 +249,7 @@ fn signed(frame: usize) -> i64 {
 
 struct Voice<'a> {
     heard: Heard<'a>,
-    resampling: Resampling,
+    timing: Timing<'a>,
     source: Source<'a>,
     insert: Option<Insert>,
 }
@@ -280,8 +282,8 @@ impl<'a> Voice<'a> {
             | Content::Shape { .. } => return None,
         };
         Some(Self {
-            resampling: Resampling::new(length, frames(heard.clip.duration)),
             insert: Insert::of(&heard.clip.sound.effects),
+            timing: Timing::of(heard.clip, length),
             heard,
             source,
         })
@@ -295,12 +297,12 @@ impl<'a> Voice<'a> {
     ) -> Result<bool, MediaError> {
         let window = at..at + output.len();
         let tail = self.insert.as_ref().map_or(0, |insert| insert.tail);
-        let length = self.resampling.length() + tail;
+        let length = self.timing.length() + tail;
         let Some(all) = self.heard.frames_in(&window, length) else {
-            self.source.close();
+            self.close();
             return Ok(false);
         };
-        let step = self.resampling.within(SOUND_BLOCK);
+        let step = self.timing.step();
         for start in all.clone().step_by(step) {
             let frames = start..(start + step).min(all.end);
             let samples = self.samples(frames.clone())?;
@@ -313,7 +315,7 @@ impl<'a> Voice<'a> {
         let Some(mut insert) = self.insert.take() else {
             return self.untouched(frames);
         };
-        let step = self.resampling.within(SOUND_BLOCK);
+        let step = self.timing.step();
         let mut from = insert.start(frames.start);
         let mut heard = Vec::new();
         while from < frames.end {
@@ -335,17 +337,21 @@ impl<'a> Voice<'a> {
     }
 
     fn untouched(&mut self, frames: Range<usize>) -> Result<Vec<[f32; 2]>, MediaError> {
-        let length = self.resampling.length();
+        let length = self.timing.length();
         let wanted = frames.len();
         let known = frames.start.min(length)..frames.end.min(length);
         if known.is_empty() {
-            self.source.close();
+            self.close();
             return Ok(vec![[0.0; 2]; wanted]);
         }
-        let source = self.source.read(self.resampling.needed(&known))?;
-        let mut samples = self.resampling.apply(known, source);
+        let mut samples = self.timing.samples(known, &mut self.source)?;
         samples.resize(wanted, [0.0; 2]);
         Ok(samples)
+    }
+
+    fn close(&mut self) {
+        self.source.close();
+        self.timing.close();
     }
 }
 
@@ -409,6 +415,9 @@ impl<'a> Nested<'a> {
 
 #[cfg(test)]
 mod long;
+
+#[cfg(test)]
+mod moving;
 
 #[cfg(test)]
 pub(crate) mod tests;

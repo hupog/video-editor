@@ -7,7 +7,9 @@ pub(crate) mod support;
 pub(crate) mod toolbox;
 pub(crate) mod web;
 
+use crate::colors;
 use crate::effects::{self, transition_style};
+use crate::montage;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto,
@@ -241,6 +243,21 @@ fn keyframes(clip: &Clip) -> Vec<KeyframeDto> {
     found
 }
 
+pub(crate) fn mask(mask: &domain::Mask) -> MaskDto {
+    MaskDto {
+        shape: match mask.shape {
+            MaskShape::Rectangle => MaskShapeDto::Rectangle,
+            MaskShape::Ellipse => MaskShapeDto::Ellipse,
+        },
+        x: start_value(&mask.x),
+        y: start_value(&mask.y),
+        width: start_value(&mask.width),
+        height: start_value(&mask.height),
+        feather: mask.feather,
+        inverted: mask.inverted,
+    }
+}
+
 fn kind(content: &Content) -> ClipKind {
     match content {
         Content::Asset {
@@ -317,18 +334,7 @@ fn clip(clip: &Clip) -> ClipDto {
             path: lut.path.clone(),
             strength: lut.strength,
         }),
-        mask: clip.mask.as_ref().map(|mask| MaskDto {
-            shape: match mask.shape {
-                MaskShape::Rectangle => MaskShapeDto::Rectangle,
-                MaskShape::Ellipse => MaskShapeDto::Ellipse,
-            },
-            x: start_value(&mask.x),
-            y: start_value(&mask.y),
-            width: start_value(&mask.width),
-            height: start_value(&mask.height),
-            feather: mask.feather,
-            inverted: mask.inverted,
-        }),
+        mask: clip.mask.as_ref().map(mask),
         volume: VolumeDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
@@ -345,6 +351,9 @@ fn clip(clip: &Clip) -> ClipDto {
         keyframes: keyframes(clip),
         effects: effects::effects(clip),
         blend: effects::blend(clip.blend),
+        details: montage::details(clip),
+        color_steps: colors::steps(clip),
+        camera: colors::camera(clip.camera),
         graphic: graphics::graphic(&clip.graphic),
     }
 }
@@ -413,6 +422,8 @@ fn marker(marker: &Marker) -> MarkerDto {
         id: *marker.id.as_uuid(),
         at_ticks: marker.at.ticks(),
         label: marker.label.clone(),
+        note: marker.note.clone(),
+        tint: marker.tint.map(montage::tint_to),
     }
 }
 

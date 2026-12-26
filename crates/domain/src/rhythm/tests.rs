@@ -44,6 +44,16 @@ fn beats_follow_the_place_and_speed_of_the_clip() {
 }
 
 #[test]
+fn beats_of_a_reversed_or_still_clip_are_where_they_are_heard() {
+    let mut back = song(AssetId::generate(), 5000, 1000, Speed::new(2, 1).unwrap());
+    back.pace.direction = crate::pace::Direction::Backward;
+    let shown = beats_in(&back, &[ms(1200), ms(2600)]);
+    assert_eq!(shown, [5200, 5900].map(ms));
+    back.pace.direction = crate::pace::Direction::Still;
+    assert_eq!(beats_in(&back, &every(500, 20)), []);
+}
+
+#[test]
 fn the_tempo_of_a_video_is_the_one_of_its_longest_music() {
     let (short, long) = (AssetId::generate(), AssetId::generate());
     let mut own = Track::new(TrackId::generate(), TrackKind::Audio, "A1");

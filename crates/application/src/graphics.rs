@@ -246,7 +246,7 @@ pub(crate) fn reframed(shape: &Shape, from: (u32, u32), to: (u32, u32)) -> Optio
     let (before, after) = (whole_width(from), whole_width(to));
     let spans = shape.width >= before * WHOLE_WIDTH && from != to;
     spans.then(|| Shape {
-        width: shape.width / before * after,
+        width: (shape.width / before * after).min(*Shape::SIZES.end()),
         ..shape.clone()
     })
 }

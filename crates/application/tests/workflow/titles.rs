@@ -181,6 +181,37 @@ async fn subtitles_are_burned_or_written_beside_the_video() {
     let written = std::fs::read_to_string(&paths[1]).unwrap();
     assert!(written.starts_with("WEBVTT"));
     assert_eq!(*watching.0.lock().unwrap(), [true, false, true]);
+    assert!(output.exists());
+    let again = async |settings| {
+        let wanted = ExportDto {
+            subtitles: SubtitleOutputDto::Apart(SubtitleFormatDto::Srt),
+            settings,
+            ..options(output.to_string_lossy().into_owned())
+        };
+        let job = core.export(project, wanted).await.unwrap();
+        match finish(&core, job).await {
+            JobState::Succeeded {
+                outcome: JobOutcome::Exported { paths },
+            } => paths,
+            other => panic!("{other:?}"),
+        }
+    };
+    let only_the_video = ExportSettingsDto {
+        replaces: true,
+        ..ExportSettingsDto::default()
+    };
+    let paths = again(only_the_video).await;
+    assert!(paths[0].ends_with("video.mp4"), "{paths:?}");
+    assert!(paths[1].ends_with("video (3).srt"), "{paths:?}");
+    let own = folder.path().join("video.srt");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
+    let both = ExportSettingsDto {
+        replaces_subtitles: true,
+        ..only_the_video
+    };
+    let paths = again(both).await;
+    assert!(paths[1].ends_with("video.srt"), "{paths:?}");
+    assert!(std::fs::read_to_string(&own).unwrap().contains("Adiós"));
     let part = ExportDto {
         subtitles: SubtitleOutputDto::Both(SubtitleFormatDto::Srt),
         settings: ExportSettingsDto {
@@ -197,10 +228,19 @@ async fn subtitles_are_burned_or_written_beside_the_video() {
         "{part}"
     );
     let text = folder.path().join("aparte.vtt").display().to_string();
-    core.export_subtitles(project, text.clone()).await.unwrap();
+    let save = async |replaces| {
+        let saved = core.export_subtitles(project, text.clone(), replaces);
+        saved.await.unwrap()
+    };
+    assert_eq!(save(false).await, text);
+    assert_eq!(std::fs::read_to_string(&text).unwrap(), written);
+    std::fs::write(&text, "mine").unwrap();
+    assert!(save(false).await.ends_with("aparte (2).vtt"));
+    assert_eq!(std::fs::read_to_string(&text).unwrap(), "mine");
+    assert_eq!(save(true).await, text);
     assert_eq!(std::fs::read_to_string(&text).unwrap(), written);
     let wrong = folder.path().join("aparte.txt").display().to_string();
-    assert!(core.export_subtitles(project, wrong).await.is_err());
+    assert!(core.export_subtitles(project, wrong, false).await.is_err());
 }
 
 fn on_top(timeline: &TimelineDto) -> ClipDto {
@@ -267,6 +307,25 @@ async fn ready_made_graphics_are_normal_clips() {
         panic!("the bar must be a shape");
     };
     assert!((shape.width - 16.0 / 9.0).abs() < 1e-3);
+}
+
+#[tokio::test]
+async fn the_widest_shape_does_not_stop_a_change_of_format() {
+    let setup = with_video(12).await;
+    let wide = Do::PlaceShape {
+        shape: ShapeDto {
+            width: 8.0,
+            ..ShapeDto::new(ShapeKindDto::Rectangle)
+        },
+        at_ticks: 0,
+        duration_ticks: TICKS_PER_SECOND,
+    };
+    edit(&setup, vec![wide]).await.unwrap();
+    let format = Do::SetFormat {
+        format: FormatDto::Horizontal,
+    };
+    let shape = on_top(&edit(&setup, vec![format]).await.unwrap()).kind;
+    assert!(matches!(shape, ClipKind::Shape { shape } if (shape.width - 8.0).abs() < 1e-3));
 }
 
 #[tokio::test]

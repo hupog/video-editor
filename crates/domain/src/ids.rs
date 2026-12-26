@@ -32,7 +32,18 @@ macro_rules! identifiers {
 }
 
 identifiers!(
-    ProjectId, SequenceId, AssetId, TrackId, ClipId, LinkId, MarkerId, ExampleId, EffectId
+    ProjectId,
+    SequenceId,
+    AssetId,
+    TrackId,
+    ClipId,
+    LinkId,
+    MarkerId,
+    ExampleId,
+    EffectId,
+    ColorStepId,
+    GroupId,
+    VersionId,
 );
 
 impl ClipId {

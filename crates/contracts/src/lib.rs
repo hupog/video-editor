@@ -1,5 +1,6 @@
 mod angles;
 mod brand;
+mod color;
 mod effects;
 mod error;
 mod events;
@@ -8,6 +9,7 @@ mod exchange;
 mod formats;
 mod graphics;
 mod model;
+mod montage;
 mod nesting;
 mod options;
 mod platforms;
@@ -24,6 +26,10 @@ pub use angles::AngleDto;
 pub use brand::{
     BRAND_EXTENSION, BrandColorDto, BrandFileDto, BrandFileKindDto, BrandKitDto, BrandService,
     BrandTemplateDto, CornerDto,
+};
+pub use color::{
+    CameraLogDto, ColorChangeDto, ColorCurvesDto, ColorLineDto, ColorLookDto, ColorService,
+    ColorSourceDto, ColorStepDto, CompareDto, StillDto, ToneDto,
 };
 pub use effects::{
     BlendDto, EffectChangeDto, EffectDto, EffectKindDto, EffectParameterDto, EffectPresetDto,
@@ -42,6 +48,10 @@ pub use graphics::{
     ShapeOutlineDto, TextAlignDto, TextBoxDto, TextShadowDto,
 };
 pub use model::*;
+pub use montage::{
+    AttributeGroup, ClipDetailsDto, LimitDto, MomentDto, MontageDto, MontageService, RatePointDto,
+    TintDto, VersionDto,
+};
 pub use nesting::NestedDto;
 pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,

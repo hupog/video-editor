@@ -45,16 +45,10 @@ pub(crate) fn beats_heard(timeline: &Timeline, beats: &Beats) -> Vec<TimeCode> {
 }
 
 fn source_at(clip: &Clip, at: TimeCode) -> Option<(AssetId, TimeCode)> {
-    let Content::Asset {
-        asset_id,
-        source_start,
-        speed,
-    } = &clip.content
-    else {
+    let Content::Asset { asset_id, .. } = &clip.content else {
         return None;
     };
-    let elapsed = speed.timeline_to_source(at - clip.start);
-    Some((*asset_id, *source_start + elapsed))
+    Some((*asset_id, clip.source_at(at - clip.start)?))
 }
 
 fn is_spoken(clip: &Clip, (from, to): (TimeCode, TimeCode), transcripts: &Transcripts) -> bool {
@@ -62,8 +56,10 @@ fn is_spoken(clip: &Clip, (from, to): (TimeCode, TimeCode), transcripts: &Transc
     else {
         return false;
     };
-    let (Some(transcript), Ok(range)) = (transcripts.get(&asset), TimeRange::new(start, end))
-    else {
+    let (Some(transcript), Ok(range)) = (
+        transcripts.get(&asset),
+        TimeRange::new(start.min(end), start.max(end)),
+    ) else {
         return false;
     };
     let mut words = transcript.words_within(range);

@@ -1,9 +1,10 @@
 use crate::editor::Message;
 use crate::focus::{button, slider};
+use crate::montage;
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::clock;
-use contracts::{AssetDto, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto};
+use contracts::{AssetDto, PlaceMode, TICKS_PER_SECOND};
 use iced::widget::{column, row, text};
 use iced::{Center, Element, Fill};
 use uuid::Uuid;
@@ -54,16 +55,8 @@ impl Source {
         (start, self.end.unwrap_or(self.duration) - start)
     }
 
-    pub(crate) fn place(&self, at_ticks: i64, mode: PlaceMode) -> TimelineCommandDto {
-        let (source_start_ticks, duration_ticks) = self.range();
-        TimelineCommandDto::PlaceAsset {
-            asset: self.asset,
-            source_start_ticks,
-            duration_ticks,
-            track: None,
-            at_ticks,
-            mode,
-        }
+    pub(crate) const fn marks(&self) -> (Option<i64>, Option<i64>, i64) {
+        (self.start, self.end, self.duration)
     }
 
     pub(crate) fn controls(&self, language: Language) -> Element<'_, Message> {
@@ -106,6 +99,10 @@ impl Source {
                     pick("Sobrescribir (.)", "Overwrite (.)"),
                     PlaceMode::Overwrite
                 ),
+                button(text(pick("Buscar en el montaje (F)", "Find in the edit (F)")).size(12))
+                    .padding([4, 10])
+                    .style(style::quiet)
+                    .on_press(Message::Montage(montage::Message::FindUse)),
             ]
             .spacing(6)
             .align_y(Center)
@@ -152,15 +149,8 @@ mod tests {
         mark_at(&mut source, 20, Mark::In);
         assert_eq!(source.range(), (20, 80));
         mark_at(&mut source, 60, Mark::Out);
-        assert!(matches!(
-            source.place(7, PlaceMode::Insert),
-            TimelineCommandDto::PlaceAsset {
-                source_start_ticks: 20,
-                duration_ticks: 40,
-                at_ticks: 7,
-                ..
-            }
-        ));
+        assert_eq!(source.range(), (20, 40));
+        assert_eq!(source.marks(), (Some(20), Some(60), 100));
         source.mark(Mark::Clear);
         assert_eq!(source.range(), (0, 100));
     }

@@ -111,7 +111,7 @@ En **Exportar**, además del formato y la plataforma (si no ves algún ajuste, p
 - **Parte:** exporta entre dos puntos del montaje. Los subtítulos en archivo se ajustan a esa parte.
 - **Preparar otro después:** deja el panel abierto para poner varios archivos en cola. Arriba se ve el avance de cada uno.
 
-Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás.
+Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás. Lo mismo vale para el archivo de subtítulos: si junto al vídeo ya hay uno con ese nombre, se pregunta por él aparte.
 
 **Qué se conserva de los 10 bits:** el programa lee, mezcla y escribe con 10 bits de verdad en ProRes, DNxHR HQX y 444 y H.265 de 10 bits. Al leer, el color se reduce a 4:2:0 aunque el original tenga más. El resultado es siempre Rec. 709 (SDR): el material HDR se convierte, y no se exporta HDR. ProRes 4444 sale sin transparencia.
 
@@ -204,6 +204,30 @@ El inspector tiene ruedas por zonas, curva, archivos LUT `.cube` 3D, máscaras y
 
 Si la persona sale del plano, la máscara se queda en el último sitio. La máscara de un clip se adapta a los cambios de velocidad y las capas de ajuste, a los de formato. Si cambias el encuadre, la velocidad o la posición del vídeo de debajo de una capa, vuelve a pulsar el botón. Buscar la cara tarda algo menos que la duración del vídeo; en clips de más de 80 segundos mira menos fotogramas por segundo, así que para tapar una cara conviene cortarlos. Revisa el vídeo entero antes de publicar una cara tapada.
 
+### Color de cine
+Con un vídeo, un clip anidado o una capa de ajuste elegido, el bloque **Color de cine** del inspector añade correcciones encadenadas. Se aplican antes que la corrección básica y los efectos.
+
+- **Pasos de color:** hasta 8 por clip, en orden. Cada uno tiene exposición, contraste, color, ruedas, curvas, fuerza y, si quieres, una zona o un tono al que se limita. ▲ y ▼ cambian el orden, el nombre lo apaga sin borrarlo y ✕ lo quita.
+- **Curvas:** de luz, rojo, verde y azul, y otras cuatro que cambian unos colores y no otros: tono, saturación o luz según el tono, y saturación según la saturación. Hasta 16 puntos en cada una.
+- **Solo un tono:** **+ Solo la piel** y **+ Solo el cielo** crean el paso ya preparado. Con **Cuentagotas** eliges el color en el visor. **Ver la selección** enseña en gris qué se va a cambiar y **Cambiar todo lo demás** lo invierte.
+- **Equilibrar color y luz** e **Igualar color con…** otro clip o una imagen guardada: miden la imagen y crean un paso con valores que puedes corregir. Son un punto de partida; con luces de colores fuertes conviene revisarlos.
+- **Estilos de color:** seis preparados y los que guardes con un nombre, con la fuerza que elijas. Con varios clips elegidos se ponen en todos a la vez. Un estilo sustituye al anterior y respeta tus pasos. Quedan disponibles en todos los proyectos.
+- **Comparar:** divide el visor entre antes y después, o entre la imagen actual y una guardada. La línea se arrastra. Se guardan hasta 30 imágenes por proyecto. No afecta a la exportación.
+- **Medidores:** forma de onda, rojo, verde y azul por separado, vectorscopio con la línea de la piel e histograma. Solo se calculan mientras están a la vista.
+
+**Vídeos grabados en log:** si la imagen se ve gris y apagada, elige la cámara en **Grabación de cámara (log)**. Se convierte a Rec.709 con las fórmulas publicadas por cada fabricante:
+
+| Opción | Gama de color que supone | Documento |
+|---|---|---|
+| Sony S-Log3 | S-Gamut3.Cine | *Technical Summary for S-Gamut3.Cine/S-Log3 and S-Gamut3/S-Log3* |
+| Canon Log 3 | Cinema Gamut | *EOS C300 Mark II White Paper* y constantes de Canon Log 3 v1.2 (2020) |
+| Panasonic V-Log | V-Gamut | *VARICAM V-Log/V-Gamut* |
+| DJI D-Log | D-Gamut | *White Paper on D-Log and D-Gamut* |
+
+El editor no adivina la cámara. Un vídeo grabado con otra gama, como S-Gamut3, o en D-Log M sale con los colores algo desviados. Los vídeos Rec.709, HLG y PQ y las imágenes sRGB se reconocen solos. **La exportación siempre es Rec.709: no hay salida en HDR.**
+
+La IA puede usar todo menos **Comparar** y seguir una cara con un paso: por ejemplo, «iguala el color de todos los planos al primero y ponles un aire cálido». Por comandos, `color looks` lista los estilos y `color --help`, las órdenes.
+
 ## Efectos, transiciones y movimiento
 Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido, el panel de la derecha tiene:
 
@@ -272,6 +296,43 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Seguir la cara** y **Crear subtítulos** trabajan con los clips abiertos: para usarlos dentro, abre el clip anidado. La máscara de una capa de ajuste puesta encima de un anidado no se adapta al cambio de formato.
 
 El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
+
+## Edición profesional
+Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de los clips anidados. La IA dispone de todos los que cambian el montaje. Las opciones están en el clic derecho, en el inspector y en la barra si se dejan a la vista, y siempre en **Más opciones…** y en los atajos.
+
+**Huecos y marcas**
+- **Cerrar huecos:** clic derecho en una pista vacía, de esa pista o de todo el montaje. Si al cerrar uno se chocaría con otro clip, ese hueco se queda.
+- **Marcas:** `I` y `O` señalan un tramo del montaje. Al exportar, ese tramo queda elegido si la opción está a la vista; **Todo** vuelve al vídeo entero. `;` lo **levanta** (deja el hueco) y `'` lo **extrae** (cierra el hueco). Las pistas bloqueadas no cambian.
+- **Tres puntos:** pon marcas en el origen y en el montaje, y pulsa `,` o `.`. Con tres se calcula la cuarta; con las cuatro, manda el tramo del montaje.
+- **Sustituir un clip:** abre el medio en **Origen** y elige **Sustituir por lo abierto en Origen**. Conserva sitio, duración y ajustes, y rehace los subtítulos si es la pista principal.
+- **Buscar en el origen:** `F` abre el medio en el mismo fotograma. Desde el origen, `F` te lleva a donde se usa en el montaje.
+- **Cortar por escenas:** corta el clip en cada cambio de plano que encontró el análisis.
+
+**Velocidad**
+- **Congelar:** `Mayús+F` mantiene la imagen del cursor 2 segundos; estira el clip para cambiarlo. El sonido del clip se calla y continúa después.
+- **Al revés:** imagen y sonido.
+- **Velocidad variable:** añade puntos en el cursor y mueve su porcentaje. El sonido, los subtítulos, las máscaras y los fotogramas clave siguen a la imagen.
+- **Que dure:** escribe los segundos y se ajusta la velocidad, entre 10 % y 1000 %.
+- **Conservar el tono de voz:** la voz no suena aguda ni grave. Está pensado para voz: con música o fuera de 50 %-200 % se nota.
+- Si el vídeo y su audio no empiezan y acaban a la vez, sepáralos antes de usar velocidad variable o al revés.
+
+**Ajustes, grupos y nombres**
+- **Pegar ajustes** (`Ctrl+Alt+V`) y **Quitar ajustes**: eliges cuáles (imagen, color, máscara, sonido, velocidad, transición, efectos con su modo de fusión y diseño del texto) y en qué clips.
+- **Agrupar** (`Ctrl+G`): los clips se eligen y se mueven juntos.
+- **Nombre y color** del clip en el inspector. Los **marcadores** tienen nombre, color y nota, y una lista para saltar a ellos.
+
+**Cambios de la IA solo en una parte**
+- Clic derecho en los clips elegidos y **Pedir un cambio a la IA solo aquí…**, o pon marcas y elige **Cambiar solo entre las marcas**.
+- Lo que está fuera no cambia: lo que viene después puede desplazarse, nada más. Los subtítulos, títulos y formas que caen encima de un clip elegido cuentan como suyos. La marca y el final de la música tampoco cambian.
+- Con marcas, los clips que cruzan una marca se cortan en ella.
+
+**Versiones y copias**
+- **Versiones** guarda el montaje con un nombre. Al abrir una se puede deshacer, así que no pierdes lo que tenías.
+- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje y los medios, pero no las versiones ni el historial de deshacer.
+
+Un clip anidado con velocidad variable o al revés no se puede desanidar hasta que vuelva a su velocidad normal.
+
+Por línea de comandos: `montage <proyecto> …` (`montage --help` muestra la lista).
 
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.

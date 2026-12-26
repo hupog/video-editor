@@ -8,6 +8,7 @@ mod output;
 mod rack;
 mod recorder;
 mod resample;
+mod stretch;
 mod sync;
 mod tape;
 
@@ -21,6 +22,7 @@ pub use output::{AudioOutput, OutputError, SOUND_BLOCK, SoundFeed};
 pub use rack::SoundRack;
 pub use recorder::{RecordError, Recorder, SPEECH_RATE};
 pub use resample::Resampling;
+pub use stretch::Stretcher;
 pub use sync::{SYNC_RATE, SoundPrint, offsets};
 pub use tape::Tape;
 

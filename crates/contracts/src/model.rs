@@ -1,11 +1,13 @@
 use crate::brand::BrandFileDto;
+use crate::color::{CameraLogDto, ColorChangeDto, ColorStepDto};
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
-use crate::formats::{ExportSettingsDto, FrameRateDto};
+use crate::formats::{ExportSettingsDto, FileFormatDto, FrameRateDto};
 use crate::graphics::{
     GraphicDto, MotionDto, ReadyGraphicDto, ShapeDto, TextAlignDto, TextBoxDto, TextShadowDto,
 };
+use crate::montage::{ClipDetailsDto, LimitDto, MontageDto, TintDto};
 use crate::nesting::NestedDto;
 use crate::platforms::PlatformDto;
 use crate::posts::PostDto;
@@ -15,6 +17,7 @@ use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub const TICKS_PER_SECOND: i64 = 705_600_000;
@@ -83,6 +86,10 @@ pub enum AiRequestDto {
     Post {
         platform: PlatformDto,
         language: LanguageDto,
+    },
+    ChangeWithin {
+        request: String,
+        limit: LimitDto,
     },
 }
 
@@ -241,7 +248,11 @@ pub struct ClipDto {
     pub effects: Vec<EffectDto>,
     #[serde(default)]
     pub blend: BlendDto,
+    pub details: ClipDetailsDto,
     #[serde(default)]
+    pub color_steps: Vec<ColorStepDto>,
+    #[serde(default)]
+    pub camera: CameraLogDto,
     pub graphic: GraphicDto,
 }
 
@@ -318,6 +329,21 @@ pub struct ExportDto {
     #[serde(default)]
     pub settings: ExportSettingsDto,
     pub subtitles: SubtitleOutputDto,
+}
+
+impl ExportDto {
+    pub fn replaceable_subtitles(&self) -> Option<PathBuf> {
+        let format = self.subtitles.file()?;
+        let video = Path::new(&self.output);
+        let own = self.settings.file.extension();
+        let is_as_asked = own.is_empty()
+            || video
+                .extension()
+                .is_some_and(|found| found.eq_ignore_ascii_case(own));
+        let is_alone = self.platform.is_none() && self.formats.len() <= 1;
+        let is_still = self.settings.file == FileFormatDto::Still;
+        (is_as_asked && is_alone && !is_still).then(|| video.with_extension(format.extension()))
+    }
 }
 
 impl FormatDto {
@@ -660,6 +686,8 @@ pub struct MarkerDto {
     pub id: Uuid,
     pub at_ticks: i64,
     pub label: String,
+    pub note: String,
+    pub tint: Option<TintDto>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -867,6 +895,10 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         change: EffectChangeDto,
     },
+    ChangeColor {
+        clips: Vec<Uuid>,
+        change: ColorChangeDto,
+    },
     SetBlend {
         clip: Uuid,
         blend: BlendDto,
@@ -883,6 +915,9 @@ pub enum TimelineCommandDto {
     UseTextTemplate {
         style: TextStyleDto,
         captions: CaptionLook,
+    },
+    Montage {
+        edit: MontageDto,
     },
     SetGraphic {
         clip: Uuid,

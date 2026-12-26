@@ -586,16 +586,16 @@ fn the_assistant_reaches_every_transition_blend_mode_and_movement() {
     let mut draft = drafting_on(&base(), AssetId::generate(), None);
     add(&mut draft, "c1", 0, 4000);
     let schemas = [
-        ("set_transition", "style", "TransitionStyles"),
-        ("adjust_clips", "blend", "BlendMode"),
-        ("adjust_clips", "movement", "Movement"),
+        ("set_transition", "style"),
+        ("adjust_clips", "blend"),
+        ("adjust_clips", "movement"),
     ];
-    for (tool, field, definition) in schemas {
+    for (tool, field) in schemas {
         let spec = tools(&kit())
             .into_iter()
             .find(|spec| spec.name == tool)
             .unwrap();
-        let written = spec.input_schema["$defs"][definition].clone();
+        let written = spec.input_schema["properties"][field].clone();
         let names = written["enum"].as_array().unwrap_or_else(|| {
             panic!("{tool} has no plain list of names: {written}");
         });

@@ -1,9 +1,9 @@
 use crate::inspector::shape_name;
 use crate::meters::{self, Meters};
-use crate::nested;
 use crate::rhythm;
 use crate::style::{self, Colors};
 use crate::texts::Language;
+use crate::{montage, nested};
 use contracts::{
     ClipDto, ClipEdge, ClipKind, TICKS_PER_SECOND, TimelineDto, TrackDto, TrackType, TrimStyle,
 };
@@ -98,6 +98,7 @@ pub(crate) struct Scene<'a> {
     pub(crate) scroll: f32,
     pub(crate) tool: Tool,
     pub(crate) snapping: bool,
+    pub(crate) marks: (Option<i64>, Option<i64>),
     pub(crate) cache: &'a Cache,
     pub(crate) meters: Option<&'a Meters>,
 }
@@ -524,14 +525,22 @@ impl Scene<'_> {
                 self.paint_clip((frame, colors), track, clip, (0, top), 1.0);
             }
         }
+        self.paint_marks(frame, size, colors);
         for marker in &self.timeline.markers {
             let x = self.x(marker.at_ticks);
             if x >= HEADER {
                 frame.fill_rectangle(
                     Point::new(x - 3.0, RULER - 9.0),
                     Size::new(7.0, 9.0),
-                    colors.good,
+                    marker.tint.map_or(colors.good, montage::painted),
                 );
+                frame.fill_text(Text {
+                    content: shortened(&marker.label, 120.0),
+                    position: Point::new(x + 6.0, RULER - 13.0),
+                    color: colors.text,
+                    size: Pixels(10.0),
+                    ..Text::default()
+                });
             }
         }
         frame.fill_rectangle(Point::ORIGIN, Size::new(HEADER, size.height), colors.panel);
@@ -552,6 +561,32 @@ impl Scene<'_> {
                 height: room,
             };
             meters::paint(frame, colors, area, levels.of(track.id));
+        }
+    }
+
+    fn paint_marks(&self, frame: &mut Frame, size: Size, colors: &Colors) {
+        let (start, end) = self.marks;
+        if start.is_none() && end.is_none() {
+            return;
+        }
+        let left = start.map_or(HEADER, |at| self.x(at)).max(HEADER);
+        let right = end.map_or(size.width, |at| self.x(at)).min(size.width);
+        if right > left {
+            frame.fill_rectangle(
+                Point::new(left, 0.0),
+                Size::new(right - left, 4.0),
+                colors.accent,
+            );
+        }
+        for at in [start, end].into_iter().flatten() {
+            let x = self.x(at);
+            if x >= HEADER {
+                frame.fill_rectangle(
+                    Point::new(x - 1.0, 0.0),
+                    Size::new(2.0, RULER),
+                    colors.accent,
+                );
+            }
         }
     }
 
@@ -609,6 +644,7 @@ impl Scene<'_> {
             (_, TrackType::Audio) => colors.audio,
             _ => colors.video,
         };
+        let color = clip.details.tint.map_or(color, montage::painted);
         let faded = if clip.disabled || track.hidden || track.muted {
             0.4
         } else {
@@ -622,7 +658,7 @@ impl Scene<'_> {
         } = &clip.kind
         {
             if track.kind == TrackType::Audio {
-                self.paint_waveform(frame, clip, *asset_id, *source_start_ticks, body);
+                self.paint_waveform(frame, clip, *asset_id, body);
                 self.paint_beats(frame, track, clip, (shift, body), faded);
             } else if let Some(handle) = self.thumbnails.get(&(*asset_id, *source_start_ticks))
                 && body.width > 60.0
@@ -716,7 +752,7 @@ impl Scene<'_> {
     }
 
     fn label(&self, clip: &ClipDto) -> String {
-        let name = match &clip.kind {
+        let own = match &clip.kind {
             ClipKind::Asset { asset_id, .. } => {
                 self.names.get(asset_id).cloned().unwrap_or_default()
             }
@@ -727,11 +763,23 @@ impl Scene<'_> {
                 nested::name(self.timeline, *sequence, self.language)
             }
         };
-        if (clip.speed_percent - 100.0).abs() > 0.5 {
-            format!("{name} · {:.0} %", clip.speed_percent)
-        } else {
-            name
+        let mut name = clip.details.name.clone().unwrap_or(own);
+        let details = &clip.details;
+        if details.still {
+            name.push_str(self.language.pick(" · congelada", " · frozen"));
+        } else if (clip.speed_percent - 100.0).abs() > 0.5 {
+            name = format!("{name} · {:.0} %", clip.speed_percent);
         }
+        if details.backward {
+            name = format!("◀ {name}");
+        }
+        if !details.ramp.is_empty() {
+            name.push_str(self.language.pick(" · variable", " · ramp"));
+        }
+        if details.group.is_some() {
+            name = format!("⛓ {name}");
+        }
+        name
     }
 
     #[expect(
@@ -739,28 +787,24 @@ impl Scene<'_> {
         clippy::cast_sign_loss,
         reason = "indexes are clamped to the visible part of the clip"
     )]
-    fn paint_waveform(
-        &self,
-        frame: &mut Frame,
-        clip: &ClipDto,
-        asset: Uuid,
-        source_start: i64,
-        body: Rectangle,
-    ) {
+    fn paint_waveform(&self, frame: &mut Frame, clip: &ClipDto, asset: Uuid, body: Rectangle) {
         let Some(peaks) = self.waveforms.get(&asset) else {
             return;
         };
         let first = body.x.max(HEADER);
         let last = (body.x + body.width).min(frame.width());
-        let speed = clip.speed_percent / 100.0;
         let bottom = body.y + body.height - 1.0;
         let room = body.height - 16.0;
         let shape = Path::new(|path| {
             let mut x = first;
             while x < last {
-                let time = seconds(source_start) + (x - body.x) / self.zoom * speed;
-                let from = (time * 50.0) as usize;
-                let to = ((time + 2.0 / self.zoom * speed) * 50.0) as usize;
+                let heard = |x: f32| {
+                    let elapsed = ticks((x - body.x) / self.zoom);
+                    let source = clip.source_at(elapsed).unwrap_or_default();
+                    (seconds(source) * 50.0) as usize
+                };
+                let (near, far) = (heard(x), heard(x + 2.0));
+                let (from, to) = (near.min(far), near.max(far));
                 let peak = peaks
                     .get(from..=to.max(from))
                     .or_else(|| peaks.get(from..))
@@ -1108,6 +1152,9 @@ mod tests {
                     keyframes: Vec::new(),
                     effects: Vec::new(),
                     blend: contracts::BlendDto::Normal,
+                    details: contracts::ClipDetailsDto::default(),
+                    color_steps: Vec::new(),
+                    camera: contracts::CameraLogDto::None,
                     graphic: contracts::GraphicDto::default(),
                 })
                 .collect(),
@@ -1150,6 +1197,7 @@ mod tests {
             beats: &HashMap::new(),
             selection: &HashSet::new(),
             playhead: 0,
+            marks: (None, None),
             zoom: 60.0,
             scroll: 0.0,
             tool: Tool::Select,
@@ -1200,6 +1248,7 @@ mod tests {
             thumbnails: &thumbnails,
             beats: &beats,
             selection: &selection,
+            marks: (None, None),
             playhead: 0,
             zoom: 60.0,
             scroll: 0.0,
@@ -1231,6 +1280,7 @@ mod tests {
             beats: &HashMap::new(),
             selection: &HashSet::new(),
             playhead: 0,
+            marks: (None, None),
             zoom: 20.0,
             scroll: 0.0,
             tool: Tool::Select,
@@ -1271,6 +1321,7 @@ mod tests {
                 scroll: 0.0,
                 tool: Tool::Select,
                 snapping: true,
+                marks: (None, None),
                 cache: &cache,
                 meters: None,
             };

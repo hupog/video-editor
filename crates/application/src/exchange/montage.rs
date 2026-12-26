@@ -1,8 +1,8 @@
 use super::{Losses, file_name};
 use contracts::LossKindDto;
 use domain::{
-    Animated, Asset, AssetId, BlendMode, Canvas, Clip, ColorAdjust, Content, Fit, FrameRate, Speed,
-    TimeCode, Timeline, Track, TrackKind, Transform,
+    Animated, Asset, AssetId, BlendMode, CameraLog, Canvas, Clip, ColorAdjust, Content, Direction,
+    Fit, FrameRate, Speed, TimeCode, Timeline, Track, TrackKind, Transform,
 };
 use std::path::PathBuf;
 
@@ -74,6 +74,8 @@ fn moves_or_differs(clip: &Clip) -> bool {
     clip.transform != plain
         || clip.color != ColorAdjust::default()
         || clip.lut.is_some()
+        || !clip.color_steps.is_empty()
+        || clip.camera != CameraLog::None
         || clip.mask.is_some()
         || !clip.effects.is_empty()
         || !clip.graphic.is_plain()
@@ -86,6 +88,9 @@ fn gain(clip: &Clip, losses: &mut Losses) -> f32 {
         || sound.fade_out > TimeCode::ZERO
         || sound.duck_db != 0.0
         || sound.clean_voice;
+    if !sound.effects.is_neutral() {
+        losses.add(LossKindDto::SoundEffects);
+    }
     let is_fixed = matches!(sound.gain_db, Animated::Fixed(_));
     if has_more || !is_fixed {
         losses.add(LossKindDto::SoundLevels);
@@ -98,6 +103,7 @@ fn is_same_part(picture: &Clip, sound: &Clip) -> bool {
         && picture.link == sound.link
         && (picture.start, picture.duration) == (sound.start, sound.duration)
         && picture.content == sound.content
+        && (picture.pace.direction, &picture.pace.ramp) == (sound.pace.direction, &sound.pace.ramp)
         && picture.disabled == sound.disabled
 }
 
@@ -117,6 +123,27 @@ impl Taking<'_> {
         })
     }
 
+    fn played(&mut self, clip: &Clip, length: Option<TimeCode>) -> Option<(TimeCode, Speed)> {
+        let start = clip.source_range()?.start();
+        if clip.pace.direction != Direction::Forward {
+            self.losses.add(LossKindDto::Reversed);
+            let last = length.map_or(start, |length| length - clip.duration);
+            return Some((start.min(last).max(TimeCode::ZERO), Speed::NORMAL));
+        }
+        let constant = clip.speed()?;
+        if clip.pace.keep_pitch && !clip.is_plain() {
+            self.losses.add(LossKindDto::KeptPitch);
+        }
+        if clip.pace.is_steady() {
+            return Some((start, constant));
+        }
+        self.losses.add(LossKindDto::SpeedChanges);
+        let millis = |time: TimeCode| u32::try_from(time.as_millis()).ok();
+        let average = millis(clip.consumed(clip.duration)).zip(millis(clip.duration));
+        let average = average.and_then(|(played, shown)| Speed::new(played, shown).ok());
+        Some((start, average.unwrap_or(constant)))
+    }
+
     fn cut(&mut self, track: &Track, clip: &Clip, sound: Option<&Clip>) -> Option<Cut> {
         let rate = self.canvas.frame_rate;
         let start = rate.snap(clip.start);
@@ -126,15 +153,12 @@ impl Taking<'_> {
         }
         let heard = track.kind == TrackKind::Audio;
         let (shown, name, source_start, speed) = match &clip.content {
-            Content::Asset {
-                asset_id,
-                source_start,
-                speed,
-            } => {
+            Content::Asset { asset_id, .. } => {
                 let asset = self.assets.iter().find(|asset| asset.id == *asset_id)?;
+                let (source_start, speed) = self.played(clip, asset.info.duration)?;
                 let name = file_name(&asset.path.to_string_lossy());
                 let medium = self.medium(*asset_id);
-                (Shown::Medium(medium), name, *source_start, *speed)
+                (Shown::Medium(medium), name, source_start, speed)
             }
             Content::Title { title } => (
                 Shown::Title(title.text.clone()),
@@ -187,13 +211,22 @@ pub(crate) fn taken(name: &str, timeline: &Timeline, assets: &[Asset]) -> Montag
         losses: Losses::default(),
     };
     taking.losses.add_many(LossKindDto::Nested, nested);
+    let kept = flat.clips().map(|(_, clip)| &clip.content);
+    let kept = kept.filter(|content| matches!(content, Content::Nested { .. }));
+    let kept = kept.count();
+    taking.losses.add_many(LossKindDto::PacedNested, kept);
     let sounds: Vec<_> = flat
         .clips()
         .filter(|(track, _)| track.kind == TrackKind::Audio && !track.state.muted)
         .collect();
+    let of_kind = |kind| flat.tracks().iter().filter(move |track| track.kind == kind);
+    let worked = of_kind(TrackKind::Audio)
+        .filter(|track| !track.clips.is_empty() && !track.state.effects.is_neutral());
+    taking
+        .losses
+        .add_many(LossKindDto::SoundEffects, worked.count());
     let mut joined = Vec::new();
     let mut lanes = Vec::new();
-    let of_kind = |kind| flat.tracks().iter().filter(move |track| track.kind == kind);
     for (track, position) in of_kind(TrackKind::Video).zip(0..) {
         let mut lane = Lane {
             number: number(position),

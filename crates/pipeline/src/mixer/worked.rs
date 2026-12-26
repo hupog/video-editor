@@ -1,10 +1,10 @@
 use super::tests::{Studio, assert_identical, clip, difference_db, everything_heard, recorded};
 use super::*;
 use crate::exporter::common::ms;
-use audio::{LEVEL_WINDOW, time_of};
+use audio::{LEVEL_WINDOW, SoundRack, time_of};
 use domain::{
-    Band, Clip, ClipId, Compressor, DeEsser, EditCommand, Equalizer, Gate, Reverb, SoundEffects,
-    Speed, TrackState,
+    Animated, Band, Clip, ClipId, Compressor, DeEsser, Direction, Easing, EditCommand, Equalizer,
+    Gate, Pace, RatePoint, Reverb, Sound, SoundEffects, Speed, TrackState,
 };
 use std::path::Path;
 use std::time::Instant;
@@ -327,4 +327,69 @@ fn the_cost_of_eight_tracks_with_every_effect() {
         studio.edit(&[EditCommand::SetTrackState { id, state }]);
     }
     cost(&studio, "8 clips and 8 tracks with every effect");
+}
+
+#[test]
+fn effects_come_after_ramps_backwards_playback_and_the_kept_pitch() {
+    let (mut studio, assets) = Studio::new(|folder| vec![talk(folder, 30)]);
+    let mut own = clip(&assets[0], 0, 9000, 2000, (1, 1));
+    own.sound.gain_db = Animated::Fixed(-20.0);
+    studio.track(TrackState::default(), vec![own.clone()]);
+    let point = |at, rate| RatePoint {
+        at: ms(at),
+        rate,
+        easing: Easing::Smooth,
+    };
+    let ramp = own.ramped(&[point(1000, 1.0), point(3000, 2.5), point(6000, 0.5)]);
+    let paces = [
+        (Direction::Forward, ramp, false),
+        (Direction::Backward, None, false),
+        (Direction::Forward, None, true),
+        (Direction::Backward, None, true),
+    ];
+    for (direction, ramp, keep_pitch) in paces {
+        let what = format!("{direction:?} {} {keep_pitch}", ramp.is_some());
+        let sound = |effects| EditCommand::SetSound {
+            clip: own.id,
+            sound: Sound {
+                effects,
+                ..own.sound.clone()
+            },
+        };
+        studio.edit(&[
+            sound(SoundEffects::default()),
+            EditCommand::SetPace {
+                clip: own.id,
+                speed: Speed::new(3, 2).unwrap(),
+                pace: Pace {
+                    direction,
+                    ramp,
+                    keep_pitch,
+                },
+                ripple: true,
+            },
+        ]);
+        let mut expected = samples(from_block(&studio, 0, false));
+        let turned = |samples: &mut [[f32; 2]], gain: f32| {
+            let values = samples.as_flattened_mut().iter_mut();
+            values.for_each(|value| *value *= gain);
+        };
+        turned(&mut expected, 10.0);
+        SoundRack::of(&all_effects())
+            .unwrap()
+            .process(&mut expected);
+        turned(&mut expected, 0.1);
+        studio.edit(&[sound(all_effects())]);
+        let whole = samples(from_block(&studio, 0, false));
+        assert!(loudest(&whole) > 0.01, "{what}");
+        let difference = difference_db(&expected, &whole);
+        println!("{what}: {difference:.1} dB from the effects on its sound");
+        assert!(difference < -60.0, "{what}: {difference} dB");
+        for block in [5, 14] {
+            let late = samples(from_block(&studio, block, false));
+            let difference = difference_db(&whole[block * SOUND_BLOCK..], &late);
+            println!("{what} from block {block}: {difference:.1} dB");
+            assert!(difference < -40.0, "{what} {block}: {difference} dB");
+        }
+    }
 }

@@ -284,6 +284,7 @@ Audio → decodificación → mezcla por bloques de 0,25 s → bloques listos, s
 - Solo tienen suma propia las pistas con efectos y, en la vista previa, las que se miden (`mixer/strip.rs`). Sin efectos, las muestras son las de siempre. La atenuación escucha las voces con los efectos de su clip y sin los de su pista.
 - **Medidores:** picos por ventanas de 50 ms, calculados al mezclar y publicados con cada bloque. El hilo del reproductor lee los del instante que se oye; la función de audio no hace nada nuevo.
 - Conversión de color y composición en shaders, en espacio lineal Rec. 709.
+- Los pasos de color (`grades.rs`) van en pasadas propias antes de la corrección básica y los efectos, cada una con su textura de curvas; un clip sin pasos no tiene coste. La cámara log se convierte al leer el fotograma.
 - **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
 - **Efectos:** pasos aparte del compositor (`render/src/passes.rs`), que solo se crean si algún clip tiene efectos, modo de fusión o transición. Los desenfoques grandes se calculan en copias de 1/2 a 1/16. Un plan en CPU (`render/src/effects.rs`) decide los pasos.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.

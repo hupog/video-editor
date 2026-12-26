@@ -273,7 +273,7 @@ pub(crate) async fn run<S: Services>(
         EffectAction::Forget { name } => Ok(services.forget_effect_preset(name).await?),
         action => {
             let (target, command) = change(services, action).await?;
-            edit(services, target.project, target.inside, command, out).await
+            edit(services, target.project, target.inside, vec![command], out).await
         }
     }
 }

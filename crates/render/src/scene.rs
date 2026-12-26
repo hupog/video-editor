@@ -1,8 +1,8 @@
 use crate::effects::ActiveEffect;
 use domain::{
-    Animated, AssetId, BlendMode, Clip, ClipId, ColorAdjust, Content, EffectKind, Fit, Lut, Mask,
-    MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode, Timeline, Track, TrackKind,
-    Transform, TransitionKind, Word,
+    Animated, AssetId, BlendMode, CameraLog, Clip, ClipId, ColorAdjust, ColorStepId, Content,
+    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode,
+    Timeline, Track, TrackKind, Transform, TransitionKind, Word,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -56,7 +56,7 @@ pub struct MaskArea {
 }
 
 impl MaskArea {
-    fn at(mask: &Mask, elapsed: TimeCode) -> Self {
+    pub(crate) fn at(mask: &Mask, elapsed: TimeCode) -> Self {
         Self {
             shape: mask.shape,
             x: mask.x.sample(elapsed),
@@ -84,6 +84,7 @@ pub struct Layer<'a> {
     pub mask: Option<MaskArea>,
     pub effects: Vec<ActiveEffect>,
     pub blend: BlendMode,
+    pub camera: CameraLog,
 }
 
 impl Layer<'_> {
@@ -102,6 +103,21 @@ impl Layer<'_> {
             && self.mask.is_none()
             && self.effects.is_empty()
             && self.blend == BlendMode::Normal
+    }
+
+    pub fn reveal(&mut self, step: ColorStepId) {
+        let found = self.effects.iter_mut().position(|own| own.reveal(step));
+        if let Some(place) = found {
+            self.effects.truncate(place + 1);
+        }
+        match &mut self.source {
+            LayerSource::Nested(inner) => inner.iter_mut().for_each(|own| own.reveal(step)),
+            LayerSource::Swap(swap) => {
+                let sides = swap.before.iter_mut().chain(&mut swap.after);
+                sides.for_each(|own| own.reveal(step));
+            }
+            _ => {}
+        }
     }
 
     pub fn with_nested(&self) -> Vec<&Self> {
@@ -164,15 +180,12 @@ impl<'a> Scope<'a> {
         let clips = self.tracks.iter().flat_map(|track| &track.clips);
         for clip in clips.filter(|clip| clip.start <= to && from <= clip.end()) {
             found.insert(self.key(clip));
-            if let Content::Nested {
-                sequence,
-                source_start,
-                speed,
-            } = &clip.content
+            if let Content::Nested { sequence, .. } = &clip.content
                 && let Some((inner, _)) = self.inside(clip, *sequence)
             {
-                let within = |at| *source_start + speed.timeline_to_source(at - clip.start);
-                inner.gather(within(from), within(to), found);
+                let within = |at| clip.source_at(at - clip.start).unwrap_or_default();
+                let (from, to) = (within(from), within(to));
+                inner.gather(from.min(to), from.max(to), found);
             }
         }
     }
@@ -260,27 +273,21 @@ impl<'a> Scope<'a> {
 
     fn layer(&self, clip: &'a Clip, time: TimeCode) -> Layer<'a> {
         let elapsed = time - clip.start;
+        let frame = self.timeline.canvas().frame_rate.frame_duration();
+        let moment = |elapsed| clip.shown_at(elapsed, frame).unwrap_or_default();
         let graphic = &clip.graphic;
         let pose = graphic.pose(elapsed, clip.duration);
         let progress = graphic.progress(elapsed, clip.duration);
         let source = match &clip.content {
-            Content::Asset {
-                asset_id,
-                source_start,
-                speed,
-            } => LayerSource::Media {
+            Content::Asset { asset_id, .. } => LayerSource::Media {
                 asset: *asset_id,
-                time: *source_start + speed.timeline_to_source(elapsed),
-                from: *source_start,
+                time: moment(elapsed),
+                from: moment(TimeCode::ZERO),
             },
-            Content::Nested {
-                sequence,
-                source_start,
-                speed,
-            } => {
+            Content::Nested { sequence, .. } => {
                 let inner = self.inside(clip, *sequence);
                 LayerSource::Nested(inner.map_or_else(Vec::new, |(inner, length)| {
-                    let time = *source_start + speed.timeline_to_source(elapsed);
+                    let time = moment(elapsed);
                     let last = length - TimeCode::from_ticks(1);
                     let shown = if elapsed < clip.duration {
                         time
@@ -332,10 +339,15 @@ impl<'a> Scope<'a> {
             color: clip.color,
             lut: clip.lut.as_ref(),
             mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
-            effects: shown()
-                .map(|effect| ActiveEffect::at(effect, elapsed))
+            effects: clip
+                .color_steps
+                .iter()
+                .filter(|step| step.enabled)
+                .map(|step| ActiveEffect::graded(step, elapsed))
+                .chain(shown().map(|effect| ActiveEffect::at(effect, elapsed)))
                 .collect(),
             blend: clip.blend,
+            camera: clip.camera,
         }
     }
 }
@@ -379,6 +391,7 @@ fn swapped<'a>(
         mask: None,
         effects: Vec::new(),
         blend: blend?,
+        camera: CameraLog::None,
     })
 }
 

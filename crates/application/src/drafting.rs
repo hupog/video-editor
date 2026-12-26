@@ -1,5 +1,8 @@
 mod brand;
+pub(crate) mod colors;
 mod effects;
+mod limits;
+mod montage;
 mod nesting;
 pub(crate) mod options;
 mod rhythm;
@@ -7,12 +10,14 @@ mod sound;
 mod titles;
 
 use crate::branding::is_logo_track;
+pub(crate) use limits::Limit;
+
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
     Analysis, Animated, AssetCatalog, AssetId, BrandKit, Brief, Clip, ClipId, Content, Easing,
-    Edge, EditCommand, EffectPreset, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed,
-    StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform,
+    Edge, EditCommand, EffectPreset, Fence, FrameRate, Keyframe, LinkId, Placement, SequenceId,
+    Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform,
     TrimMode, apply,
 };
 pub(crate) use rhythm::OnlySound;
@@ -66,9 +71,7 @@ struct TrimClip {
 #[serde(deny_unknown_fields)]
 struct MoveClip {
     r#ref: String,
-    #[schemars(
-        description = "The clip that will come right after it, or an empty string to move to the end."
-    )]
+    #[schemars(description = "The clip that will come right after it. Empty moves it to the end.")]
     before_ref: String,
 }
 
@@ -194,6 +197,7 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
     }
     shorten(&mut input_schema);
+    write_once(&mut input_schema);
     ToolSpec {
         name: name.into(),
         description: description.into(),
@@ -205,6 +209,7 @@ fn is_nothing(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(false) => true,
         Value::Array(items) => items.is_empty(),
+        Value::Number(number) => number.as_i64() == Some(0),
         _ => false,
     }
 }
@@ -245,8 +250,63 @@ fn shorten(schema: &mut Value) {
     }
 }
 
+fn write_once(schema: &mut Value) {
+    let definitions = schema
+        .as_object_mut()
+        .and_then(|fields| fields.remove("$defs"));
+    let Some(Value::Object(mut definitions)) = definitions else {
+        return;
+    };
+    let count = |value: &Value, name: &str| {
+        let pointer = format!("\"#/$defs/{name}\"");
+        value.to_string().matches(&pointer).count()
+    };
+    let names: Vec<String> = definitions.keys().cloned().collect();
+    for name in names {
+        let Some(own) = definitions.remove(&name) else {
+            continue;
+        };
+        let inside: usize = definitions.values().map(|other| count(other, &name)).sum();
+        if inside + count(schema, &name) == 1 {
+            place_definition(schema, &name, &own);
+            definitions
+                .values_mut()
+                .for_each(|other| place_definition(other, &name, &own));
+        } else {
+            definitions.insert(name, own);
+        }
+    }
+    if !definitions.is_empty()
+        && let Some(fields) = schema.as_object_mut()
+    {
+        fields.insert("$defs".into(), Value::Object(definitions));
+    }
+}
+
+fn place_definition(schema: &mut Value, name: &str, own: &Value) {
+    match schema {
+        Value::Object(fields) => {
+            let pointer = format!("#/$defs/{name}");
+            if fields.get("$ref").and_then(Value::as_str) == Some(&pointer) {
+                fields.remove("$ref");
+                for (key, value) in own.as_object().into_iter().flatten() {
+                    fields.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            fields
+                .values_mut()
+                .for_each(|field| place_definition(field, name, own));
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| place_definition(item, name, own)),
+        _ => {}
+    }
+}
+
 fn tools(kit: &BrandKit) -> Vec<ToolSpec> {
     let mut tools = editing_tools();
+    tools.extend(montage::tools());
     tools.extend(rhythm::tools());
     tools.push(effects::tool());
     tools.extend(options::tools());
@@ -302,11 +362,11 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<SetCaptions>(
             "set_captions",
-            "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time on screen. Send as many as you can in one call.",
+            "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time. Send many in one call.",
         ),
         spec::<NestClips>(
             "nest_clips",
-            "Turns several clips, with their sound, titles and captions, into one clip that moves, trims and changes as a whole.",
+            "Turns several clips, with their sound, titles and captions, into one clip.",
         ),
         spec::<NestedClip>(
             "unnest_clip",
@@ -318,7 +378,7 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<CloseNested>(
             "close_nested",
-            "Goes back to the edit that contains the open nested clip and returns its refs.",
+            "Goes back from the open nested clip to the edit that contains it.",
         ),
     ]
 }
@@ -356,6 +416,9 @@ pub(crate) struct Drafting {
     kit: BrandKit,
     brand_choice: Option<bool>,
     presets: Vec<EffectPreset>,
+    fence: Option<Fence>,
+    prepared: usize,
+    palette: colors::Palette,
 }
 
 impl Drafting {
@@ -398,6 +461,9 @@ impl Drafting {
             kit: BrandKit::default(),
             brand_choice: None,
             presets: Vec::new(),
+            fence: None,
+            prepared: 0,
+            palette: colors::Palette::default(),
         };
         if brief.is_some() {
             draft.clear()?;
@@ -432,7 +498,7 @@ impl Drafting {
             self.timeline
                 .tracks()
                 .iter()
-                .filter(|track| track.kind == kind && !is_logo_track(track))
+                .filter(|track| track.kind == kind && !track.state.locked && !is_logo_track(track))
                 .nth(position)
                 .map(|track| track.id)
         };
@@ -475,6 +541,9 @@ impl Drafting {
     }
 
     pub(crate) fn into_commands(self) -> Vec<EditCommand> {
+        if self.fence.is_some() && self.commands.len() == self.prepared {
+            return Vec::new();
+        }
         self.commands
     }
 
@@ -531,11 +600,12 @@ impl Drafting {
                 .map_or("?", |(name, _)| name.as_str());
             let _ = writeln!(
                 text,
-                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms, says: {}",
+                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms{}, says: {}",
                 range.start().as_millis(),
                 range.end().as_millis(),
                 clip.start.as_millis(),
                 clip.end().as_millis(),
+                montage::notes(clip),
                 self.spoken(clip)
             );
             text.push_str(&Self::describe_look(clip));
@@ -568,6 +638,14 @@ impl Drafting {
     }
 
     pub(crate) fn call(&mut self, name: &str, input: &Value) -> Result<String, String> {
+        if self.fence.is_some() {
+            self.call_within_limits(name, input)
+        } else {
+            self.call_tool(name, input)
+        }
+    }
+
+    fn call_tool(&mut self, name: &str, input: &Value) -> Result<String, String> {
         match name {
             "set_plan" => {
                 let plan: SetPlan = parse(input)?;
@@ -642,7 +720,7 @@ impl Drafting {
             "set_brand" => self.set_brand(input),
             "finish_draft" => self.finish(parse(input)?),
             "set_effect" => self.set_effect(&parse(input)?),
-            _ => self.option_call(name, input),
+            _ => self.call_montage(name, input),
         }
     }
 
@@ -833,6 +911,9 @@ impl Drafting {
             at,
         )?;
         self.clips.insert(request.r#ref, id);
+        if let Some(next) = self.first_protected_after() {
+            self.reorder(id, Some(next))?;
+        }
         Ok(self.status())
     }
 
@@ -1045,6 +1126,9 @@ impl Drafting {
         else {
             return Err("only media clips can change".into());
         };
+        if !clip.pace.is_steady() {
+            return Err("this clip has its own speed ramp, still or backwards playback; put its speed back to normal with copy_settings first".into());
+        }
         let speed = *speed;
         let asset_ref = self
             .sources

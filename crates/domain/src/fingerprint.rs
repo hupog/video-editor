@@ -210,6 +210,8 @@ fn goes_on(before: Option<&Clip>, after: Option<&Clip>) -> bool {
         .map_or(TimeCode::ZERO, |range| *source_start - range.end());
     asset_id == next
         && speed == next_speed
+        && before.pace.is_steady()
+        && after.pace.is_steady()
         && before.end() == after.start
         && gap.max(-gap) <= SAME_PLACE
         && has_same_look(before, after)
@@ -259,19 +261,18 @@ fn recorded_cuts<'a>(
     analyses: &'a Analyses,
 ) -> impl Iterator<Item = TimeCode> + use<'a> {
     let recording = match &clip.content {
-        Content::Asset {
-            asset_id,
-            source_start,
-            speed,
-        } => analyses
-            .get(asset_id)
-            .map(|analysis| (&analysis.scene_cuts, *source_start, *speed)),
+        Content::Asset { asset_id, .. } => analyses.get(asset_id),
         _ => None,
     };
-    recording.into_iter().flat_map(move |(cuts, from, speed)| {
-        cuts.iter()
-            .filter(move |cut| **cut >= from)
-            .map(move |cut| clip.start + speed.source_to_timeline(*cut - from))
+    recording.into_iter().flat_map(move |analysis| {
+        analysis
+            .scene_cuts
+            .iter()
+            .filter(move |cut| {
+                clip.source_range()
+                    .is_some_and(|range| **cut >= range.start())
+            })
+            .filter_map(move |cut| Some(clip.start + clip.elapsed_at(*cut)?))
     })
 }
 

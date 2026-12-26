@@ -20,7 +20,7 @@ const SHORTEST_MUSIC: TimeCode = TimeCode::from_millis(400);
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SetMusic {
-    #[schemars(description = "Such as m1. An empty string removes the music.")]
+    #[schemars(description = "A sound such as m1. Empty removes the music.")]
     asset_ref: String,
     #[schemars(description = "Where the song starts to play, in its own milliseconds.")]
     #[serde(default)]
@@ -99,11 +99,11 @@ pub(super) fn tools() -> [ToolSpec; 3] {
     [
         spec::<SetMusic>(
             "set_music",
-            "Puts one song under the whole video, replacing the previous one. It gets lower under voices and ends with the video. Call it after placing the clips.",
+            "Puts one song under the whole video, lower under voices, replacing the previous one. Call it after placing the clips.",
         ),
         spec::<CutOnBeat>(
             "cut_on_beat",
-            "Moves the cuts that are close to a beat of the music to that beat. The length of the video does not change and words are not cut. Call it after set_music.",
+            "Moves the cuts that are close to a beat of the music to that beat, without cutting words. Call it after set_music.",
         ),
         spec::<RemovePauses>(
             "remove_pauses",
@@ -224,6 +224,9 @@ impl Drafting {
     }
 
     pub(super) fn fit_music(&mut self) -> Result<(), String> {
+        if self.fence.is_some() {
+            return Ok(());
+        }
         let placed = self.sounds.placed.and_then(|id| self.timeline.clip(id));
         let commands = if let Some((_, clip)) = placed {
             let length = self.sounds.music().find_map(|(_, id, song)| {

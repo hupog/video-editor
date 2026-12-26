@@ -504,3 +504,26 @@ fn an_edit_inside_cannot_pass_the_longest_edit() {
     assert!(placed(23).is_ok());
     assert_eq!(placed(24), Err(Violation::TooLong(id(60)).into()));
 }
+
+#[test]
+fn a_nested_clip_of_another_pace_does_not_keep_the_others_nested() {
+    const OTHER: SequenceId = SequenceId::from_uuid(uuid::Uuid::from_u128(77));
+    let first = edited(&sample(), nest(&[0], INNER)).unwrap();
+    let both = edited(&first, nest(&[2], OTHER)).unwrap();
+    let paced = edited(
+        &both,
+        EditCommand::SetPace {
+            clip: picture(INNER),
+            speed: Speed::NORMAL,
+            pace: crate::pace::Pace {
+                direction: crate::pace::Direction::Backward,
+                ..crate::pace::Pace::default()
+            },
+            ripple: true,
+        },
+    )
+    .unwrap();
+    let flat = paced.unnested();
+    assert!(flat.clip(picture(INNER)).is_some());
+    assert!(flat.clip(picture(OTHER)).is_none());
+}

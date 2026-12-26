@@ -1,5 +1,7 @@
 mod brand;
+mod color;
 mod current;
+mod editing;
 mod effects;
 mod formats;
 mod publishing;
@@ -16,7 +18,9 @@ pub use view::{PickedByDto, StartSetDto, ToolDefaultsDto, ToolViewDto, ToolboxSe
 
 const TABLES: &[&[ToolOption]] = &[
     brand::OPTIONS,
+    color::OPTIONS,
     current::OPTIONS,
+    editing::OPTIONS,
     effects::OPTIONS,
     formats::OPTIONS,
     publishing::OPTIONS,

@@ -6,20 +6,22 @@ pub(crate) use effects::{PresetMessage, Presets, Section};
 pub(crate) use sound::{Fold, Holder};
 
 use crate::brand;
+use crate::coloring::Coloring;
 use crate::easing;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
+use crate::montage::Montage;
 use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::Spot;
 use crate::toolbox::{self, Visible};
 use contracts::{
-    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, EffectChangeDto,
-    EffectParameterDto, GraphicDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto,
-    MaskShapeDto, SoundValueDto, TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto,
-    TrackType, TransitionDto, VolumeDto, is_in_use,
+    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, ColorStepDto, Curve,
+    EffectChangeDto, EffectParameterDto, GraphicDto, KeyDto, KeyframeDto, LookDto, LookProperty,
+    LutDto, MaskDto, MaskShapeDto, SoundValueDto, TextStyleDto, TimelineCommandDto, TimelineDto,
+    TrackDto, TrackType, TransitionDto, VolumeDto, is_in_use,
 };
 use iced::widget::{Column, Row, column, row, scrollable, text, text_editor, text_input};
 use iced::{Center, Element, Fill};
@@ -105,6 +107,7 @@ pub(crate) struct Inspected {
     mask: Option<MaskDto>,
     visible: Visible,
     presets: Presets,
+    coloring: Coloring,
     unfolded: Option<Section>,
     handles: Option<([i16; 4], Group)>,
     folds: sound::Folds,
@@ -166,6 +169,7 @@ impl Inspected {
             mask: clip.mask,
             visible: Visible::default(),
             presets: Presets::default(),
+            coloring: Coloring::default(),
             unfolded: None,
             handles: None,
             folds: sound::Folds::default(),
@@ -214,6 +218,14 @@ impl Inspected {
             },
         };
         is_used || self.visible.shows(option)
+    }
+
+    pub(crate) fn set_coloring(&mut self, coloring: Coloring) {
+        self.coloring = coloring;
+    }
+
+    pub(crate) fn color_steps(&self) -> &[ColorStepDto] {
+        &self.source.color_steps
     }
 
     pub(crate) fn with_kit(self, kit: Arc<BrandKitDto>) -> Self {
@@ -636,6 +648,7 @@ impl Inspected {
         language: Language,
         playhead: i64,
         scopes: Option<&'a Scopes>,
+        montage: &'a Montage,
     ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = self.text.as_ref().filter(|_| self.has("title.text")) {
@@ -676,11 +689,7 @@ impl Inspected {
                 .extend(self.track_mixer(language))
                 .extend(self.track_effects(language));
         }
-        if self.is_media && self.has("speed.constant") {
-            content = content
-                .push(heading(language.pick("Velocidad", "Speed")))
-                .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
-        }
+        content = content.extend(self.speeds(language, playhead, montage));
         let is_adjustment = self.source.kind == ClipKind::Adjustment;
         if is_adjustment || self.is_media && self.track == TrackType::Video {
             content = content.extend(self.graded(language, playhead, scopes));
@@ -690,12 +699,34 @@ impl Inspected {
             content = content.push(self.masking(language, playhead));
         }
         content = content.extend(self.worked(language, playhead));
+        content = content.extend(montage.label(&self.source, language, |id| self.has(id)));
         let spot = Spot::Clip {
             clip: self.clip,
             at: playhead,
         };
         content = content.push(toolbox::more(spot, language));
         scrollable(content).height(Fill).into()
+    }
+
+    fn speeds<'a>(
+        &'a self,
+        language: Language,
+        playhead: i64,
+        montage: &'a Montage,
+    ) -> Vec<Element<'a, Message>> {
+        if !self.is_media {
+            return Vec::new();
+        }
+        let constant = self
+            .has("speed.constant")
+            .then(|| control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
+        let more = montage.speed(&self.source, playhead, language, |id| self.has(id));
+        let own: Vec<_> = constant.into_iter().chain(more).collect();
+        if own.is_empty() {
+            return own;
+        }
+        let title = heading(language.pick("Velocidad", "Speed"));
+        std::iter::once(title).chain(own).collect()
     }
 
     fn track_mixer(&self, language: Language) -> Vec<Element<'_, Message>> {
@@ -734,6 +765,8 @@ impl Inspected {
         if self.has("color.lut") {
             content.push(self.lut(language));
         }
+        let has = |option: &str| self.has(option);
+        content.extend(self.coloring.panel(&self.source, &has, language));
         if self.has("effect.mask") || self.has("effect.mask-face") {
             content.push(self.masking(language, playhead));
         }
@@ -1228,6 +1261,9 @@ mod tests {
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            details: contracts::ClipDetailsDto::default(),
+            color_steps: Vec::new(),
+            camera: contracts::CameraLogDto::None,
             graphic: GraphicDto::default(),
         };
         let timeline = TimelineDto {
@@ -1252,7 +1288,8 @@ mod tests {
 
     fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
         let size = iced::Size::new(420.0, 2400.0);
-        let view = inspected.view(Language::Spanish, playhead, None);
+        let montage: &Montage = Box::leak(Box::default());
+        let view = inspected.view(Language::Spanish, playhead, None, montage);
         Simulator::with_size(iced::Settings::default(), size, view)
     }
 

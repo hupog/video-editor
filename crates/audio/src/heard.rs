@@ -1,5 +1,5 @@
 use crate::{gain, level, position};
-use domain::{Clip, Content, Sequence, TimeCode, Timeline, Track, TrackKind};
+use domain::{Clip, Content, Direction, Sequence, TimeCode, Timeline, Track, TrackKind};
 use std::ops::Range;
 
 #[derive(Clone, Debug)]
@@ -131,11 +131,12 @@ impl<'a> Around<'a> {
             };
             for clip in track.clips.iter().filter(|clip| !clip.disabled) {
                 match clip.content {
+                    _ if clip.pace.direction == Direction::Still => {}
                     Content::Nested {
                         sequence,
                         source_start,
-                        speed,
-                    } if speed.num() == speed.den()
+                        ..
+                    } if clip.is_plain()
                         && clip.sound.duck_db <= 0.0
                         && clip.sound.effects.is_neutral()
                         && !has_effects(timeline.sequence(sequence)) =>

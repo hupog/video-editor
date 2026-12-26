@@ -1,4 +1,6 @@
 mod analyzer;
+#[cfg(test)]
+mod colors;
 mod dictation;
 mod exporter;
 mod faces;

@@ -8,7 +8,47 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 88] = [
+const REASONS: [(&str, &str, &str); 106] = [
+    (
+        "up to 8 color steps",
+        "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
+        "A clip takes up to 8 color steps. Remove one first.",
+    ),
+    (
+        "clip has no color changes",
+        "Este clip no tiene cambios de color que guardar.",
+        "This clip has no color changes to save.",
+    ),
+    (
+        "ready look already has",
+        "Ese nombre es de un estilo preparado. Elige otro.",
+        "That is the name of a ready look. Choose another.",
+    ),
+    (
+        "matched to itself",
+        "Un clip no se puede igualar consigo mismo.",
+        "A clip cannot be matched to itself.",
+    ),
+    (
+        "no picture at that time",
+        "Lleva el cursor a una imagen del vídeo para guardarla.",
+        "Move the playhead over a picture of the video to save it.",
+    ),
+    (
+        "up to 30 stills",
+        "Un proyecto guarda hasta 30 imágenes. Borra alguna antes.",
+        "A project keeps up to 30 stills. Delete one first.",
+    ),
+    (
+        "name is empty or too long",
+        "Escribe un nombre de hasta 60 letras.",
+        "Write a name of up to 60 letters.",
+    ),
+    (
+        "does not have this color step",
+        "Ese paso de color ya no está en el clip.",
+        "That color step is no longer on the clip.",
+    ),
     (
         "the subtitle file cannot be read",
         "No se puede leer ese archivo de subtítulos.",
@@ -253,6 +293,56 @@ const REASONS: [(&str, &str, &str); 88] = [
         "speed must be",
         "La velocidad debe estar entre 10 % y 1000 %.",
         "The speed must be between 10 % and 1000 %.",
+    ),
+    (
+        "analyze this video first",
+        "Este vídeo aún no está analizado.",
+        "This video is not analyzed yet.",
+    ),
+    (
+        "no change of shot",
+        "En este clip no hay cambios de plano.",
+        "This clip has no change of shot.",
+    ),
+    (
+        "version needs a name",
+        "Escribe un nombre de hasta 80 letras.",
+        "Write a name of up to 80 letters.",
+    ),
+    (
+        "cannot receive those settings",
+        "Esos ajustes no sirven para los clips elegidos.",
+        "Those settings do not apply to the chosen clips.",
+    ),
+    (
+        "media does not fit in the track",
+        "Ese medio no sirve para esta pista.",
+        "That media does not suit this track.",
+    ),
+    (
+        "clip has no source media",
+        "Este clip no viene de un archivo.",
+        "This clip does not come from a file.",
+    ),
+    (
+        "choose at least one clip",
+        "Elige al menos un clip.",
+        "Choose at least one clip.",
+    ),
+    (
+        "only the chosen part can change",
+        "Ese cambio tocaría algo fuera de lo elegido. No se ha cambiado nada.",
+        "That change would touch something outside the chosen part. Nothing changed.",
+    ),
+    (
+        "do not share their edges",
+        "El vídeo y su audio no empiezan y acaban a la vez. Sepáralos primero.",
+        "The picture and its sound do not start and end together. Unlink them first.",
+    ),
+    (
+        "there is no gap",
+        "No hay huecos que cerrar.",
+        "There are no gaps to close.",
     ),
     (
         "text is empty",

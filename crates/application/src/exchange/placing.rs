@@ -258,6 +258,8 @@ pub(crate) fn placed(montage: &Montage, timeline: &Timeline, found: &[Found]) ->
             id: MarkerId::generate(),
             at: base + *at,
             label: shortened(label, super::LONGEST_NAME),
+            note: String::new(),
+            tint: None,
         };
         placing.commands.push(EditCommand::AddMarker { marker });
     }

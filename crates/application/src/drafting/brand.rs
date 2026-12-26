@@ -152,6 +152,9 @@ impl Drafting {
 
     pub(super) fn set_brand(&mut self, input: &Value) -> Result<String, String> {
         let SetBrand { shown } = parse(input)?;
+        if self.fence.is_some() {
+            return Err("the brand belongs to the whole edit, which is protected".into());
+        }
         if self.kit.files().next().is_none() {
             return Err("the user has no brand logo, intro or outro".into());
         }

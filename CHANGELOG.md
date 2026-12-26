@@ -17,9 +17,17 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Secuencias anidadas, multicámara, voz en off con archivo adjunto y material de internet** con su licencia.
 - **Máscaras que siguen una cara**, para aclararla o taparla.
 - **Aprender de ejemplos:** los vídeos exportados y los que se añadan guían los borradores.
+- **Color de cine:** varios pasos de color por clip con curvas, cuentagotas para cambiar solo un tono, equilibrio automático, igualar el color entre clips y comparación dividida en el visor.
+- **Estilos de color:** seis preparados y los que guardes, para poner en varios clips a la vez.
+- **Vídeos en S-Log3, Canon Log 3, V-Log y D-Log**, y medidores nuevos: rojo, verde y azul, vectorscopio e histograma.
 - **Uso completo con teclado.**
 - **Efectos de sonido por clip y por pista:** ecualizador con ajustes como voz clara o teléfono, compresor, puerta de ruido, reducción de eses, reverberación e izquierda y derecha.
 - **Medidores de volumen** por pista y del total, con aviso cuando se satura.
+- **Edición profesional:** velocidad variable con puntos, reproducir al revés, congelar una imagen, ajustar a una duración y conservar el tono de voz.
+- **Pegar o quitar ajustes** por grupos, cerrar todos los huecos, levantar y extraer entre marcas, edición en tres puntos, sustituir un clip y cortar por escenas.
+- **Grupos, nombres y colores** de clip, y marcadores con color, nota y lista.
+- **Versiones del montaje** con nombre y duplicado de proyectos.
+- **Cambios de la IA solo en una parte:** en los clips elegidos o entre dos marcas, sin tocar el resto.
 - **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
 - **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
 - **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.

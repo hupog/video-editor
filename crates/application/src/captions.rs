@@ -1,5 +1,6 @@
 use domain::{
-    Clip, ClipId, Content, StyleId, TextStyle, TimeCode, TimeRange, Track, Transcript, Word,
+    Clip, ClipId, Content, Direction, StyleId, TextStyle, TimeCode, TimeRange, Track, Transcript,
+    Word,
 };
 
 const USUAL_LETTERS: usize = 24;
@@ -101,25 +102,40 @@ pub(crate) fn for_clip(
     clip: &Clip,
     design: (&StyleId, usize),
 ) -> Vec<Clip> {
-    let (Content::Asset { speed, .. }, Some(source)) = (&clip.content, clip.source_range()) else {
+    let (Content::Asset { .. }, Some(source)) = (&clip.content, clip.source_range()) else {
         return Vec::new();
     };
-    let shown = |time: TimeCode| speed.source_to_timeline(time);
-    for_segment(transcript, source, TimeCode::ZERO, design)
+    if clip.pace.direction == Direction::Still {
+        return Vec::new();
+    }
+    let shown = |time: TimeCode| clip.elapsed_at(source.start() + time).unwrap_or_default();
+    let span = |start, end| {
+        let (start, end) = (shown(start), shown(end));
+        (
+            start.min(end).max(TimeCode::ZERO),
+            start.max(end).min(clip.duration),
+        )
+    };
+    let mut placed: Vec<_> = for_segment(transcript, source, TimeCode::ZERO, design)
         .into_iter()
         .filter_map(|mut caption| {
-            let end = (clip.start + shown(caption.end())).min(clip.end());
-            caption.start = clip.start + shown(caption.start);
-            caption.duration = end - caption.start;
+            let from = caption.start;
+            let (start, end) = span(from, caption.end());
+            caption.start = clip.start + start;
+            caption.duration = end - start;
             if let Content::Caption { words, .. } = &mut caption.content {
-                for word in words {
-                    word.start = shown(word.start);
-                    word.end = shown(word.end);
+                for word in words.iter_mut() {
+                    let (first, last) = span(from + word.start, from + word.end);
+                    word.start = first - start;
+                    word.end = last - start;
                 }
+                words.sort_by_key(|word| word.start);
             }
             (caption.duration > TimeCode::ZERO).then_some(caption)
         })
-        .collect()
+        .collect();
+    placed.sort_by_key(|caption| caption.start);
+    placed
 }
 
 fn hold(captions: &mut [Clip], limit: TimeCode) {

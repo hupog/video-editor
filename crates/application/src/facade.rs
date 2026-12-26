@@ -1,9 +1,11 @@
 mod brand;
+mod colors;
 mod effects;
 mod examples;
 mod exchange;
 mod exports;
 mod following;
+mod montage;
 mod posts;
 mod rhythm;
 mod subtitles;
@@ -14,7 +16,7 @@ mod web;
 
 use crate::assistant;
 use crate::drafting::options::Library;
-use crate::drafting::{Drafting, OnlySound, Source};
+use crate::drafting::{Drafting, Limit, OnlySound, Source};
 use crate::inspiration;
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
@@ -541,12 +543,28 @@ impl Shared {
             transcripts: self.transcripts(&assets)?,
             assets: assets.clone(),
         };
+        let stills = self.stills(id)?.into_iter().map(|still| still.name);
+        let stills = stills.collect();
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
             .and_then(|drafting| drafting.with_brand(kit))
             .map_err(mapping::invalid)?
             .with_library(library)
             .with_presets(self.effect_presets()?)
+            .with_colors(self.color_looks()?, stills)
             .with_sounds(sounds);
+        Ok((drafting, revision))
+    }
+
+    fn drafting_within(
+        &self,
+        id: ProjectId,
+        limit: Option<&Limit>,
+    ) -> Result<(Drafting, Revision)> {
+        let (drafting, revision) = self.drafting(id, None)?;
+        let drafting = match limit {
+            Some(limit) => drafting.limited(limit).map_err(mapping::invalid)?,
+            None => drafting,
+        };
         Ok((drafting, revision))
     }
 
@@ -589,7 +607,7 @@ impl Shared {
     }
 
     async fn generate(
-        &self,
+        self: &Arc<Self>,
         id: ProjectId,
         brief: Brief,
         choice: ExampleChoiceDto,
@@ -623,11 +641,13 @@ impl Shared {
         ));
         let followed = self.follow_asked(id, &drafting, extra, &job.cancel).await?;
         let mut commands = followed.commands.clone();
+        let (colored, note) = self.color_asked(id, &drafting, &commands).await?;
+        commands.extend(colored);
         let branded = drafting.brand_choice().unwrap_or(before.is_branded());
         let brand = self.brand_after(id, &drafting, &commands, Some(branded));
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = followed.told(summary);
+        let summary = with_note(&followed.told(summary), note);
         let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         self.ports
             .settings
@@ -650,9 +670,15 @@ impl Shared {
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
-    async fn refine(&self, id: ProjectId, request: &str, job: &JobHandle) -> Result<JobOutcome> {
+    async fn refine(
+        self: &Arc<Self>,
+        id: ProjectId,
+        request: &str,
+        limit: Option<&Limit>,
+        job: &JobHandle,
+    ) -> Result<JobOutcome> {
         let provider = self.assistant(AiTask::Change)?;
-        let (mut drafting, base) = self.drafting(id, None)?;
+        let (mut drafting, base) = self.drafting_within(id, limit)?;
         let scope = drafting.scope();
         let message = self.refine_message(&drafting, request)?;
         assistant::run(
@@ -669,10 +695,12 @@ impl Shared {
             .follow_asked(id, &drafting, framing, &job.cancel)
             .await?;
         let mut commands = followed.commands.clone();
+        let (colored, note) = self.color_asked(id, &drafting, &commands).await?;
+        commands.extend(colored);
         let brand = self.brand_after(id, &drafting, &commands, drafting.brand_choice());
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = followed.told(summary);
+        let summary = with_note(&followed.told(summary), note);
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -724,7 +752,14 @@ impl Shared {
         cancel: &CancelFlag,
     ) -> Result<Vec<EditCommand>> {
         let scope = drafting.scope();
-        let before = self.with_history(id, |history| Ok(view(history, scope)))?;
+        let known = drafting.protected_base().map(|base| {
+            let opened = scope.and_then(|sequence| base.opened(sequence));
+            Arc::new(opened.unwrap_or_else(|| base.clone()))
+        });
+        let before = match known {
+            Some(known) => known,
+            None => self.with_history(id, |history| Ok(view(history, scope)))?,
+        };
         let after = drafting.timeline().clone();
         let (assets, finder) = (self.assets(id)?, Arc::clone(&self.ports.faces));
         let cancel = cancel.clone();
@@ -741,11 +776,18 @@ impl Shared {
         drafting: Drafting,
         framing: Vec<EditCommand>,
     ) -> Result<(u64, String)> {
+        drafting.respects_limits().map_err(mapping::invalid)?;
+        let is_limited = drafting.protected_base().is_some();
+        if is_limited {
+            drafting
+                .respects_limits_after(&framing, &catalog(&self.assets(id)?))
+                .map_err(mapping::invalid)?;
+        }
         let summary = drafting.summary().unwrap_or_default().to_owned();
         let mut commands = drafting.into_commands();
         commands.extend(framing);
         let edited = match self.edit(id, base, &commands, Origin::Assistant) {
-            Err(ServiceError::Conflict { current_revision }) => {
+            Err(ServiceError::Conflict { current_revision }) if !is_limited => {
                 let current = Revision(current_revision);
                 self.edit(id, current, &commands, Origin::Assistant)
                     .map_err(|_| ServiceError::Conflict { current_revision })?
@@ -860,6 +902,11 @@ fn file_name(asset: &Asset) -> String {
     name.to_string_lossy().into_owned()
 }
 
+fn with_note(summary: &str, note: Option<&str>) -> String {
+    let parts: Vec<_> = std::iter::once(summary).chain(note).collect();
+    parts.join("\n")
+}
+
 fn view(history: &History, scope: Option<SequenceId>) -> Arc<Timeline> {
     let opened = scope.and_then(|sequence| history.timeline().opened(sequence));
     opened.map_or_else(|| Arc::clone(history.timeline()), Arc::new)
@@ -867,7 +914,11 @@ fn view(history: &History, scope: Option<SequenceId>) -> Arc<Timeline> {
 
 fn speaks(request: &TimelineCommandDto) -> bool {
     match request {
-        TimelineCommandDto::PlaceAsset { .. } | TimelineCommandDto::CreateCaptions => true,
+        TimelineCommandDto::PlaceAsset { .. }
+        | TimelineCommandDto::CreateCaptions
+        | TimelineCommandDto::Montage {
+            edit: contracts::MontageDto::Replace { .. },
+        } => true,
         TimelineCommandDto::InNested { commands, .. } => commands.iter().any(speaks),
         _ => false,
     }
@@ -1193,7 +1244,7 @@ impl AiEditService for Core {
             .jobs
             .spawn(JobKind::Refinement, Lane::Network, move |job| async move {
                 rhythm::measure_music(&shared, id).await?;
-                shared.refine(id, &request, &job).await
+                shared.refine(id, &request, None, &job).await
             }))
     }
 
@@ -1225,6 +1276,11 @@ impl AiEditService for Core {
             }
             AiRequestDto::Change { request } => {
                 let (drafting, _) = self.shared.drafting(id, None)?;
+                self.shared.refine_message(&drafting, &request)
+            }
+            AiRequestDto::ChangeWithin { request, limit } => {
+                let limit = montage::limit(limit);
+                let (drafting, _) = self.shared.drafting_within(id, Some(&limit))?;
                 self.shared.refine_message(&drafting, &request)
             }
             AiRequestDto::Script { brief } => {

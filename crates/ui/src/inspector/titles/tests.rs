@@ -25,7 +25,7 @@ fn title() -> ClipKind {
 
 fn pressed(inspected: &Inspected, label: &str) -> TimelineCommandDto {
     let size = iced::Size::new(420.0, 3200.0);
-    let view = inspected.view(Language::Spanish, 0, None);
+    let view = inspected.view(Language::Spanish, 0, None, Box::leak(Box::default()));
     let mut screen: Simulator<'_, Message> =
         Simulator::with_size(iced::Settings::default(), size, view);
     screen.click(label).unwrap();
@@ -106,7 +106,7 @@ fn captions_move_all_together_and_a_shape_has_no_letters_to_write() {
         shape: ShapeDto::new(ShapeKindDto::Arrow),
     };
     let arrow = inspected(arrow, GraphicDto::default());
-    let view = arrow.view(Language::Spanish, 0, None);
+    let view = arrow.view(Language::Spanish, 0, None, Box::leak(Box::default()));
     let size = iced::Size::new(420.0, 3200.0);
     let mut screen: Simulator<'_, Message> =
         Simulator::with_size(iced::Settings::default(), size, view);
@@ -141,7 +141,7 @@ fn enter_saves_a_title_and_shift_enter_adds_a_line() {
     assert_eq!(inspected.text.as_deref(), Some("Hola\n!"));
     let sent = |modifiers: Modifiers| {
         let size = iced::Size::new(420.0, 3200.0);
-        let view = inspected.view(Language::Spanish, 0, None);
+        let view = inspected.view(Language::Spanish, 0, None, Box::leak(Box::default()));
         let mut screen: Simulator<'_, Message> =
             Simulator::with_size(iced::Settings::default(), size, view);
         screen.point_at(iced::Point::new(60.0, 60.0));

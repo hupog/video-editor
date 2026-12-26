@@ -54,11 +54,22 @@ pub enum LossKindDto {
     FrameRate,
     Nested,
     Shapes,
+    PacedNested,
+    KeptPitch,
+    SoundEffects,
 }
 
 impl LossKindDto {
     pub const fn explained(self, language: LanguageDto) -> &'static str {
-        let (spanish, english) = match self {
+        let (spanish, english) = self.words();
+        match language {
+            LanguageDto::Spanish => spanish,
+            LanguageDto::English => english,
+        }
+    }
+
+    const fn words(self) -> (&'static str, &'static str) {
+        match self {
             Self::MissingMedia => (
                 "archivos que no se han encontrado: sus clips se ven como «No se encuentra el archivo» hasta que importes un archivo con el mismo nombre",
                 "files that were not found: their clips are shown as missing until you import a file with the same name",
@@ -127,6 +138,18 @@ impl LossKindDto {
                 "formas, que no se llevan",
                 "shapes, which are not carried over",
             ),
+            Self::KeptPitch => (
+                "clips que conservan el tono de la voz, que hay que volver a activar en el otro programa",
+                "clips that keep the pitch of the voice, which must be turned on again in the other program",
+            ),
+            Self::PacedNested => (
+                "clips anidados al revés, congelados o de velocidad variable, que no se llevan",
+                "nested clips that are reversed, frozen or of variable speed, which are not carried over",
+            ),
+            Self::SoundEffects => (
+                "clips o pistas con efectos de sonido, que no se llevan",
+                "clips or tracks with sound effects, which are not carried over",
+            ),
             Self::Unsupported => (
                 "elementos que este editor no conoce",
                 "items this editor does not know",
@@ -143,10 +166,6 @@ impl LossKindDto {
                 "clips anidados, que van desplegados",
                 "nested clips, which are unfolded",
             ),
-        };
-        match language {
-            LanguageDto::Spanish => spanish,
-            LanguageDto::English => english,
         }
     }
 }
