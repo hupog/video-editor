@@ -6,9 +6,10 @@ use contracts::{
     ExampleChoiceDto, ExampleDto, ExampleService, JobId, JobKind, JobOutcome, Result, ServiceError,
 };
 use domain::{
-    Analyses, Asset, EditorialProfile, Example, ExampleId, Fingerprint, Habit, MediaError,
-    MediaKind, ProjectId, Timeline, Transcript,
+    Analyses, Asset, CancelFlag, EditorialProfile, Example, ExampleId, Fingerprint, Habit,
+    MediaError, MediaKind, ProjectId, Timeline, Transcript,
 };
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -93,7 +94,13 @@ impl Shared {
         let exported = exported.unnested();
         let storage = || mapping::storage("project");
         let mut analyses = Analyses::new();
+        let music: HashSet<_> = domain::music(&exported).map(|(_, asset)| asset).collect();
         for asset in self.assets(id)? {
+            if music.contains(&asset.id)
+                && let Err(error) = self.measured_beats(&asset, &CancelFlag::default())
+            {
+                tracing::warn!(%error, "the tempo of a song was not measured");
+            }
             let found = self.ports.projects.analysis(asset.id).map_err(storage())?;
             analyses.extend(found.map(|found| (asset.id, found)));
         }
@@ -115,6 +122,7 @@ impl Shared {
 
     fn add_example(&self, path: &str, job: &JobHandle) -> Result<JobOutcome> {
         let mut asset = self.read_asset(path)?;
+        let heard = asset.clone();
         let duration = asset
             .info
             .duration
@@ -133,6 +141,14 @@ impl Shared {
         }
         .map_err(mapping::media)?;
         let speech = asset.info.has_audio.then_some(&analysis.transcript);
+        let beats = match analysis.beats {
+            Some(beats) => beats,
+            None => self
+                .ports
+                .analyzer
+                .beats(&heard, &job.cancel)
+                .map_err(mapping::media)?,
+        };
         let id = id_of(&asset)?;
         self.save_example(&Example {
             id,
@@ -145,7 +161,10 @@ impl Shared {
             brief: String::new(),
             profile: self.current_profile()?,
             spoken: speech.map_or_default(spoken),
-            fingerprint: Fingerprint::of_video(duration, &analysis.scene_cuts, speech),
+            fingerprint: Fingerprint {
+                tempo: domain::tempo(&beats),
+                ..Fingerprint::of_video(duration, &analysis.scene_cuts, speech)
+            },
         })?;
         Ok(JobOutcome::ExampleAdded { id: *id.as_uuid() })
     }

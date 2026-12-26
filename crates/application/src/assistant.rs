@@ -26,6 +26,8 @@ How to work:
 - Put the clips in the order that tells the story best, not necessarily the recorded order.
 - Add up the durations before you finish. Captions are created automatically from the transcript, in the language that is spoken.
 - To translate, correct or hide captions use set_captions. When all of them are asked for, rewrite every caption, keep one text per caption and let the sentence flow from one to the next.
+- When the material has music, put one song under a new video with set_music, unless the request rules it out. If the request asks for rhythm, call cut_on_beat afterwards.
+- To take out filler words and long silences use remove_pauses.
 - Write titles and the summary in the language of the request.
 - Call several tools in the same reply when you can, then call finish_draft on its own.
 

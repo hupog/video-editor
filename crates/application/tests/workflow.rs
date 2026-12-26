@@ -4,6 +4,8 @@
 mod examples;
 #[path = "workflow/nesting.rs"]
 mod nesting;
+#[path = "workflow/rhythm.rs"]
+mod rhythm;
 #[path = "workflow/voice.rs"]
 mod voice;
 #[path = "workflow/web.rs"]
@@ -117,6 +119,12 @@ impl MediaAnalyzer for FakeMedia {
             },
             ..Analysis::default()
         })
+    }
+
+    fn beats(&self, asset: &Asset, _: &CancelFlag) -> Result<Vec<TimeCode>, MediaError> {
+        let is_song = asset.path.ends_with("song.wav");
+        let beats = (0..120).map(|beat| TimeCode::from_millis(beat * 500));
+        Ok(beats.filter(|_| is_song).collect())
     }
 }
 

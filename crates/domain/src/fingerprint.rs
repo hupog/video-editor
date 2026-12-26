@@ -150,7 +150,7 @@ fn shown(timeline: &Timeline, kind: TrackKind) -> impl Iterator<Item = &Clip> {
         .filter(|clip| !clip.disabled)
 }
 
-pub(crate) fn audible(timeline: &Timeline) -> impl Iterator<Item = &Clip> {
+pub fn audible(timeline: &Timeline) -> impl Iterator<Item = &Clip> {
     let solo = timeline.tracks().iter().any(|track| track.state.solo);
     timeline
         .tracks()

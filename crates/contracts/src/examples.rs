@@ -33,6 +33,8 @@ pub struct ExampleDto {
     pub titles: Option<usize>,
     pub transitions: Option<Vec<(TransitionStyle, usize)>>,
     pub words_per_minute: Option<f64>,
+    #[serde(default)]
+    pub tempo: Option<f64>,
 }
 
 #[async_trait]
@@ -105,6 +107,12 @@ impl ExampleDto {
                 pick("palabras por minuto", "words per minute")
             ));
         }
+        if let Some(tempo) = self.tempo {
+            parts.push(match language {
+                LanguageDto::Spanish => format!("música a {tempo:.0} BPM"),
+                LanguageDto::English => format!("music at {tempo:.0} BPM"),
+            });
+        }
         parts.join(" · ")
     }
 }
@@ -131,10 +139,11 @@ mod tests {
             titles: Some(2),
             transitions: Some(vec![(TransitionStyle::Dissolve, 3)]),
             words_per_minute: Some(155.2),
+            tempo: Some(123.98),
         };
         assert_eq!(
             project.measures(LanguageDto::Spanish),
-            "32 s · 12 planos de 2,6 s · 21 cortes por minuto · subtítulos de karaoke (22/min) · títulos: 2 · fundidos: 3 · 155 palabras por minuto"
+            "32 s · 12 planos de 2,6 s · 21 cortes por minuto · subtítulos de karaoke (22/min) · títulos: 2 · fundidos: 3 · 155 palabras por minuto · música a 124 BPM"
         );
         let video = ExampleDto {
             shots: 1,
@@ -142,6 +151,7 @@ mod tests {
             titles: None,
             transitions: None,
             words_per_minute: None,
+            tempo: None,
             ..project
         };
         assert_eq!(video.measures(LanguageDto::English), "32 s · a single shot");

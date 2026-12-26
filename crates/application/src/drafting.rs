@@ -1,4 +1,5 @@
 mod nesting;
+mod rhythm;
 
 use crate::captions;
 use crate::manual::retimed;
@@ -8,6 +9,7 @@ use domain::{
     TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
     TransitionKind, TrimMode, apply,
 };
+pub(crate) use rhythm::OnlySound;
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 use serde_json::Value;
@@ -237,7 +239,7 @@ fn remove_number_formats(schema: &mut Value) {
 }
 
 pub(crate) fn tools() -> Vec<ToolSpec> {
-    vec![
+    let mut tools = vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
             "add_clip",
@@ -302,7 +304,9 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "finish_draft",
             "Validates and closes the edit. Call it last.",
         ),
-    ]
+    ];
+    tools.extend(rhythm::tools());
+    tools
 }
 
 pub(crate) struct Source {
@@ -330,6 +334,8 @@ pub(crate) struct Drafting {
     limits: Option<TimeRange>,
     read_back: bool,
     summary: Option<String>,
+    base: Timeline,
+    sounds: rhythm::Sounds,
 }
 
 impl Drafting {
@@ -364,11 +370,14 @@ impl Drafting {
             limits: brief.map(|brief| brief.duration),
             read_back: false,
             summary: None,
+            base: base.clone(),
+            sounds: rhythm::Sounds::default(),
         };
         if brief.is_some() {
             draft.clear()?;
         }
         draft.enter(scope)?;
+        draft.base = draft.timeline.clone();
         Ok(draft)
     }
 
@@ -466,6 +475,7 @@ impl Drafting {
                 );
             }
         }
+        text.push_str(&self.describe_sounds());
         text
     }
 
@@ -504,6 +514,7 @@ impl Drafting {
                 }
             }
         }
+        text.push_str(&self.describe_music());
         let captions = self.describe_captions();
         if !captions.is_empty() {
             let _ = write!(text, "Captions on screen:\n{captions}");
@@ -573,6 +584,9 @@ impl Drafting {
                 Ok(self.describe_captions())
             }
             "set_captions" => self.set_captions(&parse(input)?),
+            "set_music" => self.set_music(&parse(input)?),
+            "cut_on_beat" => self.cut_on_beat(&parse(input)?),
+            "remove_pauses" => self.remove_pauses(&parse(input)?),
             "nest_clips" => self.nest_clips(parse(input)?),
             "unnest_clip" => {
                 let request: NestedClip = parse(input)?;
@@ -1220,6 +1234,7 @@ impl Drafting {
             self.outer.clear();
             self.enter(first)?;
         }
+        self.fit_music()?;
         let duration = self.main_end();
         if duration == TimeCode::ZERO {
             return Err("the timeline is empty".into());

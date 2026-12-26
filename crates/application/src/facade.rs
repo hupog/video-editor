@@ -1,15 +1,17 @@
 mod examples;
+mod rhythm;
 mod voice;
 mod web;
 
 use crate::assistant;
-use crate::drafting::{Drafting, Source};
+use crate::drafting::{Drafting, OnlySound, Source};
 use crate::inspiration;
 use crate::jobs::{JobHandle, Jobs, Lane};
 use crate::manual;
 use crate::mapping::{self, invalid};
 use crate::masking;
 use crate::multicam;
+use crate::rhythm::Beats;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -107,6 +109,7 @@ struct Shared {
     shown: Mutex<Shown>,
     thumbnails: Semaphore,
     waveforms: Semaphore,
+    beats: Mutex<Beats>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -133,6 +136,7 @@ impl Core {
                 shown: Mutex::default(),
                 thumbnails: Semaphore::new(2),
                 waveforms: Semaphore::new(1),
+                beats: Mutex::default(),
                 events,
             }),
         }
@@ -424,6 +428,7 @@ impl Shared {
         let scope = self.scope(id).filter(|_| brief.is_none());
         let assets = self.assets(id)?;
         let mut sources = Vec::with_capacity(assets.len());
+        let mut sounds = Vec::new();
         for asset in &assets {
             let analysis = self
                 .ports
@@ -432,17 +437,21 @@ impl Shared {
                 .map_err(mapping::storage("asset"))?;
             let facts = asset.facts();
             if !facts.has_video {
+                sounds.push((
+                    asset.id,
+                    OnlySound {
+                        name: file_name(asset),
+                        duration: facts.duration,
+                        analysis,
+                        beats: self.known_beats(asset.id)?.unwrap_or_default(),
+                    },
+                ));
                 continue;
             }
             sources.push((
                 asset.id,
                 Source {
-                    name: asset
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned(),
+                    name: file_name(asset),
                     duration: facts.duration,
                     has_audio: facts.has_audio,
                     analysis,
@@ -457,7 +466,7 @@ impl Shared {
         })?;
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
             .map_err(mapping::invalid)?;
-        Ok((drafting, revision))
+        Ok((drafting.with_sounds(sounds), revision))
     }
 
     fn draft_message(
@@ -792,6 +801,11 @@ impl Shared {
     }
 }
 
+fn file_name(asset: &Asset) -> String {
+    let name = asset.path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 fn view(history: &History, scope: Option<SequenceId>) -> Arc<Timeline> {
     let opened = scope.and_then(|sequence| history.timeline().opened(sequence));
     opened.map_or_else(|| Arc::clone(history.timeline()), Arc::new)
@@ -1108,6 +1122,7 @@ impl AiEditService for Core {
         Ok(self
             .jobs
             .spawn(JobKind::Draft, Lane::Network, move |job| async move {
+                rhythm::measure_music(&shared, id).await?;
                 shared.generate(id, brief, choice, &job).await
             }))
     }
@@ -1123,6 +1138,7 @@ impl AiEditService for Core {
         Ok(self
             .jobs
             .spawn(JobKind::Refinement, Lane::Network, move |job| async move {
+                rhythm::measure_music(&shared, id).await?;
                 shared.refine(id, &request, &job).await
             }))
     }
@@ -1142,6 +1158,7 @@ impl AiEditService for Core {
 
     async fn preview_outbound(&self, project: Uuid, request: AiRequestDto) -> Result<String> {
         let id = ProjectId::from_uuid(project);
+        rhythm::measure_music(&self.shared, id).await?;
         match request {
             AiRequestDto::Draft { brief } => {
                 let choice = brief.example;
