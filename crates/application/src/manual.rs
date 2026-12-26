@@ -141,12 +141,6 @@ pub(crate) fn commands(
         } => animate(find(timeline, clip)?.1, property, |animated| {
             animated.without_keyframe(time(at_ticks))
         })?,
-        TimelineCommandDto::SetMask { clip, mask } => {
-            masking::changed(find(timeline, clip)?.1, mask)
-        }
-        TimelineCommandDto::HoldMask { clip, at_ticks } => {
-            masking::held(find(timeline, clip)?.1, time(at_ticks))?
-        }
         TimelineCommandDto::SetText { clip, text } => set_text(find(timeline, clip)?.1, &text)?,
         TimelineCommandDto::SetSpeed { clip, percent } => EditCommand::SetSpeed {
             clip: ClipId::from_uuid(clip),
@@ -156,7 +150,9 @@ pub(crate) fn commands(
         TimelineCommandDto::SwitchAngle { track, at_ticks } => {
             return multicam::switch(timeline, assets, track, time(at_ticks));
         }
-        request @ (TimelineCommandDto::ChangeEffects { .. }
+        request @ (TimelineCommandDto::SetMask { .. }
+        | TimelineCommandDto::HoldMask { .. }
+        | TimelineCommandDto::ChangeEffects { .. }
         | TimelineCommandDto::SetBlend { .. }
         | TimelineCommandDto::ApplyMove { .. }) => picture(request, timeline, assets)?,
         other => simple(other),
@@ -170,6 +166,12 @@ fn picture(
     assets: &[Asset],
 ) -> Result<EditCommand> {
     match request {
+        TimelineCommandDto::SetMask { clip, mask } => {
+            Ok(masking::changed(find(timeline, clip)?.1, mask))
+        }
+        TimelineCommandDto::HoldMask { clip, at_ticks } => {
+            masking::held(find(timeline, clip)?.1, time(at_ticks))
+        }
         TimelineCommandDto::ChangeEffects { clip, change } => {
             effects::changed(find(timeline, clip)?.1, change)
         }

@@ -1,3 +1,4 @@
+mod effects;
 mod examples;
 mod messages;
 mod web;
@@ -10,6 +11,7 @@ use contracts::{
     MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
     TimelineCommandDto, TimelineDto, TimelineService, TrackDto, VoiceService, WebMediaService,
 };
+pub use effects::{EffectAction, Target};
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
 use std::io::Write;
@@ -299,6 +301,11 @@ pub enum Command {
         #[command(subcommand)]
         action: ExampleAction,
     },
+    #[command(about = "Cambia los efectos, la transición, la fusión y el movimiento de un clip")]
+    Effects {
+        #[command(subcommand)]
+        action: EffectAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -395,6 +402,7 @@ pub async fn run<S: Services>(
         Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
+        Command::Effects { action } => effects::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
     }
     Ok(())

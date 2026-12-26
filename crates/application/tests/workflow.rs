@@ -1,5 +1,7 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[path = "workflow/effects.rs"]
+mod effects;
 #[path = "workflow/examples.rs"]
 mod examples;
 #[path = "workflow/nesting.rs"]
