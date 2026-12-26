@@ -132,27 +132,50 @@ impl SqliteRepository {
     }
 }
 
+fn setting<T: DeserializeOwned>(connection: &Connection, name: &str) -> Result<Option<T>> {
+    let stored: Option<String> = connection
+        .query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(failed)?;
+    stored.as_deref().map(decode).transpose()
+}
+
+fn store_setting<T: Serialize>(connection: &Connection, name: &str, value: &T) -> Result<()> {
+    connection
+        .execute(
+            "INSERT INTO setting (name, value) VALUES (?1, ?2)
+             ON CONFLICT (name) DO UPDATE SET value = excluded.value",
+            params![name, encode(value)?],
+        )
+        .map_err(failed)?;
+    Ok(())
+}
+
 impl SqliteRepository {
     fn read_setting<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>> {
-        let stored: Option<String> = self
-            .connection()
-            .query_row("SELECT value FROM setting WHERE name = ?1", [name], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(failed)?;
-        stored.as_deref().map(decode).transpose()
+        setting(&self.connection(), name)
     }
 
     fn write_setting<T: Serialize>(&self, name: &str, value: &T) -> Result<()> {
-        self.connection()
-            .execute(
-                "INSERT INTO setting (name, value) VALUES (?1, ?2)
-                 ON CONFLICT (name) DO UPDATE SET value = excluded.value",
-                params![name, encode(value)?],
-            )
+        store_setting(&self.connection(), name, value)
+    }
+
+    fn change_versions(
+        &self,
+        project: ProjectId,
+        change: impl FnOnce(&Transaction<'_>, &mut Vec<Version>) -> Result<()>,
+    ) -> Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(failed)?;
-        Ok(())
+        let name = format!("versions/{project}");
+        let mut known: Vec<Version> = setting(&transaction, &name)?.unwrap_or_default();
+        change(&transaction, &mut known)?;
+        store_setting(&transaction, &name, &known)?;
+        transaction.commit().map_err(failed)
     }
 }
 
@@ -224,23 +247,21 @@ impl SettingsRepository for SqliteRepository {
         version: &Version,
         timeline: &Timeline,
     ) -> Result<()> {
-        self.write_setting(&format!("version/{}", version.id), timeline)?;
-        let mut known = self.versions(project)?;
-        known.push(version.clone());
-        self.write_setting(&format!("versions/{project}"), &known)
+        self.change_versions(project, |transaction, known| {
+            known.push(version.clone());
+            store_setting(transaction, &format!("version/{}", version.id), timeline)
+        })
     }
 
     fn forget_version(&self, project: ProjectId, id: VersionId) -> Result<()> {
-        let mut known = self.versions(project)?;
-        known.retain(|version| version.id != id);
-        self.write_setting(&format!("versions/{project}"), &known)?;
-        self.connection()
-            .execute(
-                "DELETE FROM setting WHERE name = ?1",
-                [format!("version/{id}")],
-            )
-            .map_err(failed)?;
-        Ok(())
+        self.change_versions(project, |transaction, known| {
+            known.retain(|version| version.id != id);
+            let name = format!("version/{id}");
+            transaction
+                .execute("DELETE FROM setting WHERE name = ?1", [name])
+                .map_err(failed)?;
+            Ok(())
+        })
     }
 
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>> {
@@ -619,5 +640,36 @@ mod tests {
         };
         repository.save_brand(&named).unwrap();
         assert_eq!(repository.brand().unwrap(), Some(named));
+    }
+    #[test]
+    fn versions_saved_at_once_by_two_programs_are_all_kept() {
+        const EACH: usize = 25;
+        let folder = tempfile::TempDir::new().unwrap();
+        let path = folder.path().join("data.db");
+        let project = ProjectId::generate();
+        let timeline = Timeline::new(domain::SequenceId::generate(), domain::Canvas::VERTICAL);
+        let timeline = timeline.unwrap();
+        let programs = [(); 2].map(|()| SqliteRepository::open(&path).unwrap());
+        std::thread::scope(|scope| {
+            for program in &programs {
+                scope.spawn(|| {
+                    for index in 0..EACH {
+                        let version = Version {
+                            id: VersionId::generate(),
+                            name: index.to_string(),
+                            saved_ms: 0,
+                            duration: timeline.duration(),
+                            clips: 0,
+                        };
+                        program.save_version(project, &version, &timeline).unwrap();
+                    }
+                });
+            }
+        });
+        let known = programs[0].versions(project).unwrap();
+        assert_eq!(known.len(), 2 * EACH);
+        programs[1].forget_version(project, known[0].id).unwrap();
+        assert_eq!(programs[0].versions(project).unwrap(), known[1..]);
+        assert!(programs[0].version(known[0].id).unwrap().is_none());
     }
 }
