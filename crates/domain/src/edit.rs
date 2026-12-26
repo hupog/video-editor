@@ -3,8 +3,9 @@ use crate::graphics::{Graphic, Shape};
 use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
-    AssetCatalog, Canvas, Clip, ColorAdjust, Content, Lut, Marker, Mask, Sound, TextStyle,
-    Timeline, Title, Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
+    AssetCatalog, Canvas, Clip, ColorAdjust, Content, LONGEST_EDIT, Lut, Marker, Mask, Sound,
+    TextStyle, Timeline, Title, Track, TrackKind, TrackState, Transform, Transition, Violation,
+    Word,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -204,6 +205,8 @@ pub enum EditError {
     NoGap,
     #[error("nested sequence {0} does not exist")]
     UnknownSequence(SequenceId),
+    #[error("a marker must be in the first 24 hours")]
+    MarkerOutside,
     #[error("this edit does not apply to this kind of clip")]
     NotApplicable,
     #[error(transparent)]
@@ -297,6 +300,9 @@ impl Timeline {
                 Ok(())
             }
             EditCommand::AddMarker { marker } => {
+                if !(TimeCode::ZERO..=LONGEST_EDIT).contains(&marker.at) {
+                    return Err(EditError::MarkerOutside);
+                }
                 self.markers.push(marker.clone());
                 Ok(())
             }

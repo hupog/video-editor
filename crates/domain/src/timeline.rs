@@ -12,7 +12,7 @@ use std::ops::RangeInclusive;
 use thiserror::Error;
 
 const MAX_DUCK_DB: f32 = 60.0;
-const LONGEST_EDIT: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
+pub(crate) const LONGEST_EDIT: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 pub(crate) const SOURCE_TOLERANCE: TimeCode = TimeCode::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
