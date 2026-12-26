@@ -33,14 +33,15 @@ fn address(path: &Path) -> String {
     } else {
         "file:///"
     });
-    for (position, byte) in path.bytes().enumerate() {
+    let written = path.bytes().enumerate().map(|(position, byte)| {
         let is_drive = position == 1 && byte == b':';
         if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) || is_drive {
-            address.push(char::from(byte));
+            char::from(byte).to_string()
         } else {
-            address.push_str(&format!("%{byte:02X}"));
+            format!("%{byte:02X}")
         }
-    }
+    });
+    address.extend(written);
     address
 }
 
@@ -114,7 +115,7 @@ impl Writer<'_> {
 
     fn medium(&mut self, medium: &Medium, position: usize) {
         let (name, place) = (escaped(&medium.name), address(&medium.place));
-        let mut about = String::new();
+        let mut about = Vec::new();
         if medium.has_picture {
             let (width, height) = medium.size.unwrap_or((1920, 1080));
             let frame = medium.rate.map_or_else(String::new, |rate| {
@@ -126,13 +127,14 @@ impl Writer<'_> {
                     "<format id=\"f{position}\"{frame} width=\"{width}\" height=\"{height}\"/>"
                 ),
             );
-            about.push_str(&format!(
+            about.push(format!(
                 " hasVideo=\"1\" videoSources=\"1\" format=\"f{position}\""
             ));
         }
         if medium.has_sound {
-            about.push_str(" hasAudio=\"1\" audioSources=\"1\" audioChannels=\"2\"");
+            about.push(" hasAudio=\"1\" audioSources=\"1\" audioChannels=\"2\"".into());
         }
+        let about = about.concat();
         let duration = exact(medium.duration.unwrap_or(STILL));
         self.line(
             2,

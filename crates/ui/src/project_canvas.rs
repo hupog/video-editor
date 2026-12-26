@@ -88,7 +88,7 @@ impl ProjectCanvas {
         let rates = FrameRateDto::ALL
             .into_iter()
             .map(|rate| chip(rate.name(), self.rate == Some(rate), Message::Rated(rate)));
-        let side = |hint, value: &str, message: fn(String) -> Message| {
+        let typed = |hint, value: &str, message: fn(String) -> Message| {
             text_input(hint, value).on_input(message).size(12).width(80)
         };
         let wrapped = |chips: Vec<Element<'a, Message>>| {
@@ -108,13 +108,13 @@ impl ProjectCanvas {
         let sizes = row![
             text(language.pick("Lienzo", "Canvas")).size(12).width(150),
             wrapped(shapes.collect()),
-            side(
+            typed(
                 language.pick("ancho", "width"),
                 &self.width,
                 Message::WidthTyped
             ),
             text("×").size(12),
-            side(
+            typed(
                 language.pick("alto", "height"),
                 &self.height,
                 Message::HeightTyped

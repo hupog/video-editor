@@ -22,8 +22,8 @@ pub(crate) fn asked_canvas(text: &str, current: Canvas) -> std::result::Result<C
     let mut canvas = current;
     if !size.trim().is_empty() {
         let sides = size.split_once('x').ok_or_else(wrong)?;
-        let side = |side: &str| side.trim().parse().map_err(|_| wrong());
-        canvas = canvas.with_size(side(sides.0)?, side(sides.1)?);
+        let number = |side: &str| side.trim().parse().map_err(|_| wrong());
+        canvas = canvas.with_size(number(sides.0)?, number(sides.1)?);
     }
     if !rate.trim().is_empty() {
         let known = FrameRateDto::ALL.map(FrameRateDto::name).join(", ");

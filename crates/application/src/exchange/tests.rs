@@ -7,6 +7,7 @@ use domain::{
 };
 use std::path::PathBuf;
 
+const DRIVE: &str = "C:";
 const PAL: Canvas = Canvas {
     width: 1920,
     height: 804,
@@ -23,7 +24,7 @@ fn canvas(num: u32, den: u32) -> Canvas {
 fn asset(name: &str, seconds: i64, kind: MediaKind) -> Asset {
     Asset {
         id: AssetId::generate(),
-        path: PathBuf::from(format!("C:\\Vídeos de Ana\\{name}")),
+        path: PathBuf::from(format!("{DRIVE}\\Vídeos de Ana\\{name}")),
         content_hash: name.into(),
         info: MediaInfo {
             kind,
@@ -118,7 +119,7 @@ fn sample(canvas: Canvas) -> Sample {
     }
 }
 
-type Place = (TrackKind, usize, Option<AssetId>, [i64; 4], (u32, u32), i32);
+type Place = (TrackKind, usize, Option<AssetId>, [i64; 4], (u32, u32), f32);
 
 fn places(timeline: &Timeline) -> Vec<Place> {
     let mut found = Vec::new();
@@ -146,7 +147,7 @@ fn places(timeline: &Timeline) -> Vec<Place> {
                         i64::from(clip.link.is_some()),
                     ],
                     (speed.num() / speed.den(), 1),
-                    gain.round() as i32,
+                    gain,
                 ));
             }
         }
@@ -225,8 +226,8 @@ fn every_time_of_the_fcpxml_is_a_whole_frame_and_every_reference_exists() {
             }
         }
     }
-    let place = "file:///C:/V%C3%ADdeos%20de%20Ana/toma%20%26%20%22uno%22.mov";
-    assert!(text.contains(place), "{text}");
+    let place = format!("{DRIVE}/V%C3%ADdeos%20de%20Ana/toma%20%26%20%22uno%22.mov");
+    assert!(text.contains(&format!("file:///{place}")), "{text}");
 }
 
 #[test]

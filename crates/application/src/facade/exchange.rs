@@ -117,7 +117,7 @@ impl Shared {
         let projects = self.ports.projects.list();
         let projects = projects.map_err(mapping::storage("project"))?;
         let project = projects.into_iter().find(|project| project.id == id);
-        Ok(project.map(|project| project.name).unwrap_or_default())
+        Ok(project.map_or_else(String::new, |project| project.name))
     }
 
     fn export_edit(
@@ -247,16 +247,16 @@ impl Shared {
         let (timeline, revision) = self.with_history(id, |history| {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
-        let placed = exchange::placed(&montage, &timeline, &found);
-        if placed.clips == 0 {
+        let made = exchange::placed(&montage, &timeline, &found);
+        if made.clips == 0 {
             return Err(invalid("the edit has nothing that can be placed"));
         }
-        let commands: Vec<EditCommand> = placed.commands;
+        let commands: Vec<EditCommand> = made.commands;
         self.edit(id, revision, &commands, Origin::User)?;
         Ok(ExchangeReportDto {
             name: montage.name.clone(),
             path: edit.path.clone(),
-            clips: placed.clips,
+            clips: made.clips,
             media: found
                 .iter()
                 .zip(&montage.media)
@@ -265,7 +265,7 @@ impl Shared {
                     found: !found.is_missing,
                 })
                 .collect(),
-            losses: placed.losses.listed(),
+            losses: made.losses.listed(),
         })
     }
 

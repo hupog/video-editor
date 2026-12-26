@@ -149,24 +149,24 @@ fn event(
     let length = rate.nearest_frame(played).max(1);
     let record = (rate.nearest_frame(cut.start), rate.nearest_frame(cut.end()));
     let code = |frame| timecode(frame, rate);
-    let mut text = format!(
+    let text = format!(
         "\r\n{number:03}  {reel:<8} {channel:<5} C        {} {} {} {}\r\n",
         code(source),
         code(source + length),
         code(start + record.0),
         code(start + record.1)
     );
-    if cut.speed != Speed::NORMAL {
-        let tenths = i64::from(cut.speed.num()) * whole_rate(rate) * 10;
-        let tenths = tenths / i64::from(cut.speed.den());
-        text.push_str(&format!(
-            "M2   {reel:<8} {:03}.{}                {}\r\n",
-            tenths / 10,
-            tenths % 10,
-            code(source)
-        ));
+    if cut.speed == Speed::NORMAL {
+        return text;
     }
-    text
+    let tenths = i64::from(cut.speed.num()) * whole_rate(rate) * 10;
+    let tenths = tenths / i64::from(cut.speed.den());
+    format!(
+        "{text}M2   {reel:<8} {:03}.{}                {}\r\n",
+        tenths / 10,
+        tenths % 10,
+        code(source)
+    )
 }
 
 struct Event {
@@ -266,13 +266,17 @@ fn event_of(words: &[&str], rate: FrameRate, drops: bool) -> Option<Event> {
     })
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a speed is limited before it becomes a whole number"
+)]
 fn pace(event: &Event, rate: FrameRate) -> Option<Speed> {
     let whole = whole_rate(rate);
     let Some(pace) = event.pace else {
         return Some(Speed::NORMAL);
     };
-    let parts = (pace * 1000.0 / f64::from(u32::try_from(whole).ok()?)).round();
-    let parts = (parts as i64).min(100_000);
+    let parts = pace * 1000.0 / f64::from(u32::try_from(whole).ok()?);
+    let parts = parts.round().clamp(-1.0, 100_000.0) as i64;
     let common = super::fcpxml::common_divisor(u64::try_from(parts).ok()?, 1000);
     let part = |value: u64| u32::try_from(value / common.max(1)).ok();
     Speed::new(part(u64::try_from(parts).ok()?)?, part(1000)?).ok()

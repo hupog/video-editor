@@ -25,6 +25,10 @@ pub(crate) enum Shown {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of a cut in another editor"
+)]
 pub(crate) struct Cut {
     pub(crate) shown: Shown,
     pub(crate) name: String,

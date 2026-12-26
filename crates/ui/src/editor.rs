@@ -167,6 +167,13 @@ struct Exporting {
 }
 
 impl Exporting {
+    fn toggle_format(&mut self, format: FormatDto) {
+        match self.formats.iter().position(|chosen| *chosen == format) {
+            Some(index) => drop(self.formats.remove(index)),
+            None => self.formats.push(format),
+        }
+    }
+
     fn toggle(&mut self, platform: PlatformDto) {
         if self.platform == Some(platform) {
             self.platform = None;
@@ -1532,14 +1539,7 @@ impl Editor {
             }
             Message::FormatToggled(format) => {
                 if let Some(exporting) = &mut self.exporting {
-                    match exporting
-                        .formats
-                        .iter()
-                        .position(|chosen| *chosen == format)
-                    {
-                        Some(index) => drop(exporting.formats.remove(index)),
-                        None => exporting.formats.push(format),
-                    }
+                    exporting.toggle_format(format);
                 }
             }
             Message::PlatformToggled(platform) => {

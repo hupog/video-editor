@@ -71,14 +71,14 @@ impl Shared {
             let changed = |timeline: &domain::Timeline, commands: &[_]| {
                 domain::apply(timeline, commands, &known).map_err(|error| mapping::edit(&error))
             };
-            let mut shaped = Arc::clone(&timeline);
+            let mut edited = Arc::clone(&timeline);
             if let Some(format) = shape {
-                let commands = manual::change_format(&shaped, &assets, *format);
-                shaped = Arc::new(changed(&shaped, &commands)?);
+                let commands = manual::change_format(&edited, &assets, *format);
+                edited = Arc::new(changed(&edited, &commands)?);
             }
-            let sized = delivery.canvas_change(&shaped, &assets);
+            let sized = delivery.canvas_change(&edited, &assets);
             if !sized.is_empty() {
-                shaped = Arc::new(changed(&shaped, &sized)?);
+                edited = Arc::new(changed(&edited, &sized)?);
             }
             let suffix = shape
                 .filter(|_| shapes.len() > 1)
@@ -86,9 +86,9 @@ impl Shared {
             let output = delivery.output(&output, suffix, writing);
             writing.insert(output.clone());
             requests.push(ExportRequest {
-                encoding: delivery.encoding(shaped.canvas())?,
-                range: delivery.range(&shaped)?,
-                timeline: shaped,
+                encoding: delivery.encoding(edited.canvas())?,
+                range: delivery.range(&edited)?,
+                timeline: edited,
                 assets: assets
                     .iter()
                     .map(|asset| (asset.id, asset.clone()))

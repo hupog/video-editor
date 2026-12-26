@@ -68,9 +68,8 @@ impl Placing<'_> {
             TrackKind::Video | TrackKind::Caption => &mut self.pictures,
         };
         let is_free = |row: &Row| !row.busy.iter().any(|busy| busy.overlaps(&range));
-        let found = (wanted..)
-            .find(|position| rows.get(*position).is_none_or(is_free))
-            .unwrap_or(wanted);
+        let later = rows.iter().skip(wanted).position(is_free);
+        let found = later.map_or(rows.len().max(wanted), |later| wanted + later);
         if found != wanted {
             self.losses.add(LossKindDto::Overlaps);
         }
@@ -97,7 +96,7 @@ impl Placing<'_> {
     fn place(
         &mut self,
         cut: &Cut,
-        content: Content,
+        content: &Content,
         (seen, heard): (bool, bool),
         (picture, sound): (usize, usize),
     ) {
@@ -167,7 +166,7 @@ impl Placing<'_> {
             source_start: kept.source_start,
             speed: kept.speed,
         };
-        self.place(&kept, content, (seen, heard), rows);
+        self.place(&kept, &content, (seen, heard), rows);
     }
 }
 
@@ -242,7 +241,7 @@ pub(crate) fn placed(montage: &Montage, timeline: &Timeline, found: &[Found]) ->
                         style: StyleId::new("title"),
                     };
                     let content = Content::Title { title };
-                    placing.place(&cut, content, (true, false), rows);
+                    placing.place(&cut, &content, (true, false), rows);
                 }
             }
         }

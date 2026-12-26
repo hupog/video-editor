@@ -53,7 +53,7 @@ fn rate(frame: &str) -> Option<FrameRate> {
         .then_some(rate)
 }
 
-fn elements<'a>(node: Element<'a>) -> impl Iterator<Item = Element<'a>> {
+fn elements(node: Element<'_>) -> impl Iterator<Item = Element<'_>> {
     node.children().filter(Node::is_element)
 }
 
@@ -145,10 +145,9 @@ impl<'a> Reader<'a> {
             .collect();
         let format = |node: Element<'a>| {
             let found = node.attribute("format").and_then(|id| formats.get(id));
-            let side = |name| found?.attribute(name)?.parse::<u32>().ok();
             let is_sensible = |side: &u32| (2..=16_384).contains(side);
-            let size = side("width").filter(is_sensible);
-            let size = size.zip(side("height").filter(is_sensible));
+            let read = |name| found?.attribute(name)?.parse().ok().filter(is_sensible);
+            let size = read("width").zip(read("height"));
             let frame = found.and_then(|format| format.attribute("frameDuration"));
             (size, frame.and_then(rate))
         };

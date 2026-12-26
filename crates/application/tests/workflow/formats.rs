@@ -129,7 +129,7 @@ async fn sound_pictures_and_a_still_have_their_own_name_and_part() {
     ] {
         let settings = ExportSettingsDto {
             file,
-            range_ticks: Some((5 * SECOND, 5 * SECOND)).filter(|_| name == "v.png"),
+            range_ticks: (name == "v.png").then_some((5 * SECOND, 5 * SECOND)),
             ..ExportSettingsDto::default()
         };
         let state = exported(&setup, "v.mp4", settings).await;
