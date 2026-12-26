@@ -422,6 +422,7 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
             })
             .collect(),
         is_branded: timeline.is_branded(),
+        has_brand_clips: timeline.clips().any(|(_, clip)| clip.brand.is_some()),
         missing_font: None,
     }
 }

@@ -520,3 +520,27 @@ fn the_options_that_the_assistant_picks_after_a_draft_are_told_once() {
     let told = person.look().times("La IA ha elegido");
     assert_eq!(told, 1);
 }
+
+#[test]
+fn the_brand_of_a_video_can_be_removed_after_emptying_the_kit() {
+    use contracts::{BrandService, PickedByDto, StartSetDto, TimelineService, ToolViewDto};
+    let mut person = Person::new();
+    person.services.studio.tools.lock().unwrap().view =
+        ToolViewDto::of(StartSetDto::Basic, PickedByDto::Start);
+    assert!(block_on(person.services.brand()).unwrap().is_empty());
+    person.tab_to("Demo");
+    person.press(ENTER);
+    assert!(!person.look().shows("Quitar"));
+    let project = person.services.project;
+    let shown = block_on(person.services.snapshot(project)).unwrap();
+    let branded = contracts::TimelineDto {
+        has_brand_clips: true,
+        ..(*shown).clone()
+    };
+    let loaded = editor::Message::Loaded(Ok(Arc::new(branded)));
+    person.tell(Message::Editor(loaded));
+    person.tab_to("Quitar");
+    person.press(ENTER);
+    let shown = block_on(person.services.snapshot(project)).unwrap();
+    assert!(!shown.is_branded);
+}

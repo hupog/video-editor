@@ -95,8 +95,9 @@ fn a_failed_import_explains_why() {
 
 #[test]
 fn a_project_switches_its_brand_and_uses_a_template() {
+    let branded = crate::nested::tests::nested_timeline();
     let mut kit = BrandKitDto::default();
-    let mut screen = simulator(switch(&kit, true, Language::Spanish));
+    let mut screen = simulator(switch(&kit, Some(&branded), Language::Spanish));
     assert!(screen.find("Quitar").is_err());
     drop(screen);
     kit.templates.push(BrandTemplateDto {
@@ -104,7 +105,7 @@ fn a_project_switches_its_brand_and_uses_a_template() {
         style: TextStyleDto::default(),
         captions: CaptionLook::Word,
     });
-    let removed = click(switch(&kit, true, Language::Spanish), "Quitar");
+    let removed = click(switch(&kit, Some(&branded), Language::Spanish), "Quitar");
     assert!(matches!(removed[..], [editor::Message::Branded(false)]));
     let used = click(template_choice(&kit, Language::Spanish).unwrap(), "Titular");
     assert!(matches!(

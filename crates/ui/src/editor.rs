@@ -2505,9 +2505,12 @@ impl Editor {
         if !self.replies.is_empty() {
             content = content.push(container(scrollable(replies).width(Fill)).max_height(140));
         }
-        let is_branded = self.timeline.as_ref().is_some_and(|own| own.is_branded);
-        if is_branded && !self.kit.is_empty() || self.toolbox.shows("timeline.brand") {
-            content = content.push(brand::switch(&self.kit, is_branded, language));
+        let timeline = self.timeline.as_deref();
+        let is_used = timeline.is_some_and(|timeline| {
+            timeline.has_brand_clips || timeline.is_branded && !self.kit.is_empty()
+        });
+        if is_used || self.toolbox.shows("timeline.brand") {
+            content = content.push(brand::switch(&self.kit, timeline, language));
         }
         let voice = self.voice.view(!self.brief.trim().is_empty(), language);
         content = content.push(voice.map(Message::Voice));

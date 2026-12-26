@@ -439,3 +439,25 @@ async fn files_that_are_not_what_they_say_are_refused() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_branded_video_says_so_until_its_brand_clips_are_removed() {
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(Script::new(false, Vec::new())).await;
+    let before = core.snapshot(project).await.unwrap();
+    assert!(before.is_branded && !before.has_brand_clips);
+    let kit = complete(&core, &folder).await;
+    core.save_brand_kit(kit).await.unwrap();
+    let branded = core.set_branded(project, true).await.unwrap();
+    assert!(branded.has_brand_clips);
+    core.save_brand_kit(BrandKitDto::default()).await.unwrap();
+    let emptied = core.snapshot(project).await.unwrap();
+    assert!(emptied.has_brand_clips);
+    let plain = core.set_branded(project, false).await.unwrap();
+    assert!(!plain.has_brand_clips);
+    let assets = core.assets(project).await.unwrap();
+    assert_eq!(brand_clips(&plain, &assets).len(), 0);
+}
