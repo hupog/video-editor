@@ -323,6 +323,7 @@ mod tests {
             titles: None,
             transitions: None,
             words_per_minute: None,
+            tempo: None,
         }
     }
 

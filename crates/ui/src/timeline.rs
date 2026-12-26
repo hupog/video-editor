@@ -1158,20 +1158,22 @@ mod tests {
             clips[0].duration_ticks = length;
         }
         let beats = HashMap::from([(song, vec![0, second * 7 / 10])]);
+        let (names, waveforms, thumbnails) = (HashMap::new(), HashMap::new(), HashMap::new());
+        let (selection, cache) = (HashSet::new(), Cache::default());
         let scene = |snapping| Scene {
             timeline: &timeline,
             language: Language::Spanish,
-            names: &HashMap::new(),
-            waveforms: &HashMap::new(),
-            thumbnails: &HashMap::new(),
+            names: &names,
+            waveforms: &waveforms,
+            thumbnails: &thumbnails,
             beats: &beats,
-            selection: &HashSet::new(),
+            selection: &selection,
             playhead: 0,
             zoom: 60.0,
             scroll: 0.0,
             tool: Tool::Select,
             snapping,
-            cache: &Cache::default(),
+            cache: &cache,
         };
         let picture = [timeline.tracks[0].clips[0].id];
         let near = Point::new(60.0 * 10.75, 0.0);
