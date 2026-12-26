@@ -229,6 +229,12 @@ impl FrameRate {
 
 impl Speed {
     pub const NORMAL: Self = Self { num: 1, den: 1 };
+    const MOST_TIMES: u64 = 1000;
+
+    pub(crate) fn is_valid(self) -> bool {
+        let (num, den) = (u64::from(self.num), u64::from(self.den));
+        num <= den * Self::MOST_TIMES && den <= num * Self::MOST_TIMES
+    }
 
     pub fn source_to_timeline(&self, duration: TimeCode) -> TimeCode {
         duration.scaled(i64::from(self.den), i64::from(self.num))

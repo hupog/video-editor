@@ -1,6 +1,6 @@
 use super::*;
-use crate::ids::{AssetId, ClipId};
-use crate::timeline::{Mask, MaskShape};
+use crate::ids::{AssetId, ClipId, TrackId};
+use crate::timeline::{Mask, MaskShape, Track, TrackKind, validate_tracks};
 use proptest::prelude::*;
 
 fn ms(value: i64) -> TimeCode {
@@ -96,6 +96,32 @@ fn playing_backwards_shows_the_frames_in_the_opposite_order() {
     assert_eq!(turned.source_range().unwrap().start(), ms(21_000));
     turned.trim_end(ms(500));
     assert_eq!(turned.source_range().unwrap().start(), ms(20_500));
+}
+
+#[test]
+fn a_saved_speed_that_would_read_hours_in_an_instant_is_refused() {
+    let opened = |speed| {
+        let mut fast = clip(1000);
+        fast.content = Content::Asset {
+            asset_id: AssetId::generate(),
+            source_start: TimeCode::ZERO,
+            speed,
+        };
+        let mut track = Track::new(TrackId::generate(), TrackKind::Audio, "A1");
+        track.clips.push(fast);
+        validate_tracks(&[track]).is_ok()
+    };
+    for (num, den, is_possible) in [
+        (1000, 1, true),
+        (1, 1000, true),
+        (4_000_000_000, 3_999_999_999, true),
+        (1001, 1, false),
+        (u32::MAX, 1, false),
+        (1, u32::MAX, false),
+    ] {
+        let speed = Speed::new(num, den).unwrap();
+        assert_eq!(opened(speed), is_possible, "{num}/{den}");
+    }
 }
 
 #[test]

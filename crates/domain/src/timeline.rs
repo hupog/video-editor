@@ -531,6 +531,7 @@ impl Clip {
             .into_iter()
             .chain([&self.sound.gain_db])
             .all(Animated::is_valid)
+            && self.speed().is_none_or(Speed::is_valid)
             && self.pace.is_valid()
             && (0.0..=1.0).contains(&color.pixelate)
             && [
