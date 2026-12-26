@@ -6,6 +6,7 @@ use domain::{ClipId, ColorAdjust, Cube, Fit, KeyScreen, MaskShape};
 use half::f16;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
+use std::sync::Arc;
 use video_surface::{GpuHandle, SAMPLE_SIDE};
 
 const MAX_LAYERS: usize = 64;
@@ -124,6 +125,7 @@ struct Uploaded {
     textures: Vec<wgpu::Texture>,
     group: wgpu::BindGroup,
     version: Option<i64>,
+    text: Option<Arc<Vec<u8>>>,
     frame: u64,
 }
 
@@ -477,12 +479,14 @@ impl Compositor {
         uploaded.version = version;
         match drawing.pixels {
             Pixels::Below | Pixels::Nested => {}
-            Pixels::Text(image) => write(
-                &queue,
-                &uploaded.textures[0],
-                &image.pixels,
-                image.width as usize * 4,
-            ),
+            Pixels::Text(image) => {
+                let same = |known: &Arc<Vec<u8>>| Arc::ptr_eq(known, &image.pixels);
+                if !uploaded.text.as_ref().is_some_and(same) {
+                    let stride = image.width as usize * 4;
+                    write(&queue, &uploaded.textures[0], &image.pixels, stride);
+                    uploaded.text = Some(Arc::clone(&image.pixels));
+                }
+            }
             Pixels::Video(planes) => {
                 let layers = planes.data.into_iter().zip(planes.strides);
                 for (texture, (data, stride)) in
@@ -554,6 +558,7 @@ impl Compositor {
                 }),
             textures,
             version: None,
+            text: None,
             frame: 0,
         }
     }
@@ -940,7 +945,7 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
         Pixels::Nested => (canvas, [canvas[0] / 2.0, canvas[1] / 2.0]),
         Pixels::Text(image) => (
             [image.width as f32, image.height as f32],
-            [canvas[0] / 2.0, image.center_y as f32],
+            [image.center_x as f32, image.center_y as f32],
         ),
         Pixels::Video(planes) => {
             let (width, height) = (planes.size.0 as f32, planes.size.1 as f32);

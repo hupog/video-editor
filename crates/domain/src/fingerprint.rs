@@ -162,7 +162,11 @@ pub fn audible(timeline: &Timeline) -> impl Iterator<Item = &Clip> {
 }
 
 fn is_picture(clip: &Clip) -> bool {
-    !clip.disabled && !matches!(clip.content, Content::Title { .. } | Content::Adjustment)
+    !clip.disabled
+        && !matches!(
+            clip.content,
+            Content::Title { .. } | Content::Adjustment | Content::Shape { .. }
+        )
 }
 
 fn fills_the_frame(clip: &Clip) -> bool {

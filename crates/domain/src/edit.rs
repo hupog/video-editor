@@ -1,3 +1,4 @@
+use crate::graphics::{Graphic, Shape};
 use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
@@ -165,6 +166,14 @@ pub enum EditCommand {
     },
     SetBranded {
         branded: bool,
+    },
+    SetGraphic {
+        clip: ClipId,
+        graphic: Graphic,
+    },
+    SetShape {
+        clip: ClipId,
+        shape: Shape,
     },
 }
 
@@ -337,6 +346,19 @@ impl Timeline {
                     self.clip_mut(*id)?.link = *link;
                 }
             }
+            EditCommand::SetGraphic { clip, graphic } => {
+                let clip = self.clip_mut(*clip)?;
+                match &clip.content {
+                    Content::Title { .. } | Content::Caption { .. } | Content::Shape { .. } => {
+                        clip.graphic = graphic.clone();
+                    }
+                    _ => return Err(EditError::NotApplicable),
+                }
+            }
+            EditCommand::SetShape { clip, shape } => match &mut self.clip_mut(*clip)?.content {
+                Content::Shape { shape: current } => current.clone_from(shape),
+                _ => return Err(EditError::NotApplicable),
+            },
             _ => return Err(EditError::NotApplicable),
         }
         Ok(())
@@ -781,6 +803,7 @@ fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditEr
     right.link = clip.link.map(|link| used.split_link(link, at));
     right.transition_in = None;
     right.sound.fade_in = TimeCode::ZERO;
+    right.graphic = clip.graphic.split(at - clip.start, clip.duration);
     right.trim_start(at - clip.start);
     clip.sound.fade_out = TimeCode::ZERO;
     clip.trim_end(at - end);
@@ -813,6 +836,7 @@ fn carve(
         }
         if clip.start < start {
             let overrun = clip.end().min(end) - start;
+            clip.graphic.split(start - clip.start, clip.duration);
             clip.trim_end(-overrun);
             clip.sound.fade_out = TimeCode::ZERO;
             kept.extend(Some(clip).filter(is_worth_keeping));

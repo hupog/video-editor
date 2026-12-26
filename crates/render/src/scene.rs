@@ -1,7 +1,9 @@
 use domain::{
-    Animated, AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, SequenceId,
-    StyleId, TimeCode, Timeline, Title, Track, TrackKind, Transform, TransitionKind, Word,
+    Animated, AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, Reveal,
+    SequenceId, Shape, StyleId, TextStyle, TimeCode, Timeline, Track, TrackKind, Transform,
+    TransitionKind, Word,
 };
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11,12 +13,23 @@ pub enum LayerSource<'a> {
         time: TimeCode,
         from: TimeCode,
     },
-    Title(&'a Title),
+    Title {
+        text: Cow<'a, str>,
+        design: Option<&'a TextStyle>,
+        reveal: Reveal,
+        rolled: Option<f32>,
+    },
     Adjustment,
+    Shape {
+        shape: &'a Shape,
+        filled: Option<f32>,
+    },
     Caption {
         words: &'a [Word],
         style: &'a StyleId,
         elapsed: TimeCode,
+        design: Option<&'a TextStyle>,
+        reveal: Reveal,
     },
     Nested(Vec<Layer<'a>>),
 }
@@ -224,6 +237,9 @@ impl<'a> Scope<'a> {
 
     fn layer(&self, clip: &'a Clip, time: TimeCode) -> Layer<'a> {
         let elapsed = time - clip.start;
+        let graphic = &clip.graphic;
+        let pose = graphic.pose(elapsed, clip.duration);
+        let progress = graphic.progress(elapsed, clip.duration);
         let source = match &clip.content {
             Content::Asset {
                 asset_id,
@@ -251,12 +267,27 @@ impl<'a> Scope<'a> {
                     inner.layers(time, shown)
                 }))
             }
-            Content::Title { title } => LayerSource::Title(title),
+            Content::Title { title } => LayerSource::Title {
+                text: graphic
+                    .count
+                    .map_or(Cow::Borrowed(title.text.as_str()), |count| {
+                        Cow::Owned(count.written(&title.text, progress))
+                    }),
+                design: graphic.design.as_deref(),
+                reveal: pose.reveal,
+                rolled: graphic.rolls.then_some(progress),
+            },
+            Content::Shape { shape } => LayerSource::Shape {
+                shape,
+                filled: shape.fills_up.then_some(progress),
+            },
             Content::Adjustment => LayerSource::Adjustment,
             Content::Caption { words, style } => LayerSource::Caption {
                 words,
                 style,
                 elapsed,
+                design: graphic.design.as_deref(),
+                reveal: pose.reveal,
             },
         };
         let transform = &clip.transform;
@@ -264,11 +295,11 @@ impl<'a> Scope<'a> {
             clip: self.key(clip),
             source,
             fit: transform.fit,
-            x: transform.x.sample(elapsed),
-            y: transform.y.sample(elapsed),
-            scale: transform.scale.sample(elapsed),
+            x: transform.x.sample(elapsed) + pose.x,
+            y: transform.y.sample(elapsed) + pose.y,
+            scale: transform.scale.sample(elapsed) * pose.scale,
             rotation_degrees: transform.rotation.sample(elapsed),
-            opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0),
+            opacity: transform.opacity.sample(elapsed).clamp(0.0, 1.0) * pose.opacity,
             color: clip.color,
             lut: clip.lut.as_ref(),
             mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),

@@ -137,7 +137,10 @@ impl<'a> Mixing<'a> {
                     mix_clip(heard, &samples, ducking, output);
                 }
             }
-            Content::Title { .. } | Content::Adjustment | Content::Caption { .. } => {}
+            Content::Title { .. }
+            | Content::Adjustment
+            | Content::Caption { .. }
+            | Content::Shape { .. } => {}
         }
         Ok(())
     }
