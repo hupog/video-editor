@@ -1,9 +1,9 @@
-use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
+use crate::soundtrack::{SoundRequest, feed_sound};
 use audio::AudioOutput;
 use domain::{
-    Asset, AssetId, CancelFlag, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND,
-    TimeCode, Timeline,
+    Asset, AssetId, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode,
+    Timeline,
 };
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -22,7 +22,6 @@ type Assets = HashMap<AssetId, Asset>;
 enum Command {
     Attach(GpuHandle),
     Show(Arc<Timeline>, Arc<Assets>, Arc<Assets>),
-    Mixed(u64, Vec<[f32; 2]>),
     Play,
     Pause,
     Seek(TimeCode),
@@ -50,8 +49,7 @@ impl Default for Player {
         let (sender, receiver) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = Arc::clone(&status);
-        let mixed = sender.clone();
-        std::thread::spawn(move || Engine::new(shared, mixed).run(&receiver));
+        std::thread::spawn(move || Engine::new(shared).run(&receiver));
         Self {
             commands: Mutex::new(sender),
             status,
@@ -124,15 +122,13 @@ struct Engine {
     gpu: Option<GpuHandle>,
     painter: Option<Painter>,
     scene: Option<(Arc<Timeline>, Arc<Assets>)>,
-    mixing: (Sender<Request>, u64),
+    sound: Sender<SoundRequest>,
     playing: bool,
     drawn: Option<TimeCode>,
     sequence: u64,
     watching: bool,
     sampled: Option<Instant>,
 }
-
-type Request = (u64, Arc<Timeline>, Arc<Assets>);
 
 fn nanos(time: TimeCode) -> i64 {
     let value = i128::from(time.ticks()) * 1_000_000_000 / i128::from(TICKS_PER_SECOND);
@@ -144,40 +140,19 @@ fn time(nanos: i64) -> TimeCode {
     TimeCode::from_ticks(i64::try_from(ticks).unwrap_or(i64::MAX))
 }
 
-fn mix_requests(requests: &Receiver<Request>, results: &Sender<Command>) {
-    let mut mixer = Mixer::default();
-    while let Ok(mut request) = requests.recv() {
-        while let Ok(newer) = requests.try_recv() {
-            request = newer;
-        }
-        let (generation, timeline, assets) = request;
-        match mixer.mix(
-            &timeline,
-            &assets,
-            Unreadable::Silence,
-            &CancelFlag::default(),
-        ) {
-            Ok(mix) => {
-                if results.send(Command::Mixed(generation, mix)).is_err() {
-                    return;
-                }
-            }
-            Err(error) => tracing::warn!(%error, "the sound could not be prepared"),
-        }
-    }
-}
-
 impl Engine {
-    fn new(status: Arc<Mutex<Status>>, results: Sender<Command>) -> Self {
-        let (requests, received) = channel();
-        std::thread::spawn(move || mix_requests(&received, &results));
+    fn new(status: Arc<Mutex<Status>>) -> Self {
+        let output = AudioOutput::open();
+        let feed = output.feed();
+        let (sound, requests) = channel();
+        std::thread::spawn(move || feed_sound(&requests, feed));
         Self {
             status,
-            output: AudioOutput::open(),
+            output,
             gpu: None,
             painter: None,
             scene: None,
-            mixing: (requests, 0),
+            sound,
             playing: false,
             drawn: None,
             sequence: 0,
@@ -196,7 +171,7 @@ impl Engine {
                         self.handle(command);
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => self.output.release_old_mixes(),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.present();
@@ -211,18 +186,11 @@ impl Engine {
                 self.drawn = None;
             }
             Command::Show(timeline, assets, pictures) => {
-                self.mixing.1 += 1;
-                let request = (self.mixing.1, Arc::clone(&timeline), assets);
-                if self.mixing.0.send(request).is_err() {
+                if self.sound.send((Arc::clone(&timeline), assets)).is_err() {
                     tracing::error!("the sound thread is not running");
                 }
                 self.scene = Some((timeline, pictures));
                 self.drawn = None;
-            }
-            Command::Mixed(generation, mix) => {
-                if generation == self.mixing.1 {
-                    self.output.set_mix(mix);
-                }
             }
             Command::WatchColors(watching) => {
                 self.watching = watching;

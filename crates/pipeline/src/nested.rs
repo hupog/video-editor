@@ -1,10 +1,10 @@
 use crate::exporter::common::{flashing_source, ms, request};
-use crate::mixer::{Mixer, Unreadable};
+use crate::mixer::tests::everything_heard;
 use crate::painter::Painter;
 use domain::{
-    Animated, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest,
-    Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition,
-    TransitionKind, Word, apply,
+    Animated, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest, Placement,
+    SequenceId, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition, TransitionKind,
+    Word, apply,
 };
 use render::headless_gpu;
 use std::path::PathBuf;
@@ -134,10 +134,7 @@ impl Montage {
     }
 
     fn sound(&self, timeline: &Timeline) -> Vec<[f32; 2]> {
-        let cancel = CancelFlag::default();
-        Mixer::default()
-            .mix(timeline, &self.request.assets, Unreadable::Fail, &cancel)
-            .unwrap()
+        everything_heard(timeline, &self.request.assets)
     }
 
     fn assert_same(&self, changed: &Timeline, tolerance: u8) {

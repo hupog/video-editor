@@ -275,10 +275,11 @@ La interfaz lo mostrará por fases. Las filas marcadas con * aún no están en e
 ```
 Original o proxy → decodificación → cola acotada → textura GPU → compositor ┬→ VideoSurface → visor
                                                                             └→ NV12 → codificador
-Audio → decodificación → mezcla → anillo sin bloqueos → cpal (reloj maestro)
+Audio → decodificación → mezcla por bloques de 0,25 s → bloques listos, sin bloqueos → cpal (reloj maestro)
 ```
 
 - El reloj de audio manda. El vídeo repite o descarta fotogramas para seguirlo. Sin salida de audio se usa un reloj monotónico.
+- El sonido se mezcla solo alrededor del cabezal (10 s por delante) y la exportación lo mezcla según lo escribe, así que la memoria no depende de la duración. Atenuación, limpieza de voz, cambios de velocidad y secuencias anidadas conservan su estado entre bloques. `Voice::samples`, en `pipeline/src/mixer.rs`, es el sitio para un efecto de sonido por clip.
 - Conversión de color y composición en shaders, en espacio lineal Rec. 709.
 - **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.

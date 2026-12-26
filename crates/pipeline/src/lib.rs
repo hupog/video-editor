@@ -9,6 +9,7 @@ mod painter;
 mod player;
 mod preview;
 mod sounds;
+mod soundtrack;
 
 pub use analyzer::LocalAnalyzer;
 pub use dictation::LocalDictation;
