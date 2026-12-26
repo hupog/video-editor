@@ -9,7 +9,7 @@ const FORMAT: AudioFormat = AudioFormat {
     sample_rate: audio::SAMPLE_RATE,
     channels: 2,
 };
-const WARM_UP: usize = 300;
+const WARM_UP: usize = 1000;
 
 pub(super) fn check(asset: &Asset) -> Result<(), MediaError> {
     SoundReader::open(&asset.path, TimeCode::ZERO, TimeCode::ZERO, FORMAT).map(drop)

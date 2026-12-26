@@ -58,7 +58,7 @@ fn talk_with_music(asset: &Asset, hours: i64) -> Timeline {
             index: usize::MAX,
         });
         let length = (MINUTES - 1) * 60_000;
-        let clips = (0..hours * 3_600_000 / length + 1).map(|index| {
+        let clips = (0..=hours * 3_600_000 / length).map(|index| {
             let start = index * length;
             let content = Content::Asset {
                 asset_id: asset.id,

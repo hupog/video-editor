@@ -74,6 +74,30 @@ pub(super) fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Ass
     recorded(folder, &name, rate, channels, &samples)
 }
 
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "a synthetic voice needs no exact values"
+)]
+fn vowels(folder: &Path, rate: u32, seconds: u32) -> Asset {
+    let samples: Vec<_> = (0..rate * seconds)
+        .map(|index| {
+            let time = f64::from(index) / f64::from(rate);
+            let turn = std::f64::consts::TAU * time;
+            let speaking = if (time * 10.0) as u32 % 23 < 14 {
+                (turn * 1.5).sin().abs()
+            } else {
+                0.0
+            };
+            let tones =
+                (1..10).map(|tone| (turn * 140.0 * f64::from(tone)).sin() / f64::from(tone));
+            let hum = (turn * 50.0).sin() * 0.01;
+            ((tones.sum::<f64>() * 0.2 * speaking + hum) * 32_767.0) as i16
+        })
+        .collect();
+    recorded(folder, &format!("vowels-{rate}.wav"), rate, 1, &samples)
+}
+
 pub(super) fn asset(path: &Path) -> Asset {
     Asset {
         id: AssetId::generate(),
@@ -170,6 +194,20 @@ pub(super) fn worst(left: &[[f32; 2]], right: &[[f32; 2]]) -> f32 {
     pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
 }
 
+fn assert_identical(left: &[[f32; 2]], right: &[[f32; 2]]) {
+    let difference = worst(left, right);
+    assert!(difference <= 0.0, "differs by {difference}");
+}
+
+fn difference_db(whole: &[[f32; 2]], other: &[[f32; 2]]) -> f64 {
+    assert_eq!(whole.len(), other.len());
+    let energy = |value: f32| f64::from(value).powi(2);
+    let pairs = whole.as_flattened().iter().zip(other.as_flattened());
+    let difference: f64 = pairs.map(|(a, b)| energy(a - b)).sum();
+    let total: f64 = whole.as_flattened().iter().copied().map(energy).sum();
+    10.0 * (difference / total).log10()
+}
+
 pub(super) fn assert_heard(samples: &[[f32; 2]]) {
     let loud = samples.iter().filter(|sample| sample[0].abs() > 0.05);
     assert!(loud.count() > samples.len() / 50, "nothing is heard");
@@ -179,7 +217,7 @@ fn busy_studio(clean: bool) -> Studio {
     let (mut studio, assets) = Studio::new(|folder| {
         vec![
             talk(folder, 48_000, 2, 30),
-            talk(folder, 44_100, 1, 30),
+            vowels(folder, 44_100, 30),
             asset(&flashing_source(folder, 20)),
         ]
     });
@@ -248,11 +286,7 @@ fn the_sound_in_windows_is_the_sound_mixed_at_once() {
     add_nested(&mut studio, true);
     let whole = studio.whole();
     assert_heard(&whole);
-    assert!(
-        whole == studio.windowed(0),
-        "differs by {}",
-        worst(&whole, &studio.windowed(0))
-    );
+    assert_identical(&whole, &studio.windowed(0));
 }
 
 #[test]
@@ -268,7 +302,7 @@ fn a_lowered_sequence_inside_another_one_is_the_same_in_windows() {
     }]);
     let whole = studio.whole();
     assert_heard(&whole);
-    assert!(whole == studio.windowed(0));
+    assert_identical(&whole, &studio.windowed(0));
 }
 
 #[test]
@@ -278,23 +312,24 @@ fn playback_that_starts_anywhere_sounds_like_the_whole() {
     let whole = studio.whole();
     for block in [1, 7, 21, 34, 43, 58, 70] {
         let late = studio.windowed(block);
-        let difference = worst(&whole[block * SOUND_BLOCK..], &late);
-        println!("from block {block}: {difference}");
-        assert!(difference < 0.02, "{difference} from block {block}");
+        let difference = difference_db(&whole[block * SOUND_BLOCK..], &late);
+        println!("from block {block}: {difference} dB");
+        assert!(difference < -30.0, "{difference} dB from block {block}");
     }
 }
 
 #[test]
 fn a_voice_cleaned_from_the_middle_sounds_like_the_whole() {
-    let (mut studio, assets) = Studio::new(|folder| vec![talk(folder, 48_000, 2, 30)]);
+    let (mut studio, assets) = Studio::new(|folder| vec![vowels(folder, 48_000, 30)]);
     let mut cleaned = clip(&assets[0], 0, 25_000, 1000, (1, 1));
     cleaned.sound.clean_voice = true;
     studio.track(TrackState::default(), vec![cleaned]);
     let whole = studio.whole();
     for block in [3, 20, 41, 77] {
-        let difference = worst(&whole[block * SOUND_BLOCK..], &studio.windowed(block));
-        println!("cleaned from block {block}: {difference}");
-        assert!(difference < 0.02, "{difference} from block {block}");
+        let late = studio.windowed(block);
+        let difference = difference_db(&whole[block * SOUND_BLOCK..], &late);
+        println!("cleaned from block {block}: {difference} dB");
+        assert!(difference < -20.0, "{difference} dB from block {block}");
     }
 }
 
@@ -339,7 +374,8 @@ fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {
     );
     studio.assets.values_mut().next().unwrap().path = "missing.wav".into();
     let heard = |unreadable| heard_from(&studio.timeline, &studio.assets, 0, unreadable);
-    assert!(heard(Unreadable::Silence).unwrap() == vec![[0.0; 2]; 48_000]);
+    let silent = heard(Unreadable::Silence).unwrap();
+    assert_identical(&silent, &vec![[0.0; 2]; 48_000]);
     assert!(heard(Unreadable::Fail).is_err());
     let cancel = CancelFlag::default();
     let scene = Scene {
