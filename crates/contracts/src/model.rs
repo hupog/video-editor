@@ -2,7 +2,7 @@ use crate::brand::BrandFileDto;
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
-use crate::formats::{ExportSettingsDto, FrameRateDto};
+use crate::formats::{ExportSettingsDto, FileFormatDto, FrameRateDto};
 use crate::graphics::{
     GraphicDto, MotionDto, ReadyGraphicDto, ShapeDto, TextAlignDto, TextBoxDto, TextShadowDto,
 };
@@ -14,6 +14,7 @@ use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 pub const TICKS_PER_SECOND: i64 = 705_600_000;
@@ -317,6 +318,21 @@ pub struct ExportDto {
     #[serde(default)]
     pub settings: ExportSettingsDto,
     pub subtitles: SubtitleOutputDto,
+}
+
+impl ExportDto {
+    pub fn replaceable_subtitles(&self) -> Option<PathBuf> {
+        let format = self.subtitles.file()?;
+        let video = Path::new(&self.output);
+        let own = self.settings.file.extension();
+        let is_as_asked = own.is_empty()
+            || video
+                .extension()
+                .is_some_and(|found| found.eq_ignore_ascii_case(own));
+        let is_alone = self.platform.is_none() && self.formats.len() <= 1;
+        let is_still = self.settings.file == FileFormatDto::Still;
+        (is_as_asked && is_alone && !is_still).then(|| video.with_extension(format.extension()))
+    }
 }
 
 impl FormatDto {

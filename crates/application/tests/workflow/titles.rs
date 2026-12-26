@@ -181,6 +181,37 @@ async fn subtitles_are_burned_or_written_beside_the_video() {
     let written = std::fs::read_to_string(&paths[1]).unwrap();
     assert!(written.starts_with("WEBVTT"));
     assert_eq!(*watching.0.lock().unwrap(), [true, false, true]);
+    assert!(output.exists());
+    let again = async |settings| {
+        let wanted = ExportDto {
+            subtitles: SubtitleOutputDto::Apart(SubtitleFormatDto::Srt),
+            settings,
+            ..options(output.to_string_lossy().into_owned())
+        };
+        let job = core.export(project, wanted).await.unwrap();
+        match finish(&core, job).await {
+            JobState::Succeeded {
+                outcome: JobOutcome::Exported { paths },
+            } => paths,
+            other => panic!("{other:?}"),
+        }
+    };
+    let only_the_video = ExportSettingsDto {
+        replaces: true,
+        ..ExportSettingsDto::default()
+    };
+    let paths = again(only_the_video).await;
+    assert!(paths[0].ends_with("video.mp4"), "{paths:?}");
+    assert!(paths[1].ends_with("video (3).srt"), "{paths:?}");
+    let own = folder.path().join("video.srt");
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "mine");
+    let both = ExportSettingsDto {
+        replaces_subtitles: true,
+        ..only_the_video
+    };
+    let paths = again(both).await;
+    assert!(paths[1].ends_with("video.srt"), "{paths:?}");
+    assert!(std::fs::read_to_string(&own).unwrap().contains("Adiós"));
     let part = ExportDto {
         subtitles: SubtitleOutputDto::Both(SubtitleFormatDto::Srt),
         settings: ExportSettingsDto {

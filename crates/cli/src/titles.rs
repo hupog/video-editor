@@ -276,9 +276,12 @@ mod tests {
             &["export", "PROJECT", "a.mp4", "--subtitles", "video-and-vtt"],
         )
         .await;
+        told(&services, &["export", "PROJECT", "a.mp4", "--replace"]).await;
         let sent = services.studio.exports.lock().unwrap();
         let wanted = SubtitleOutputDto::Both(SubtitleFormatDto::Vtt);
         assert_eq!(sent[0].subtitles, wanted);
+        assert!(!sent[0].settings.replaces_subtitles);
+        assert!(sent[1].settings.replaces && sent[1].settings.replaces_subtitles);
     }
 
     #[test]

@@ -313,6 +313,8 @@ pub struct ExportSettingsDto {
     pub range_ticks: Option<(i64, i64)>,
     #[serde(default)]
     pub replaces: bool,
+    #[serde(default)]
+    pub replaces_subtitles: bool,
 }
 
 impl ExportSettingsDto {
