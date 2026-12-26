@@ -20,6 +20,7 @@ mod style;
 mod texts;
 mod timeline;
 mod voice;
+mod watch;
 mod web;
 
 use contracts::{

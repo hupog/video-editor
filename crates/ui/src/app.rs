@@ -208,10 +208,12 @@ impl App {
             event::listen_with(listen),
             window::close_requests().map(|_| Message::Closing),
         ]);
-        if self.editor.is_some() {
-            Subscription::batch([events, window::frames().map(|_| Message::Frame)])
-        } else {
-            events
+        match &self.editor {
+            Some(editor) => {
+                let frames = editor.frames().map(|()| Message::Frame);
+                Subscription::batch([events, frames])
+            }
+            None => events,
         }
     }
 
