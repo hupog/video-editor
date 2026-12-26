@@ -2,11 +2,11 @@ use crate::painter::{Painter, graphics};
 use domain::{
     Asset, AssetId, CancelFlag, MediaError, MediaKind, MediaPreview, Thumbnail, TimeCode, Timeline,
 };
-use media_io::{AudioFormat, thumbnail, visit_audio};
+use media_io::{AudioFormat, VideoReader, visit_audio};
 use render::{Nv12Frame, headless_gpu};
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use video_surface::GpuHandle;
 
 const PEAKS_PER_SECOND: u32 = 50;
@@ -15,11 +15,52 @@ const FORMAT: AudioFormat = AudioFormat {
     channels: 1,
 };
 const HEIGHT: u32 = 72;
+const KEPT_OPEN: usize = 2;
 
 static CARD: Mutex<Option<GpuHandle>> = Mutex::new(None);
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Preview;
+struct Opened {
+    path: PathBuf,
+    at: TimeCode,
+    reader: VideoReader,
+}
+
+#[derive(Default)]
+pub struct Preview {
+    opened: Mutex<Vec<Opened>>,
+}
+
+impl Preview {
+    fn opened(&self) -> MutexGuard<'_, Vec<Opened>> {
+        self.opened.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn reader(&self, path: &Path, at: TimeCode) -> Result<VideoReader, MediaError> {
+        let mut opened = self.opened();
+        let usable = opened
+            .iter()
+            .enumerate()
+            .filter(|(_, own)| own.path == path && own.at <= at);
+        let nearest = usable.max_by_key(|(_, own)| own.at).map(|(index, _)| index);
+        if let Some(index) = nearest {
+            return Ok(opened.remove(index).reader);
+        }
+        drop(opened);
+        VideoReader::open(path)
+    }
+
+    fn keep(&self, path: &Path, at: TimeCode, reader: VideoReader) {
+        let mut opened = self.opened();
+        if opened.len() >= KEPT_OPEN {
+            opened.remove(0);
+        }
+        opened.push(Opened {
+            path: path.to_owned(),
+            at,
+            reader,
+        });
+    }
+}
 
 impl MediaPreview for Preview {
     fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError> {
@@ -28,7 +69,16 @@ impl MediaPreview for Preview {
         } else {
             at
         };
-        thumbnail(&asset.path, at, HEIGHT)
+        let mut reader = self.reader(&asset.path, at)?;
+        let thumbnail = reader
+            .thumbnail_at(at, HEIGHT)?
+            .ok_or_else(|| MediaError::Unsupported(asset.path.display().to_string()))?;
+        self.keep(&asset.path, at, reader);
+        Ok(thumbnail)
+    }
+
+    fn close_thumbnails(&self) {
+        self.opened().clear();
     }
 
     fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError> {
@@ -117,7 +167,9 @@ mod tests {
         let source = flashing_source(folder.path(), 3);
         let request = request(&source, "unused.mp4".into(), &[(0, 1000)]);
         let asset = request.assets.values().next().unwrap();
-        let peaks = Preview.waveform(asset, &CancelFlag::default()).unwrap();
+        let peaks = Preview::default()
+            .waveform(asset, &CancelFlag::default())
+            .unwrap();
         assert!((150..=152).contains(&peaks.len()), "{}", peaks.len());
         for second in [0, 50, 100] {
             assert!(peaks[second + 2] > 150 && peaks[second + 25] < 30);

@@ -139,7 +139,9 @@ fn a_clip_takes_the_color_of_another_one() {
     let timeline = apply(&request.timeline, &[add], &catalog(&request)).unwrap();
     let measure = |timeline: &Timeline, clip: ClipId, at: i64| {
         let seen = timeline.measured(clip, |_| true);
-        let frame = Preview.frame(&seen, &request.assets, ms(at)).unwrap();
+        let frame = Preview::default()
+            .frame(&seen, &request.assets, ms(at))
+            .unwrap();
         ColorMeasure::of(&[frame])
     };
     let (before, goal) = (

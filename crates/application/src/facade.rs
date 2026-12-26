@@ -46,7 +46,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Semaphore, broadcast};
@@ -138,6 +138,7 @@ struct Shared {
     events: Arc<Events>,
     shown: Mutex<Shown>,
     thumbnails: Semaphore,
+    waiting_thumbnails: AtomicUsize,
     waveforms: Semaphore,
     beats: Mutex<Beats>,
     choosing: Mutex<CancelFlag>,
@@ -148,6 +149,23 @@ struct Shown {
     project: Option<ProjectId>,
     sequence: Option<SequenceId>,
     is_source: bool,
+}
+
+struct WaitingThumbnail(Arc<Shared>);
+
+impl WaitingThumbnail {
+    fn new(shared: &Arc<Shared>) -> Self {
+        shared.waiting_thumbnails.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(shared))
+    }
+}
+
+impl Drop for WaitingThumbnail {
+    fn drop(&mut self) {
+        if self.0.waiting_thumbnails.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.ports.preview.close_thumbnails();
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -166,6 +184,7 @@ impl Core {
                 open: Mutex::default(),
                 shown: Mutex::default(),
                 thumbnails: Semaphore::new(2),
+                waiting_thumbnails: AtomicUsize::new(0),
                 waveforms: Semaphore::new(1),
                 beats: Mutex::default(),
                 choosing: Mutex::default(),
@@ -1067,8 +1086,10 @@ impl MediaLibraryService for Core {
     async fn thumbnail(&self, project: Uuid, asset: Uuid, at_ticks: i64) -> Result<ThumbnailDto> {
         let asset = self.shared.asset(project, asset)?;
         let shared = Arc::clone(&self.shared);
+        let waiting = WaitingThumbnail::new(&self.shared);
         let _permit = self.shared.thumbnails.acquire().await;
         blocking(move || {
+            let _waiting = waiting;
             let image = shared
                 .ports
                 .preview
