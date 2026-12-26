@@ -144,18 +144,39 @@ pub(crate) fn divided(clip: &Clip, limit: usize) -> Vec<Clip> {
 }
 
 fn split(timeline: &Timeline, clip: Uuid, at: Option<TimeCode>) -> Result<Vec<EditCommand>> {
-    let (_, clip) = find(timeline, clip)?;
+    let (track, clip) = find(timeline, clip)?;
     let middle = TimeCode::from_ticks(clip.duration.ticks() / 2);
     let wanted = at.map_or(middle, |at| at - clip.start);
-    let edges = words(clip)?.iter().skip(1).map(|word| word.start);
-    let edge = edges
-        .filter(|edge| *edge > TimeCode::ZERO && *edge < clip.duration)
-        .min_by_key(|edge| (edge.ticks() - wanted.ticks()).abs())
+    let all = words(clip)?;
+    let edges = all.iter().enumerate().skip(1);
+    let (place, edge) = edges
+        .map(|(index, word)| (index, word.start))
+        .filter(|(_, edge)| *edge > TimeCode::ZERO && *edge < clip.duration)
+        .min_by_key(|(_, edge)| (edge.ticks() - wanted.ticks()).abs())
         .ok_or_else(|| invalid("this caption has only one word"))?;
-    Ok(vec![EditCommand::Split {
-        clip: clip.id,
-        at: clip.start + edge,
-    }])
+    let (before, after) = all.split_at(place);
+    let before = before.iter().map(|word| Word {
+        end: word.end.min(edge),
+        ..word.clone()
+    });
+    let after = after.iter().map(|word| Word {
+        text: word.text.clone(),
+        start: word.start - edge,
+        end: word.end - edge,
+    });
+    let left = Clip {
+        duration: edge,
+        content: with_words(clip, before.collect()),
+        ..clip.clone()
+    };
+    let right = Clip {
+        id: ClipId::generate(),
+        start: clip.start + edge,
+        duration: clip.duration - edge,
+        content: with_words(clip, after.collect()),
+        ..clip.clone()
+    };
+    Ok(replaced(track.id, vec![clip.id], vec![left, right]).into())
 }
 
 fn neighbours<'a>(track: &'a Track, clip: &Clip) -> (Option<&'a Clip>, Option<&'a Clip>) {

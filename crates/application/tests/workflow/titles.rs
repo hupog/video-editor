@@ -322,6 +322,13 @@ async fn captions_move_together_and_new_ones_move_the_same() {
         whole_track: true,
     };
     edit(&setup, vec![moved]).await.unwrap();
+    let split = Do::SplitCaption {
+        clip: first,
+        at_ticks: None,
+    };
+    let divided = edit(&setup, vec![split]).await.unwrap();
+    let halves = clips(&divided, TrackType::Caption);
+    assert_eq!(halves[0].graphic, halves[1].graphic);
     let again = imported(&setup).await;
     let follows = |clip: &&ClipDto| clip.graphic.entrance == Some(motion);
     let all = clips(&again.timeline, TrackType::Caption);

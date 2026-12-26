@@ -794,17 +794,14 @@ impl Inspected {
 }
 
 fn percent<'a>(label: &'static str, amount: Amount, most: f32, value: f32) -> Element<'a, Message> {
-    let least = if matches!(amount, Amount::ShapeWidth | Amount::ShapeHeight) {
-        0.5
-    } else {
-        0.0
-    };
+    let is_size = matches!(amount, Amount::ShapeWidth | Amount::ShapeHeight);
+    let (least, step) = if is_size { (0.5, 0.5) } else { (0.0, 1.0) };
     control(
         label,
         Property::Drawn(amount),
         least..=most,
         value * 100.0,
-        0.5,
+        step,
     )
 }
 

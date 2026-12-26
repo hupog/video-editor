@@ -2,9 +2,9 @@ use crate::exporter::common::{flashing_source, ms, request};
 use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use domain::{
-    Animated, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest,
-    Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition,
-    TransitionKind, Word, apply,
+    Animated, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest, Motion,
+    MotionKind, Placement, SequenceId, Shape, ShapeKind, StyleId, TimeCode, Timeline, Title,
+    TrackId, TrackKind, Transition, TransitionKind, Word, apply,
 };
 use render::headless_gpu;
 use std::path::{Path, PathBuf};
@@ -64,6 +64,24 @@ fn montage() -> Montage {
     inner_title.transform.y = Animated::Fixed(0.2);
     let mut outer_title = clip(2500, 600, title("Fuera"));
     outer_title.transform.y = Animated::Fixed(0.35);
+    let arrow = Shape {
+        kind: ShapeKind::Arrow,
+        width: 0.6,
+        height: 0.2,
+        roundness: 0.0,
+        fill: Some([40, 90, 200]),
+        outline: None,
+        fills_up: true,
+    };
+    let mut arrow = clip(100, 2000, Content::Shape { shape: arrow });
+    arrow.graphic.entrance = Some(Motion {
+        kind: MotionKind::Pop,
+        duration: ms(600),
+    });
+    inner_title.graphic.entrance = Some(Motion {
+        kind: MotionKind::Typewriter,
+        duration: ms(500),
+    });
     let caption = Content::Caption {
         words: vec![Word {
             text: "hola".into(),
@@ -86,6 +104,7 @@ fn montage() -> Montage {
         pictures[2].id,
         layer.id,
         inner_title.id,
+        arrow.id,
         background.id,
     ];
     let commands = [
@@ -97,6 +116,7 @@ fn montage() -> Montage {
             clips: vec![
                 (layers, layer),
                 (layers, inner_title),
+                (top, arrow),
                 (top, outer_title),
                 (words, clip(100, 3000, caption)),
                 (music, background),

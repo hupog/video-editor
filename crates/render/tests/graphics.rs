@@ -370,3 +370,14 @@ fn captions_break_their_lines_at_the_chosen_number_of_letters() {
     assert!(height(Some(9)) > height(None) * 3 / 2);
     assert_eq!(height(Some(40)), height(None));
 }
+
+#[cfg(windows)]
+#[test]
+fn an_emoji_is_drawn_in_color_with_the_font_of_the_system() {
+    let image = drawn(&TextStyle::default(), "🎉", Reveal::Everything);
+    let pixels = image.pixels.as_chunks::<4>().0;
+    let is_colored = |[red, green, blue, _]: &&[u8; 4]| {
+        red.max(green).max(blue).abs_diff(*red.min(green).min(blue)) > 60
+    };
+    assert!(pixels.iter().filter(is_colored).count() > 100);
+}
