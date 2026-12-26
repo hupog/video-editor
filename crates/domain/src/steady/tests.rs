@@ -289,6 +289,25 @@ fn a_new_strength_needs_no_new_measure_and_a_longer_clip_does() {
 }
 
 #[test]
+fn a_video_that_jumps_days_or_years_in_time_is_refused() {
+    let hours = |count: i64| ms(count * 3_600_000);
+    let whole = TimeRange::new(TimeCode::ZERO, hours(1)).unwrap();
+    let measured = |times: [TimeCode; 2]| {
+        let moved = Some(CameraMove::default());
+        let seen = times.map(|at| SeenFrame { at, moved });
+        CameraPath::new(AssetId::generate(), whole, (1920, 1080), &seen)
+    };
+    assert!(measured([TimeCode::ZERO, hours(1)]).is_some());
+    for wrong in [
+        [TimeCode::ZERO, hours(100)],
+        [hours(-10_000), hours(1)],
+        [hours(100), hours(101)],
+    ] {
+        assert!(measured(wrong).is_none(), "{wrong:?}");
+    }
+}
+
+#[test]
 fn a_changed_project_file_cannot_bring_a_wrong_movement() {
     let path = filmed(AssetId::generate(), 4, shaky, None);
     let good = serde_json::to_value(&path).unwrap();

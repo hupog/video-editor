@@ -117,6 +117,10 @@ impl Step {
     }
 }
 
+fn is_inside(at: TimeCode) -> bool {
+    (TimeCode::ZERO..=LONGEST_EDIT).contains(&at)
+}
+
 impl CameraPath {
     pub fn new(
         asset: AssetId,
@@ -125,6 +129,9 @@ impl CameraPath {
         frames: &[SeenFrame],
     ) -> Option<Self> {
         let first = frames.first()?.at;
+        if !frames.iter().all(|frame| is_inside(frame.at)) {
+            return None;
+        }
         let mut steps = Vec::with_capacity(frames.len());
         let mut reached = 0;
         for (index, frame) in frames.iter().enumerate() {
@@ -158,7 +165,6 @@ impl CameraPath {
             .all(|side| (1..=MAX_SIDE).contains(side))
             && width <= height * MAX_TALLNESS
             && height <= width * MAX_TALLNESS;
-        let is_inside = |at: TimeCode| (TimeCode::ZERO..=LONGEST_EDIT).contains(&at);
         if !is_picture
             || ![range.start(), range.end(), first]
                 .into_iter()
