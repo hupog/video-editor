@@ -202,6 +202,13 @@ pub(crate) fn toggle(active: bool) -> fn(&Theme, button::Status) -> button::Styl
     if active { chosen } else { quiet }
 }
 
+pub(crate) fn sample([red, green, blue]: [u8; 3]) -> impl Fn(&Theme) -> container::Style {
+    move |theme| container::Style {
+        background: Some(Color::from_rgb8(red, green, blue).into()),
+        ..panel(theme)
+    }
+}
+
 pub(crate) fn swatch([red, green, blue]: [u8; 3]) -> button::Style {
     let brightness = u32::from(red) * 3 + u32::from(green) * 6 + u32::from(blue);
     button::Style {

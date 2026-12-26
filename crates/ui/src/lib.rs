@@ -1,5 +1,6 @@
 mod app;
 mod assistants;
+mod brand;
 mod editor;
 mod examples;
 mod focus;
@@ -26,8 +27,8 @@ mod voice;
 mod web;
 
 use contracts::{
-    AiEditService, AnalysisService, DictationService, EventStream, ExampleService, ExportService,
-    JobService, MediaLibraryService, PlaybackService, ProjectService, RhythmService,
+    AiEditService, AnalysisService, BrandService, DictationService, EventStream, ExampleService,
+    ExportService, JobService, MediaLibraryService, PlaybackService, ProjectService, RhythmService,
     SettingsService, SetupService, SupportService, TimelineService, ToolboxService, VoiceService,
     WebMediaService,
 };
@@ -52,6 +53,7 @@ pub trait Services:
     + ToolboxService
     + RhythmService
     + SupportService
+    + BrandService
 {
 }
 
@@ -73,6 +75,7 @@ impl<T> Services for T where
         + ToolboxService
         + RhythmService
         + SupportService
+        + BrandService
 {
 }
 

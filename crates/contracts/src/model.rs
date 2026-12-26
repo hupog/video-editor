@@ -1,3 +1,4 @@
+use crate::brand::BrandFileDto;
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
 use crate::nesting::NestedDto;
@@ -491,14 +492,20 @@ pub struct TimelineDto {
     pub text_style: TextStyleDto,
     #[serde(default)]
     pub nested: Vec<NestedDto>,
+    #[serde(default)]
+    pub is_branded: bool,
+    #[serde(default)]
+    pub missing_font: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TextStyleDto {
     pub fill: [u8; 3],
     pub accent: [u8; 3],
     pub size: f32,
     pub caption_height: f32,
+    #[serde(default)]
+    pub font: Option<BrandFileDto>,
 }
 
 impl Default for TextStyleDto {
@@ -508,6 +515,7 @@ impl Default for TextStyleDto {
             accent: [255, 213, 46],
             size: 1.0,
             caption_height: 0.74,
+            font: None,
         }
     }
 }
@@ -716,6 +724,10 @@ pub enum TimelineCommandDto {
     InNested {
         sequence: Uuid,
         commands: Vec<TimelineCommandDto>,
+    },
+    UseTextTemplate {
+        style: TextStyleDto,
+        captions: CaptionLook,
     },
 }
 

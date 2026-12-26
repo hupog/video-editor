@@ -175,6 +175,8 @@ pub(crate) mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            is_branded: true,
+            missing_font: None,
             nested: vec![NestedDto {
                 id: sequence,
                 duration_ticks: 8 * TICKS_PER_SECOND,

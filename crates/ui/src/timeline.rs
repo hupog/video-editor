@@ -1102,6 +1102,8 @@ mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            is_branded: true,
+            missing_font: None,
             nested: Vec::new(),
         }
     }

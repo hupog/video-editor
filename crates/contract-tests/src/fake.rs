@@ -2,12 +2,12 @@ use crate::studio::Studio;
 use crate::support::Storeroom;
 use async_trait::async_trait;
 use contracts::{
-    AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
-    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, ExampleDto, ExampleService,
-    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    LookDto, PreferenceDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto,
-    TrackType, VolumeDto,
+    AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, BrandFileDto, BrandFileKindDto,
+    BrandKitDto, BrandService, CONTRACT_VERSION, ClipDto, ClipKind, ColorDto, EditorialProfileDto,
+    EventEnvelope, EventStream, ExampleDto, ExampleService, HabitDto, IntegrationEvent, JobId,
+    JobKind, JobOutcome, JobService, JobState, JobStatusDto, LookDto, PreferenceDto,
+    ProjectService, ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -23,6 +23,7 @@ pub(crate) struct State {
     pub(crate) job: JobStatusDto,
     profile: Option<EditorialProfileDto>,
     consent: bool,
+    brand: BrandKitDto,
     ai: AiSettingsDto,
     sequence: u64,
 }
@@ -80,6 +81,8 @@ impl Default for FakeServices {
             frame_ticks: TICKS_PER_SECOND / 30,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            is_branded: true,
+            missing_font: None,
             nested: Vec::new(),
         };
         Self {
@@ -108,6 +111,7 @@ impl Default for FakeServices {
                 },
                 profile: None,
                 consent: false,
+                brand: BrandKitDto::default(),
                 ai: AiSettingsDto::default(),
                 sequence: 0,
             }),
@@ -384,6 +388,40 @@ impl SettingsService for FakeServices {
 
     async fn test_ai(&self, _: AiModelDto) -> Result<u64> {
         Ok(1)
+    }
+}
+
+#[async_trait]
+impl BrandService for FakeServices {
+    async fn brand(&self) -> Result<BrandKitDto> {
+        Ok(self.state().brand.clone())
+    }
+
+    async fn save_brand_kit(&self, kit: BrandKitDto) -> Result<()> {
+        self.state().brand = kit;
+        Ok(())
+    }
+
+    async fn add_brand_file(&self, _: BrandFileKindDto, path: String) -> Result<BrandFileDto> {
+        Ok(BrandFileDto {
+            name: path.clone(),
+            file: path,
+        })
+    }
+
+    async fn export_brand(&self, _: String) -> Result<()> {
+        Ok(())
+    }
+
+    async fn import_brand(&self, _: String) -> Result<BrandKitDto> {
+        self.brand().await
+    }
+
+    async fn set_branded(&self, _: Uuid, branded: bool) -> Result<Arc<TimelineDto>> {
+        let mut state = self.state();
+        state.timeline.is_branded = branded;
+        state.timeline.revision += 1;
+        Ok(Arc::new(state.timeline.clone()))
     }
 }
 

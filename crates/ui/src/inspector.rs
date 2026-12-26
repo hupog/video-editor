@@ -1,3 +1,4 @@
+use crate::brand;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
@@ -7,14 +8,15 @@ use crate::texts::Language;
 use crate::timeline::Spot;
 use crate::toolbox::{self, Visible};
 use contracts::{
-    CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, KeyDto, KeyframeDto, LookDto,
-    LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto,
+    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, KeyDto, KeyframeDto,
+    LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto,
     TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle,
     VolumeDto, is_in_use,
 };
 use iced::widget::{Column, Row, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +67,7 @@ pub(crate) struct Inspected {
     speed: f32,
     transition: Option<TransitionDto>,
     text_style: TextStyleDto,
+    kit: Arc<BrandKitDto>,
     mixer: Vec<TrackDto>,
     mask: Option<MaskDto>,
     visible: Visible,
@@ -73,17 +76,6 @@ pub(crate) struct Inspected {
 fn seconds(ticks: i64) -> f32 {
     crate::timeline::seconds(ticks)
 }
-
-const SWATCHES: [[u8; 3]; 8] = [
-    [255, 255, 255],
-    [20, 20, 24],
-    [255, 213, 46],
-    [255, 122, 48],
-    [240, 66, 82],
-    [120, 220, 130],
-    [72, 156, 255],
-    [178, 120, 255],
-];
 
 type Animatable = (&'static str, Property, std::ops::RangeInclusive<f32>, f32);
 
@@ -107,7 +99,8 @@ impl Inspected {
         Self {
             source: clip.clone(),
             frame_ticks: timeline.frame_ticks,
-            text_style: timeline.text_style,
+            text_style: timeline.text_style.clone(),
+            kit: Arc::default(),
             dragged: None,
             clip: clip.id,
             track,
@@ -157,6 +150,9 @@ impl Inspected {
             _ => is_in_use(&self.source, option),
         };
         is_used || self.visible.shows(option)
+    }
+    pub(crate) fn with_kit(self, kit: Arc<BrandKitDto>) -> Self {
+        Self { kit, ..self }
     }
 
     fn moment(&self, playhead: i64) -> Option<i64> {
@@ -255,7 +251,7 @@ impl Inspected {
                 look: self.look,
             },
             Property::TextSize | Property::CaptionHeight => TimelineCommandDto::SetTextStyle {
-                style: self.text_style,
+                style: self.text_style.clone(),
             },
             Property::Speed => TimelineCommandDto::SetSpeed {
                 clip,
@@ -799,39 +795,13 @@ impl Inspected {
     }
 
     fn design(&self, language: Language) -> Element<'_, Message> {
-        let style = self.text_style;
-        let swatches =
-            |label: &'static str, current: [u8; 3], change: fn(&mut TextStyleDto, [u8; 3])| {
-                let colors = SWATCHES.into_iter().fold(row![], |row, color| {
-                    let mut next = style;
-                    change(&mut next, color);
-                    row.push(
-                        button(text(if color == current { "✓" } else { " " }).size(11))
-                            .width(24)
-                            .height(24)
-                            .padding([4, 6])
-                            .style(move |_, _| style::swatch(color))
-                            .on_press(Message::Edit(TimelineCommandDto::SetTextStyle {
-                                style: next,
-                            })),
-                    )
-                });
-                row![text(label).size(12).width(76), colors.spacing(4)]
-                    .spacing(8)
-                    .align_y(Center)
-            };
+        let style = &self.text_style;
+        let restyled = |style| Message::Edit(TimelineCommandDto::SetTextStyle { style });
         column![
             heading(language.pick("Diseño de todos los textos", "Design of every text")),
-            swatches(
-                language.pick("Color", "Color"),
-                style.fill,
-                |style, color| style.fill = color
-            ),
-            swatches(
-                language.pick("Destacado", "Highlight"),
-                style.accent,
-                |style, color| style.accent = color
-            ),
+            brand::template_choice(&self.kit, language),
+            brand::font_choice(&self.kit, style, language, restyled),
+            brand::colors_of(&self.kit, style, language, restyled),
             control(
                 language.pick("Tamaño", "Size"),
                 Property::TextSize,
@@ -860,8 +830,8 @@ impl Inspected {
         .into()
     }
 
-    pub(crate) const fn text_style(&self) -> TextStyleDto {
-        self.text_style
+    pub(crate) fn text_style(&self) -> TextStyleDto {
+        self.text_style.clone()
     }
 
     fn caption_look(&self, language: Language, current: CaptionLook) -> Element<'_, Message> {
@@ -1190,6 +1160,8 @@ mod tests {
             can_redo: false,
             markers: Vec::new(),
             text_style: TextStyleDto::default(),
+            is_branded: true,
+            missing_font: None,
             nested: Vec::new(),
         };
         Inspected::new(TrackType::Video, &clip, &timeline)

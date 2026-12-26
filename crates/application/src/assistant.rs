@@ -1,4 +1,4 @@
-use crate::drafting::{Drafting, tools};
+use crate::drafting::Drafting;
 use crate::mapping;
 use contracts::ServiceError;
 use domain::{
@@ -46,8 +46,9 @@ pub(crate) fn draft_message(
         ""
     };
     format!(
-        "{}{examples}{habit}<request>\n{}\n</request>\nThe video must last between {:.0} and {:.0} seconds.\n\n<material>\n{}</material>",
+        "{}{}{examples}{habit}<request>\n{}\n</request>\nThe video must last between {:.0} and {:.0} seconds.\n\n<material>\n{}</material>",
         profile_text(profile),
+        drafting.describe_brand(),
         brief.text.trim(),
         brief.duration.start().as_seconds(),
         brief.duration.end().as_seconds(),
@@ -61,8 +62,9 @@ pub(crate) fn refine_message(
     profile: Option<&EditorialProfile>,
 ) -> String {
     format!(
-        "{}Change the current edit as requested. Touch only what the request needs.\n<request>\n{}\n</request>\n\n<current_edit>\n{}</current_edit>\n\n<material>\n{}</material>",
+        "{}{}Change the current edit as requested. Touch only what the request needs.\n<request>\n{}\n</request>\n\n<current_edit>\n{}</current_edit>\n\n<material>\n{}</material>",
         profile_text(profile),
+        drafting.describe_brand(),
         request.trim(),
         drafting.describe_timeline(),
         drafting.describe_sources(),
@@ -151,7 +153,7 @@ async fn converse(
 ) -> Result<Usage, ServiceError> {
     let mut request = ChatRequest {
         system: SYSTEM.into(),
-        tools: tools(),
+        tools: drafting.tools(),
         messages: vec![ChatMessage::User(message)],
     };
     let mut usage = Usage::default();

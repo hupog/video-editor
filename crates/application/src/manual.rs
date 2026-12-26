@@ -1,3 +1,4 @@
+use crate::branding;
 use crate::captions;
 use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
@@ -126,9 +127,8 @@ pub(crate) fn commands(
         TimelineCommandDto::SetTextStyle { style } => EditCommand::SetTextStyle {
             style: mapping::text_style_from(style),
         },
-        TimelineCommandDto::SetFormat { format } => {
-            return Ok(change_format(timeline, assets, format));
-        }
+        whole @ (TimelineCommandDto::UseTextTemplate { .. }
+        | TimelineCommandDto::SetFormat { .. }) => return Ok(on_whole(whole, timeline, assets)),
         TimelineCommandDto::SetKeyframe { clip, keyframe } => {
             set_keyframe(find(timeline, clip)?.1, keyframe)?
         }
@@ -157,6 +157,22 @@ pub(crate) fn commands(
         other => simple(other),
     };
     Ok(vec![single])
+}
+
+fn on_whole(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+) -> Vec<EditCommand> {
+    match request {
+        TimelineCommandDto::UseTextTemplate { style, captions } => branding::text_template(
+            timeline,
+            mapping::text_style_from(style),
+            &mapping::caption_style(captions),
+        ),
+        TimelineCommandDto::SetFormat { format } => change_format(timeline, assets, format),
+        other => unreachable!("{other:?} does not change the whole video"),
+    }
 }
 
 fn inside(
@@ -388,7 +404,7 @@ pub(crate) fn source_timeline(asset: &Asset, largest: u32) -> Result<Timeline> {
     domain::apply(&empty, &commands, &catalog).map_err(|error| edit(&error))
 }
 
-fn place_asset(
+pub(crate) fn place_asset(
     timeline: &Timeline,
     asset: &Asset,
     (source_start, duration): (TimeCode, TimeCode),

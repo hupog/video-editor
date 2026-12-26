@@ -16,4 +16,5 @@ pub use exporter::GpuExporter;
 pub use faces::LocalFaces;
 pub use player::Player;
 pub use preview::Preview;
+pub use render::KitFontReader;
 pub use sounds::LocalSounds;

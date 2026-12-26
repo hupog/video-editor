@@ -4,10 +4,10 @@ mod files;
 pub use files::DataFolder;
 
 use domain::{
-    AiChoices, Analysis, Asset, AssetId, Brief, Credit, Delta, DraftRecord, EditorialProfile,
-    Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject, TextStyle,
-    Timeline, ToolDefaults, ToolView, VoiceScript,
+    AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, Credit, Delta, DraftRecord,
+    EditorialProfile, Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference,
+    Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
+    StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -188,12 +188,16 @@ impl SettingsRepository for SqliteRepository {
         self.write_setting("preferences", &preferences)
     }
 
-    fn brand(&self) -> Result<Option<TextStyle>> {
-        self.read_setting("brand")
+    fn brand(&self) -> Result<Option<BrandKit>> {
+        if let Some(kit) = self.read_setting("brand_kit")? {
+            return Ok(Some(kit));
+        }
+        let style: Option<TextStyle> = self.read_setting("brand")?;
+        Ok(style.map(|style| BrandKit::default().with_style(style)))
     }
 
-    fn save_brand(&self, brand: &TextStyle) -> Result<()> {
-        self.write_setting("brand", brand)
+    fn save_brand(&self, brand: &BrandKit) -> Result<()> {
+        self.write_setting("brand_kit", brand)
     }
 
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>> {
@@ -524,5 +528,28 @@ impl ExampleRepository for SqliteRepository {
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
             .map_err(failed)?;
         require_row(changed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_design_saved_by_an_earlier_version_becomes_the_first_template() {
+        let repository = SqliteRepository::in_memory().unwrap();
+        assert!(repository.brand().unwrap().is_none());
+        let old = serde_json::json!({
+            "fill": [1, 2, 3], "accent": [4, 5, 6], "size": 1.5, "caption_height": 0.6,
+        });
+        repository.write_setting("brand", &old).unwrap();
+        let kit = repository.brand().unwrap().unwrap();
+        assert_eq!(kit.templates[0].style.fill, [1, 2, 3]);
+        let named = BrandKit {
+            name: "Mía".into(),
+            ..kit
+        };
+        repository.save_brand(&named).unwrap();
+        assert_eq!(repository.brand().unwrap(), Some(named));
     }
 }

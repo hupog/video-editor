@@ -399,6 +399,7 @@ fn the_options_of_a_project_are_chosen_and_restored_with_the_keyboard() {
     assert!(!person.look().shows("Opciones de edición"));
 }
 
+#[test]
 fn pauses_are_counted_before_they_are_removed_and_escape_keeps_them() {
     let mut person = Person::new();
     person.tab_to("Demo");

@@ -16,5 +16,8 @@ tracing.workspace = true
 video-surface.workspace = true
 wgpu = "27"
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

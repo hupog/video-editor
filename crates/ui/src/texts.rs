@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 49] = [
+const REASONS: [(&str, &str, &str); 60] = [
     (
         "example must be a video",
         "El ejemplo tiene que ser un vídeo.",
@@ -243,6 +243,61 @@ const REASONS: [(&str, &str, &str); 49] = [
         "camera was not recording",
         "Esa cámara no estaba grabando en este momento.",
         "That camera was not recording at this moment.",
+    ),
+    (
+        "this is not a brand package",
+        "Ese archivo no es un kit de marca del editor.",
+        "That file is not a brand kit of the editor.",
+    ),
+    (
+        "brand package is damaged",
+        "El archivo del kit está dañado. Pide que te lo envíen otra vez.",
+        "The kit file is damaged. Ask for it again.",
+    ),
+    (
+        "brand file is too large",
+        "Ese archivo es demasiado grande: 20 MB para letras y logos, 500 MB para vídeos.",
+        "That file is too large: 20 MB for fonts and logos, 500 MB for videos.",
+    ),
+    (
+        "brand file is missing",
+        "Falta un archivo del kit de marca. Añádelo otra vez en la pestaña Marca.",
+        "A file of the brand kit is missing. Add it again in the Brand tab.",
+    ),
+    (
+        "brand kit is empty",
+        "Tu kit de marca está vacío. Créalo en la pantalla inicial, pestaña Marca.",
+        "Your brand kit is empty. Create it on the start screen, Brand tab.",
+    ),
+    (
+        "font must be a valid",
+        "La letra tiene que ser un archivo .ttf u .otf correcto.",
+        "The font must be a valid .ttf or .otf file.",
+    ),
+    (
+        "logo must be a PNG",
+        "El logo tiene que ser una imagen PNG, JPG o WebP de menos de 8192 píxeles de lado.",
+        "The logo must be a PNG, JPG or WebP picture under 8192 pixels per side.",
+    ),
+    (
+        "intro and outro must be",
+        "La entrada y el cierre tienen que ser vídeos de dos minutos como mucho.",
+        "The intro and outro must be videos of up to two minutes.",
+    ),
+    (
+        "a name in the brand kit",
+        "Hay un nombre vacío, repetido o de más de 60 letras en el kit.",
+        "A name in the kit is empty, repeated or longer than 60 letters.",
+    ),
+    (
+        "brand kit has too many",
+        "El kit admite 24 colores, letras, logos o plantillas como mucho.",
+        "The kit takes at most 24 colors, fonts, logos or templates.",
+    ),
+    (
+        "in the brand kit is not valid",
+        "Hay un dato del kit de marca que no es válido.",
+        "Something in the brand kit is not valid.",
     ),
     (
         "the length of",

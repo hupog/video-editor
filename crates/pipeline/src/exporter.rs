@@ -4,6 +4,7 @@ use audio::{frames, normalize};
 use domain::{CancelFlag, ExportRequest, MediaError, TimeCode, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use render::{Nv12Frame, RenderError, headless_gpu};
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -34,21 +35,30 @@ fn draw(
     painter: &mut Painter,
     request: &ExportRequest,
     time: TimeCode,
+    fonts: &Path,
 ) -> Result<Nv12Frame, MediaError> {
     let drawn = painter.render(&request.timeline, &request.assets, time);
     match drawn {
         Err(error) if is_lost(&error) => {
             tracing::warn!("the graphics card was lost and is opened again");
             let gpu = headless_gpu().map_err(graphics)?;
-            *painter = Painter::new(gpu, painter.size());
+            *painter = Painter::new(gpu, painter.size(), fonts);
             painter.render(&request.timeline, &request.assets, time)
         }
         drawn => drawn,
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GpuExporter;
+#[derive(Clone, Debug, Default)]
+pub struct GpuExporter {
+    fonts: PathBuf,
+}
+
+impl GpuExporter {
+    pub const fn new(fonts: PathBuf) -> Self {
+        Self { fonts }
+    }
+}
 
 impl VideoExporter for GpuExporter {
     fn export(
@@ -77,7 +87,7 @@ impl VideoExporter for GpuExporter {
             },
         )?;
         let gpu = headless_gpu().map_err(graphics)?;
-        let mut painter = Painter::new(gpu, (canvas.width, canvas.height));
+        let mut painter = Painter::new(gpu, (canvas.width, canvas.height), &self.fonts);
         std::thread::scope(|scope| {
             let (sender, receiver) = sync_channel::<Nv12Frame>(QUEUED_FRAMES);
             let encoding = scope.spawn(move || {
@@ -101,7 +111,7 @@ impl VideoExporter for GpuExporter {
                     break;
                 }
                 let time = rate.time_of_frame(index);
-                let frame = match draw(&mut painter, request, time) {
+                let frame = match draw(&mut painter, request, time, &self.fonts) {
                     Ok(frame) => frame,
                     Err(error) => {
                         outcome = Err(error);
@@ -167,10 +177,10 @@ mod tests {
         let canvas = *request.timeline.canvas();
         let gpu = headless_gpu().unwrap();
         let device = gpu.device.clone();
-        let mut painter = Painter::new(gpu, (canvas.width, canvas.height));
-        let before = draw(&mut painter, &request, ms(500)).unwrap();
+        let mut painter = Painter::new(gpu, (canvas.width, canvas.height), folder.path());
+        let before = draw(&mut painter, &request, ms(500), folder.path()).unwrap();
         device.destroy();
-        let after = draw(&mut painter, &request, ms(500)).unwrap();
+        let after = draw(&mut painter, &request, ms(500), folder.path()).unwrap();
         assert!(before.luma == after.luma);
     }
 
@@ -182,8 +192,8 @@ mod tests {
         let canvas = *request.timeline.canvas();
         let size = (canvas.width, canvas.height);
         let [card, processor] = [headless_gpu(), software_gpu()].map(|gpu| {
-            let mut painter = Painter::new(gpu.unwrap(), size);
-            let frame = draw(&mut painter, &request, ms(500)).unwrap();
+            let mut painter = Painter::new(gpu.unwrap(), size, folder.path());
+            let frame = draw(&mut painter, &request, ms(500), folder.path()).unwrap();
             sampled(&frame.luma, frame.stride, size)
         });
         let worst = card
@@ -203,12 +213,12 @@ mod tests {
             folder.path().join("out.mp4"),
             &[(2000, 3500), (0, 1200)],
         );
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let canvas = *request.timeline.canvas();
         let size = (canvas.width, canvas.height);
-        let mut painter = Painter::new(headless_gpu().unwrap(), size);
+        let mut painter = Painter::new(headless_gpu().unwrap(), size, folder.path());
         let mut exported = VideoReader::open(&request.output).unwrap();
         for index in 0..canvas.frame_rate.nearest_frame(ms(2700)) {
             let time = canvas.frame_rate.time_of_frame(index);

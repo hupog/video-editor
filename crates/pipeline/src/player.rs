@@ -6,6 +6,7 @@ use domain::{
     TimeCode, Timeline,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -49,11 +50,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Default for Player {
     fn default() -> Self {
+        Self::new(PathBuf::default())
+    }
+}
+
+impl Player {
+    pub fn new(fonts: PathBuf) -> Self {
         let (sender, receiver) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = Arc::clone(&status);
         let mixed = sender.clone();
-        std::thread::spawn(move || Engine::new(shared, mixed).run(&receiver));
+        std::thread::spawn(move || Engine::new(shared, mixed, fonts).run(&receiver));
         Self {
             commands: Mutex::new(sender),
             status,
@@ -140,6 +147,7 @@ struct Engine {
     status: Arc<Mutex<Status>>,
     output: AudioOutput,
     gpu: Option<GpuHandle>,
+    fonts: PathBuf,
     painter: Option<Painter>,
     scene: Option<(Arc<Timeline>, Arc<Assets>)>,
     mixing: (Sender<Request>, u64),
@@ -186,13 +194,14 @@ fn mix_requests(requests: &Receiver<Request>, results: &Sender<Command>) {
 }
 
 impl Engine {
-    fn new(status: Arc<Mutex<Status>>, results: Sender<Command>) -> Self {
+    fn new(status: Arc<Mutex<Status>>, results: Sender<Command>, fonts: PathBuf) -> Self {
         let (requests, received) = channel();
         std::thread::spawn(move || mix_requests(&received, &results));
         Self {
             status,
             output: AudioOutput::open(),
             gpu: None,
+            fonts,
             painter: None,
             scene: None,
             mixing: (requests, 0),
@@ -309,7 +318,7 @@ impl Engine {
         };
         let painter = self
             .painter
-            .get_or_insert_with(|| Painter::new(gpu.clone(), size));
+            .get_or_insert_with(|| Painter::new(gpu.clone(), size, &self.fonts));
         let started = Instant::now();
         if let Err(error) = painter.compose(&timeline, &assets, frame) {
             tracing::warn!(%error, "a frame could not be drawn");

@@ -1,4 +1,5 @@
 mod animated;
+mod brand;
 mod cube;
 mod edit;
 mod examples;
@@ -19,6 +20,9 @@ mod toolbox;
 mod web;
 
 pub use animated::{Animated, Easing, Keyframe};
+pub use brand::{
+    BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandPart, BrandTemplate, Corner,
+};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use examples::{Example, closest, resembling};
@@ -34,10 +38,10 @@ pub use media::{
 };
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, LightCopies, MediaAnalyzer,
-    MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState, ProjectRepository,
-    SettingsRepository, SoundMatcher, StorageError, Thumbnail, ToolCall, ToolResult, ToolSpec,
-    Usage, VideoExporter,
+    Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, FontReader, LightCopies,
+    MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState,
+    ProjectRepository, SettingsRepository, SoundMatcher, StorageError, Thumbnail, ToolCall,
+    ToolResult, ToolSpec, Usage, VideoExporter,
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,

@@ -1,4 +1,5 @@
 use crate::animated::Animated;
+use crate::brand::{BrandFile, BrandFileKind, BrandPart};
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
@@ -349,6 +350,8 @@ pub struct Clip {
     pub sound: Sound,
     #[serde(default)]
     pub transition_in: Option<Transition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<BrandPart>,
 }
 
 impl Clip {
@@ -366,6 +369,7 @@ impl Clip {
             mask: None,
             sound: Sound::default(),
             transition_in: None,
+            brand: None,
         }
     }
 
@@ -602,13 +606,15 @@ pub enum Violation {
     NestedTooLarge,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct TextStyle {
     pub fill: [u8; 3],
     pub accent: [u8; 3],
     pub size: f32,
     pub caption_height: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font: Option<BrandFile>,
 }
 
 impl Default for TextStyle {
@@ -618,13 +624,17 @@ impl Default for TextStyle {
             accent: [255, 213, 46],
             size: 1.0,
             caption_height: 0.74,
+            font: None,
         }
     }
 }
 
 impl TextStyle {
-    fn is_valid(&self) -> bool {
-        (0.4..=2.5).contains(&self.size) && (0.05..=0.95).contains(&self.caption_height)
+    pub(crate) fn is_valid(&self) -> bool {
+        let has_font = |font: &BrandFile| font.is_valid(BrandFileKind::Font);
+        (0.4..=2.5).contains(&self.size)
+            && (0.05..=0.95).contains(&self.caption_height)
+            && self.font.as_ref().is_none_or(has_font)
     }
 }
 
@@ -638,6 +648,8 @@ pub struct Timeline {
     pub(crate) text_style: TextStyle,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) nested: Vec<Sequence>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unbranded: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -651,6 +663,8 @@ struct RawTimeline {
     text_style: TextStyle,
     #[serde(default)]
     nested: Vec<Sequence>,
+    #[serde(default)]
+    unbranded: bool,
 }
 
 impl TryFrom<RawTimeline> for Timeline {
@@ -664,6 +678,7 @@ impl TryFrom<RawTimeline> for Timeline {
             markers: raw.markers,
             text_style: raw.text_style,
             nested: raw.nested,
+            unbranded: raw.unbranded,
         };
         timeline.normalize();
         timeline.validate_structure()?;
@@ -680,6 +695,7 @@ impl Timeline {
             markers: Vec::new(),
             text_style: TextStyle::default(),
             nested: Vec::new(),
+            unbranded: false,
         };
         timeline.validate_structure()?;
         Ok(timeline)
@@ -699,6 +715,10 @@ impl Timeline {
 
     pub const fn text_style(&self) -> &TextStyle {
         &self.text_style
+    }
+
+    pub const fn is_branded(&self) -> bool {
+        !self.unbranded
     }
 
     #[must_use]

@@ -12,8 +12,10 @@ use domain::{PlaybackEngine, StorageError};
 use machine::LocalMachine;
 use media_io::Probe;
 use pipeline::{
-    GpuExporter, LocalAnalyzer, LocalDictation, LocalFaces, LocalSounds, Player, Preview,
+    GpuExporter, KitFontReader, LocalAnalyzer, LocalDictation, LocalFaces, LocalSounds, Player,
+    Preview,
 };
+use std::path::PathBuf;
 use std::sync::Arc;
 use storage::{DataFolder, SqliteRepository};
 use thiserror::Error;
@@ -35,9 +37,13 @@ pub fn start(config: &Config) -> Result<Core, StartError> {
 }
 
 pub fn start_with_player(config: &Config) -> Result<(Core, Arc<dyn VideoSurface>), StartError> {
-    let player = Arc::new(Player::default());
+    let player = Arc::new(Player::new(brand_folder(config)));
     let core = build(config, Some(player.clone()))?;
     Ok((core, player))
+}
+
+fn brand_folder(config: &Config) -> PathBuf {
+    config.data_dir.join("brand")
 }
 
 fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Core, StartError> {
@@ -53,7 +59,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         probe: Arc::new(Probe),
         analyzer: analyzer.clone(),
         dictation: Arc::new(LocalDictation::new(analyzer)),
-        exporter: Arc::new(GpuExporter),
+        exporter: Arc::new(GpuExporter::new(brand_folder(config))),
         ai: Arc::new(Connections::new(config.ollama_url.clone())),
         preview: Arc::new(Preview),
         faces: Arc::new(LocalFaces::default()),
@@ -63,6 +69,8 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         web: Arc::new(Library::new(WEB_AGENT)),
         web_folder: files.web_folder(),
         files,
+        fonts: Arc::new(KitFontReader),
+        brand_folder: brand_folder(config),
         light_copies_limit: config.light_copies_limit,
         machine: Arc::new(LocalMachine {
             data_dir: config.data_dir.clone(),

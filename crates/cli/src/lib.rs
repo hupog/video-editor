@@ -1,3 +1,4 @@
+mod brand;
 mod examples;
 mod messages;
 mod options;
@@ -5,14 +6,15 @@ mod rhythm;
 mod support;
 mod web;
 
+pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
-    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
-    EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
-    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    RhythmService, ServiceError, SettingsService, SupportService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService, ToolboxService, TrackDto, VoiceService,
-    WebMediaService,
+    AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
+    BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
+    ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
+    MediaLibraryService, ProjectService, RhythmService, ServiceError, SettingsService,
+    SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+    ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
@@ -39,6 +41,7 @@ pub trait Services:
     + ToolboxService
     + RhythmService
     + SupportService
+    + BrandService
 {
 }
 
@@ -57,6 +60,7 @@ impl<T> Services for T where
         + ToolboxService
         + RhythmService
         + SupportService
+        + BrandService
 {
 }
 
@@ -322,6 +326,11 @@ pub enum Command {
         #[command(subcommand)]
         action: RhythmAction,
     },
+    #[command(about = "Gestiona el kit de marca y lo pone o quita en un proyecto")]
+    Brand {
+        #[command(subcommand)]
+        action: BrandAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -427,6 +436,7 @@ pub async fn run<S: Services>(
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Options { action } => options::run(services, action, out).await?,
         Command::Rhythm { action } => rhythm::run(services, action, out).await?,
+        Command::Brand { action } => brand::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,
@@ -508,6 +518,9 @@ async fn export<S: Services>(
     options: ExportDto,
     out: &mut (dyn Write + Send),
 ) -> Result<(), CliError> {
+    if let Some(font) = &services.snapshot(project).await?.missing_font {
+        writeln!(out, "Aviso: falta la letra «{font}» y se usa la del editor")?;
+    }
     let job = services.export(project, options).await?;
     finish(services, job, "Exportación", out).await?;
     web::remind(services, project, out).await
@@ -761,6 +774,9 @@ fn show(timeline: &TimelineDto, out: &mut (dyn Write + Send)) -> Result<(), CliE
         timeline.height,
         clock(timeline.duration_ticks)
     )?;
+    if let Some(font) = &timeline.missing_font {
+        writeln!(out, "Aviso: falta la letra «{font}» y se usa la del editor")?;
+    }
     show_tracks(timeline, &timeline.tracks, out)?;
     for nested in timeline
         .nested

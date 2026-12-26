@@ -215,8 +215,50 @@ fn replaying_the_commands_gives_the_same_timeline() {
 }
 
 #[test]
+fn the_brand_is_used_by_name() {
+    let draft = drafting_on(&base(), AssetId::generate(), None);
+    let mut draft = draft.with_brand(kit()).unwrap();
+    draft
+        .call("set_text_design", &json!({"text_color": "ROJO vivo"}))
+        .unwrap();
+    assert_eq!(draft.timeline.text_style().fill, [200, 10, 10]);
+    let wrong = draft.call("use_brand_template", &json!({"name": "Otra"}));
+    assert!(wrong.unwrap_err().contains("\"Titular\""));
+    draft
+        .call("use_brand_template", &json!({"name": "titular"}))
+        .unwrap();
+    assert_eq!(draft.timeline.text_style().fill, [255; 3]);
+    draft.call("set_brand", &json!({"shown": false})).unwrap();
+    assert_eq!(draft.brand_choice(), Some(false));
+    let plain = drafting_on(&base(), AssetId::generate(), None);
+    assert_eq!(plain.describe_brand(), "");
+    assert_eq!(plain.tools().len() + 2, draft.tools().len());
+}
+
+fn kit() -> BrandKit {
+    BrandKit {
+        colors: vec![domain::BrandColor {
+            name: "Rojo vivo".into(),
+            value: [200, 10, 10],
+        }],
+        logos: vec![domain::BrandFile {
+            name: "Logo".into(),
+            file: "logo.png".into(),
+        }],
+        templates: vec![domain::BrandTemplate {
+            name: "Titular".into(),
+            style: domain::TextStyle::default(),
+            captions: StyleId::new("word"),
+        }],
+        ..BrandKit::default()
+    }
+}
+
+#[test]
 fn tool_schemas_are_closed_objects() {
-    for tool in tools() {
+    let complete = drafting_on(&base(), AssetId::generate(), None);
+    let complete = complete.with_brand(kit()).unwrap();
+    for tool in complete.tools() {
         assert_eq!(tool.input_schema["additionalProperties"], json!(false));
         assert_eq!(tool.input_schema["type"], json!("object"));
     }

@@ -1,5 +1,6 @@
 use crate::SharedServices;
 use crate::assistants::{self, Assistants};
+use crate::brand::{self, Brand};
 use crate::editor::{self, Editor};
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices};
@@ -37,6 +38,7 @@ enum Message {
     ProfileLoaded(Result<Option<EditorialProfileDto>>),
     Assistants(assistants::Message),
     Examples(examples::Message),
+    Brand(brand::Message),
     TabChosen(Tab),
     AssistantsClosed,
     Profile(profile::Message),
@@ -64,6 +66,7 @@ enum Tab {
     Assistants,
     Shortcuts,
     Setup,
+    Brand,
 }
 
 struct App {
@@ -81,6 +84,7 @@ struct App {
     assistants: Assistants,
     examples: Examples,
     support: Support,
+    brand: Brand,
     tab: Tab,
     choosing_ai: bool,
     notice: Option<String>,
@@ -165,6 +169,7 @@ impl App {
             assistants: Assistants::default(),
             examples: Examples::default(),
             support: Support::new(after_loss),
+            brand: Brand::default(),
             tab: Tab::default(),
             choosing_ai: false,
             notice: None,
@@ -181,6 +186,7 @@ impl App {
             app.load_learned(),
             app.load_assistants(),
             Support::load(&app.services).map(Message::Support),
+            app.load_brand(),
             news,
         ]);
         (app, task)
@@ -247,6 +253,10 @@ impl App {
         Examples::load(&self.services).map(Message::Examples)
     }
 
+    fn load_brand(&self) -> Task<Message> {
+        Brand::load(&self.services).map(Message::Brand)
+    }
+
     fn leave(&mut self) -> Task<Message> {
         self.services.pause();
         self.remember_panels();
@@ -261,6 +271,7 @@ impl App {
             self.load_projects(),
             self.load_assistants(),
             self.load_examples(),
+            self.load_brand(),
         ])
     }
 
@@ -289,18 +300,14 @@ impl App {
                 return Task::batch([self.load_learned(), self.load_examples(), space]);
             }
             Message::Setup(message) => return self.form.update(message).map(Message::Setup),
-            Message::Assistants(message) => {
-                if matches!(&message, assistants::Message::Loaded(Ok(chosen)) if chosen.is_off()) {
-                    self.tab = Tab::Assistants;
-                }
-                return self
-                    .assistants
-                    .update(&self.services, message)
-                    .map(Message::Assistants);
-            }
+            Message::Assistants(message) => return self.edit_assistants(message),
             Message::Examples(message) => {
                 let changed = self.examples.update(&self.services, message);
                 return changed.map(Message::Examples);
+            }
+            Message::Brand(message) => {
+                let changed = self.brand.update(&self.services, message);
+                return changed.map(Message::Brand);
             }
             Message::Editor(message) => return self.edit(message),
             Message::Dropped(path) => {
@@ -363,6 +370,15 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn edit_assistants(&mut self, message: assistants::Message) -> Task<Message> {
+        if matches!(&message, assistants::Message::Loaded(Ok(chosen)) if chosen.is_off()) {
+            self.tab = Tab::Assistants;
+        }
+        self.assistants
+            .update(&self.services, message)
+            .map(Message::Assistants)
     }
 
     fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
@@ -519,14 +535,18 @@ impl App {
             ),
             tab(self.language.pick("Atajos", "Shortcuts"), Tab::Shortcuts),
             tab(self.language.pick("Ajustes", "Settings"), Tab::Setup),
+            tab(self.language.pick("Marca", "Brand"), Tab::Brand),
         ]
-        .spacing(6);
+        .spacing(6)
+        .wrap()
+        .vertical_spacing(6);
         let content = match self.tab {
             Tab::Profile => self.profile.view(self.language).map(Message::Profile),
             Tab::Examples => self.examples.page(self.language).map(Message::Examples),
             Tab::Assistants => self.assistants.view(self.language).map(Message::Assistants),
             Tab::Shortcuts => self.shortcuts.view(self.language).map(Message::Shortcuts),
             Tab::Setup => self.setup_page(),
+            Tab::Brand => self.brand.page(self.language).map(Message::Brand),
         };
         container(column![choices(tabs), content].spacing(16))
             .padding(16)

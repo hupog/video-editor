@@ -130,6 +130,20 @@ Límites: solo se miden los primeros 30 minutos; una canción sin percusión cla
 **Qué esperar:** el modelo de voz muchas veces no escribe las muletillas, y lo que no escribe no se puede encontrar. Los silencios sí se miden en el sonido y no dependen de él. Escucha el resultado antes de publicar: el final de una palabra pegada a una muletilla puede quedar recortado. Si otro clip de encima no deja cerrar el hueco, ese trozo no se quita ni se cuenta.
 
 Por línea de comandos: `rhythm beats <proyecto>`, `rhythm cut <proyecto> [clips]` y `rhythm pauses <proyecto> [clips] [--only-fillers | --only-silences] [--apply]`. Sin clips, trabajan con todo el montaje.
+## Kit de marca
+Un kit guarda los colores, las letras, los logos, la entrada, el cierre y las plantillas de texto de una marca. El editor no trae ninguno: se crea en la pantalla inicial, pestaña **Marca**. La primera plantilla y el primer logo son los principales; **Hacer principal** los cambia.
+
+- **Se aplica solo** a los proyectos nuevos y a los borradores de la IA: textos, logo en su esquina con márgenes para que no lo tapen los botones de las redes, entrada y cierre. Un proyecto nuevo se abre con el cabezal justo después de la entrada, listo para insertar tus vídeos. La duración que pides a la IA incluye la entrada y el cierre.
+- **Son clips normales:** se mueven, se recortan y se borran. El logo se alarga y se acorta con el vídeo mientras lo cubra entero; si lo recortas a mano, se queda como lo dejes.
+- **En cada vídeo**, en el panel de la IA (sin ningún clip elegido), **Aplicar mi marca** pone la marca del kit actual y **Quitar** la retira. Cada botón se deshace en un paso. Tus clips no se tocan, aunque usen los mismos archivos que el kit.
+- **Colores, letra y plantillas** salen en el inspector de cualquier texto. La IA los conoce por su nombre: «pon los títulos en Rojo vivo», «usa la plantilla Titular», «quita la marca».
+- **Letras:** archivos `.ttf` y `.otf` propios. La vista previa y la exportación usan el mismo archivo, aunque el equipo tenga instalada otra letra con el mismo nombre. Si falta, se usa la del editor y sale un aviso. Comprobar que la licencia permite usarla y compartirla es responsabilidad tuya.
+
+**Exportar kit** lo guarda todo en un archivo `.vebrand`, e **Importar kit** lo carga en otro equipo y cambia el kit que hubiera. Límites: 20 MB por letra o logo (PNG, JPG o WebP), 500 MB y dos minutos por vídeo, 24 elementos de cada tipo y 1 GB en total. Un archivo dañado o manipulado se rechaza entero y tu kit no cambia.
+
+Los archivos se guardan en `brand`, dentro de la carpeta de los proyectos. **No borres esa carpeta:** al cambiar o vaciar el kit, los vídeos ya hechos siguen usando sus archivos.
+
+Por línea de comandos: `brand show`, `brand import <kit>`, `brand export <kit>`, `brand apply <proyecto>`, `brand remove <proyecto>`.
 
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).
@@ -206,6 +220,6 @@ El título, el autor, la licencia y la página de origen se guardan con el archi
 Por línea de comandos: `web-search video olas`, `web-add <proyecto> 2 video olas`, `credits <proyecto>`. Con `--source openverse` se cambia de fuente.
 
 ## Red
-Con la IA local no sale nada del equipo. Con una IA en la nube salen solo textos y números: la petición, el perfil, los nombres de los archivos del proyecto, lo que se dice en ellos, el montaje actual y, de cada vídeo de ejemplo usado, sus medidas, la petición con la que se hizo y sus frases de inicio y final. Nunca imágenes, vídeos ni sonido. La aplicación enseña el texto exacto antes del primer envío; `preview` lo enseña siempre.
+Con la IA local no sale nada del equipo. Con una IA en la nube salen solo textos y números: la petición, el perfil, los nombres de los archivos del proyecto, lo que se dice en ellos, el montaje actual, los nombres y colores del kit de marca y, de cada vídeo de ejemplo usado, sus medidas, la petición con la que se hizo y sus frases de inicio y final. Nunca imágenes, vídeos ni sonido. La aplicación enseña el texto exacto antes del primer envío; `preview` lo enseña siempre.
 
 Al abrir, la aplicación pregunta a GitHub si hay una versión nueva; se desactiva en **Ajustes**. Al pulsar **Buscar** en «Buscar en internet», el texto escrito se envía a la fuente elegida (`commons.wikimedia.org` o `api.openverse.org`) y se piden las miniaturas a `*.wikimedia.org` o `api.openverse.org`. Al pulsar **Añadir**, el archivo se descarga de la web que lo guarda, por ejemplo Flickr o Freesound. Si no se busca, no se contacta con ninguna.

@@ -1,3 +1,4 @@
+use crate::brand::BrandKit;
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
@@ -8,7 +9,7 @@ use crate::project::{
     Project, StoredProject, VoiceScript,
 };
 use crate::time::TimeCode;
-use crate::timeline::{TextStyle, Timeline};
+use crate::timeline::Timeline;
 use crate::toolbox::{ToolDefaults, ToolView};
 use crate::web::Credit;
 use async_trait::async_trait;
@@ -53,8 +54,8 @@ pub trait SettingsRepository: Send + Sync {
     fn save_ai_choices(&self, choices: &AiChoices) -> Result<(), StorageError>;
     fn preferences(&self) -> Result<Vec<Preference>, StorageError>;
     fn save_preferences(&self, preferences: &[Preference]) -> Result<(), StorageError>;
-    fn brand(&self) -> Result<Option<TextStyle>, StorageError>;
-    fn save_brand(&self, brand: &TextStyle) -> Result<(), StorageError>;
+    fn brand(&self) -> Result<Option<BrandKit>, StorageError>;
+    fn save_brand(&self, brand: &BrandKit) -> Result<(), StorageError>;
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>, StorageError>;
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>, StorageError>;
@@ -120,6 +121,10 @@ pub enum MediaError {
 
 pub trait MediaProbe: Send + Sync {
     fn probe(&self, path: &Path) -> Result<MediaInfo, MediaError>;
+}
+
+pub trait FontReader: Send + Sync {
+    fn font_name(&self, data: &[u8]) -> Option<String>;
 }
 
 pub trait MediaAnalyzer: Send + Sync {
