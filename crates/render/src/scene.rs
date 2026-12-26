@@ -1,6 +1,8 @@
+use crate::effects::ActiveEffect;
 use domain::{
-    Animated, AssetId, Clip, ClipId, ColorAdjust, Content, Fit, Lut, Mask, MaskShape, SequenceId,
-    StyleId, TimeCode, Timeline, Title, Track, TrackKind, Transform, TransitionKind, Word,
+    Animated, AssetId, BlendMode, Clip, ClipId, ColorAdjust, Content, EffectKind, Fit, Lut, Mask,
+    MaskShape, SequenceId, StyleId, TimeCode, Timeline, Title, Track, TrackKind, Transform,
+    TransitionKind, Word,
 };
 use std::collections::HashSet;
 
@@ -19,6 +21,15 @@ pub enum LayerSource<'a> {
         elapsed: TimeCode,
     },
     Nested(Vec<Layer<'a>>),
+    Swap(Box<Swap<'a>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap<'a> {
+    pub kind: TransitionKind,
+    pub progress: f32,
+    pub before: Option<Layer<'a>>,
+    pub after: Option<Layer<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +70,8 @@ pub struct Layer<'a> {
     pub color: ColorAdjust,
     pub lut: Option<&'a Lut>,
     pub mask: Option<MaskArea>,
+    pub effects: Vec<ActiveEffect>,
+    pub blend: BlendMode,
 }
 
 impl Layer<'_> {
@@ -75,12 +88,19 @@ impl Layer<'_> {
             && self.color == ColorAdjust::default()
             && self.lut.is_none()
             && self.mask.is_none()
+            && self.effects.is_empty()
+            && self.blend == BlendMode::Normal
     }
 
     pub fn with_nested(&self) -> Vec<&Self> {
         let mut found = vec![self];
-        if let LayerSource::Nested(inner) = &self.source {
-            found.extend(inner.iter().flat_map(Self::with_nested));
+        match &self.source {
+            LayerSource::Nested(inner) => found.extend(inner.iter().flat_map(Self::with_nested)),
+            LayerSource::Swap(swap) => {
+                let sides = swap.before.iter().chain(&swap.after);
+                found.extend(sides.flat_map(Self::with_nested));
+            }
+            _ => {}
         }
         found
     }
@@ -205,21 +225,25 @@ impl<'a> Scope<'a> {
             .iter()
             .find(|other| other.end() == clip.start && !other.disabled)
             .map(|other| self.layer(other, time));
-        let (before, after) = match transition.kind {
-            TransitionKind::Dissolve => ((0.0, 1.0), (0.0, progress)),
-            TransitionKind::FadeThroughBlack => (
-                (0.0, (1.0 - progress * 2.0).max(0.0)),
-                (0.0, (progress * 2.0 - 1.0).max(0.0)),
-            ),
-            TransitionKind::SlideLeft => ((-progress, 1.0), (1.0 - progress, 1.0)),
+        let progress = transition.easing.ease(progress).clamp(0.0, 1.0);
+        let is_adjustment = |layer: &Option<Layer<'_>>| {
+            let source = layer.as_ref().map(|layer| &layer.source);
+            source == Some(&LayerSource::Adjustment)
         };
-        for (candidate, (shift, opacity)) in [(outgoing, before), (incoming, after)] {
-            if let Some(mut layer) = candidate {
-                layer.x += shift;
-                layer.opacity *= opacity;
-                layers.push(layer);
-            }
+        if is_adjustment(&outgoing) || is_adjustment(&incoming) {
+            layers.extend(outgoing);
+            layers.extend(incoming.map(|layer| Layer {
+                opacity: layer.opacity * progress,
+                ..layer
+            }));
+            return;
         }
+        layers.extend(swapped(
+            self.key(clip),
+            transition.kind,
+            progress,
+            (outgoing, incoming),
+        ));
     }
 
     fn layer(&self, clip: &'a Clip, time: TimeCode) -> Layer<'a> {
@@ -260,10 +284,16 @@ impl<'a> Scope<'a> {
             },
         };
         let transform = &clip.transform;
+        let shown = || clip.effects.iter().filter(|effect| effect.enabled);
+        let is_whole = shown().any(|effect| effect.kind == EffectKind::BackgroundFill);
         Layer {
             clip: self.key(clip),
             source,
-            fit: transform.fit,
+            fit: if is_whole {
+                Fit::Contain
+            } else {
+                transform.fit
+            },
             x: transform.x.sample(elapsed),
             y: transform.y.sample(elapsed),
             scale: transform.scale.sample(elapsed),
@@ -272,8 +302,54 @@ impl<'a> Scope<'a> {
             color: clip.color,
             lut: clip.lut.as_ref(),
             mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
+            effects: shown()
+                .map(|effect| ActiveEffect::at(effect, elapsed))
+                .collect(),
+            blend: clip.blend,
         }
     }
+}
+
+fn swapped<'a>(
+    clip: ClipId,
+    kind: TransitionKind,
+    progress: f32,
+    (before, after): (Option<Layer<'a>>, Option<Layer<'a>>),
+) -> Option<Layer<'a>> {
+    let blend_of = |side: &Option<Layer<'_>>| side.as_ref().map(|layer| layer.blend);
+    let (old, new) = (blend_of(&before), blend_of(&after));
+    let blend = if progress < 0.5 {
+        old.or(new)
+    } else {
+        new.or(old)
+    };
+    let alone = |side: Option<Layer<'a>>| {
+        side.filter(|layer| layer.opacity > 0.0).map(|layer| Layer {
+            blend: BlendMode::Normal,
+            ..layer
+        })
+    };
+    let swap = Swap {
+        kind,
+        progress,
+        before: alone(before),
+        after: alone(after),
+    };
+    Some(Layer {
+        clip: clip.within(clip),
+        source: LayerSource::Swap(Box::new(swap)),
+        fit: Fit::Contain,
+        x: 0.0,
+        y: 0.0,
+        scale: 1.0,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        color: ColorAdjust::default(),
+        lut: None,
+        mask: None,
+        effects: Vec::new(),
+        blend: blend?,
+    })
 }
 
 #[cfg(test)]
@@ -303,10 +379,7 @@ mod tests {
             )
         };
         let mut second = clip(1000, 5000);
-        second.transition_in = Some(Transition {
-            kind,
-            duration: ms(400),
-        });
+        second.transition_in = Some(Transition::new(kind, ms(400)));
         let catalog = AssetCatalog::from([(
             asset,
             AssetFacts {
@@ -334,36 +407,62 @@ mod tests {
         .unwrap()
     }
 
-    fn shown(timeline: &Timeline, time: i64) -> Vec<(i64, f32, f32)> {
-        layers_at(timeline, ms(time))
-            .iter()
-            .map(|layer| {
-                let LayerSource::Media { time, .. } = layer.source else {
-                    panic!("only media was added");
-                };
-                (time.as_millis(), layer.x, layer.opacity)
-            })
-            .collect()
+    fn moment(layer: Option<&Layer<'_>>) -> Option<i64> {
+        layer.map(|layer| {
+            let LayerSource::Media { time, .. } = layer.source else {
+                panic!("only media was added");
+            };
+            time.as_millis()
+        })
     }
 
     #[test]
-    fn a_dissolve_keeps_the_previous_clip_running_below() {
+    fn a_transition_keeps_the_previous_clip_running_until_it_ends() {
         let timeline = two_clips(TransitionKind::Dissolve);
-        assert_eq!(shown(&timeline, 900), [(900, 0.0, 1.0)]);
-        assert_eq!(
-            shown(&timeline, 1100),
-            [(1100, 0.0, 1.0), (5100, 0.0, 0.25)]
-        );
-        assert_eq!(shown(&timeline, 1400), [(5400, 0.0, 1.0)]);
-        assert_eq!(shown(&timeline, 2000), []);
+        let single = |time| {
+            let layers = layers_at(&timeline, ms(time));
+            assert_eq!(layers.len(), 1);
+            moment(layers.first())
+        };
+        assert_eq!(single(900), Some(900));
+        assert_eq!(single(1400), Some(5400));
+        assert!(layers_at(&timeline, ms(2000)).is_empty());
+        let layers = layers_at(&timeline, ms(1100));
+        let [
+            Layer {
+                source: LayerSource::Swap(swap),
+                ..
+            },
+        ] = &layers[..]
+        else {
+            panic!("expected one transition, got {layers:?}");
+        };
+        assert_eq!(moment(swap.before.as_ref()), Some(1100));
+        assert_eq!(moment(swap.after.as_ref()), Some(5100));
+        assert!((swap.progress - 0.25).abs() < 1e-4);
+        assert_eq!(layers[0].with_nested().len(), 3);
     }
 
     #[test]
-    fn fades_and_slides_change_opacity_and_position() {
-        let fade = two_clips(TransitionKind::FadeThroughBlack);
-        assert_eq!(shown(&fade, 1100), [(1100, 0.0, 0.5)]);
-        assert_eq!(shown(&fade, 1300), [(5300, 0.0, 0.5)]);
-        let slide = two_clips(TransitionKind::SlideLeft);
-        assert_eq!(shown(&slide, 1100), [(1100, -0.25, 1.0), (5100, 0.75, 1.0)]);
+    fn a_filled_background_shows_the_whole_picture_while_it_is_on() {
+        let mut clip = two_clips(TransitionKind::Iris).tracks()[0].clips[0].clone();
+        let fill = domain::Effect::new(EffectKind::BackgroundFill);
+        for (enabled, fit) in [(true, Fit::Contain), (false, Fit::Cover)] {
+            clip.effects = vec![domain::Effect {
+                enabled,
+                ..fill.clone()
+            }];
+            let timeline = two_clips(TransitionKind::Iris);
+            let scope = Scope {
+                timeline: &timeline,
+                tracks: timeline.tracks(),
+                holder: None,
+            };
+            let layer = scope.layer(&clip, ms(0));
+            assert_eq!(
+                (layer.fit, layer.effects.len()),
+                (fit, usize::from(enabled))
+            );
+        }
     }
 }

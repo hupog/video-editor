@@ -105,10 +105,7 @@ fn montage() -> Montage {
         },
         EditCommand::SetTransition {
             clip: pictures[2].id,
-            transition: Some(Transition {
-                kind: TransitionKind::Dissolve,
-                duration: ms(400),
-            }),
+            transition: Some(Transition::new(TransitionKind::Dissolve, ms(400))),
         },
     ];
     let timeline = Arc::new(edited(&request, &request.timeline, &commands));
@@ -230,10 +227,7 @@ fn a_dissolve_between_two_halves_shows_two_moments_of_the_same_sequence() {
     let commands = [
         EditCommand::SetTransition {
             clip: right,
-            transition: Some(Transition {
-                kind: TransitionKind::Dissolve,
-                duration: ms(400),
-            }),
+            transition: Some(Transition::new(TransitionKind::Dissolve, ms(400))),
         },
         EditCommand::SetTransform {
             clip: right,
