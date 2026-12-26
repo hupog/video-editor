@@ -374,3 +374,26 @@ fn a_nested_clip_is_left_with_the_keyboard_and_escape_keeps_it_open() {
     person.press(SPACE);
     assert_eq!(person.clips(), 1);
 }
+
+#[test]
+fn the_options_of_a_project_are_chosen_and_restored_with_the_keyboard() {
+    use contracts::{PickedByDto, StartSetDto, ToolViewDto};
+    let mut person = Person::new();
+    let view = || ToolViewDto::of(StartSetDto::Basic, PickedByDto::Start);
+    person.services.studio.tools.lock().unwrap().view = view();
+    person.tab_to("Demo");
+    person.press(ENTER);
+    assert!(!person.look().shows("+ Pista audio"));
+    person.tab_to("Más opciones…");
+    person.press(ENTER);
+    assert!(person.look().shows("Opciones de partida: Básico."));
+    person.tab_to("Todo");
+    person.press(ENTER);
+    let saved = |person: &Person| person.services.studio.tools.lock().unwrap().view.clone();
+    assert_eq!(saved(&person).start, StartSetDto::All);
+    person.tab_to("Restaurar");
+    person.press(ENTER);
+    assert_eq!(saved(&person), view());
+    person.press(ESCAPE);
+    assert!(!person.look().shows("Opciones de edición"));
+}

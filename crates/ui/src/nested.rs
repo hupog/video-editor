@@ -115,6 +115,7 @@ pub(crate) mod tests {
     use crate::keys::Keys;
     use crate::menu::{Choice, Context, Menu};
     use crate::timeline::Spot;
+    use crate::toolbox::Visible;
     use contracts::{
         ColorDto, LookDto, NestedDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TrackDto,
         TrackType, VolumeDto,
@@ -231,6 +232,7 @@ pub(crate) mod tests {
             selection: &selection,
             can_paste: false,
             keys: &Keys::default(),
+            visible: &Visible::default(),
             language: Language::Spanish,
         };
         let spot = Spot::Clip {

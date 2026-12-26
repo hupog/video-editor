@@ -16,6 +16,7 @@ use crate::texts::Language;
 use crate::timeline::{
     Gesture, HEADER, Scene, Spot, Switch, Tool, clock, content_height, row_height, seconds,
 };
+use crate::toolbox::{self, Room, Toolbox};
 use crate::voice::{self, Voice};
 use crate::web;
 use contracts::{
@@ -28,7 +29,7 @@ use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
 use iced::widget::pane_grid::{self, ResizeEvent};
 use iced::widget::{
-    Column, Space, column, container, mouse_area, progress_bar, responsive, row, scrollable,
+    Column, Row, Space, column, container, mouse_area, progress_bar, responsive, row, scrollable,
     shader, stack, text, text_input,
 };
 use iced::{Center, Element, Fill, Point, Rectangle, Size, Task};
@@ -120,6 +121,7 @@ pub(crate) enum Message {
     Voice(voice::Message),
     MenuAsked(Rectangle),
     Examples(examples::Message),
+    Tools(toolbox::Message),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,6 +256,7 @@ pub(crate) struct Editor {
     duty: Option<&'static str>,
     voice: Voice,
     examples: Examples,
+    toolbox: Toolbox,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -384,13 +387,15 @@ impl Editor {
             duty: None,
             voice: Voice::default(),
             examples: Examples::default(),
+            toolbox: Toolbox::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let voice = Voice::load(&editor.services, id).map(Message::Voice);
         let examples = Examples::load(&editor.services).map(Message::Examples);
-        let task = Task::batch([load, editor.load_assets(), voice, examples]);
+        let tools = editor.load_tools();
+        let task = Task::batch([load, editor.load_assets(), voice, examples, tools]);
         (editor, task)
     }
 
@@ -555,8 +560,42 @@ impl Editor {
         end.map_or_else(Task::none, |at| self.copy(Afterwards::Duplicate { at }))
     }
 
+    fn load_tools(&self) -> Task<Message> {
+        Toolbox::load(&self.services, self.project.id).map(Message::Tools)
+    }
+
+    fn tools_changed(&mut self, message: toolbox::Message, language: Language) -> Task<Message> {
+        match &message {
+            toolbox::Message::Loaded(Err(error)) | toolbox::Message::Saved(Err(error)) => {
+                self.fail(error, language);
+            }
+            toolbox::Message::Loaded(Ok((view, _))) => {
+                if let Some(picked) = self.toolbox.picked_for_the_user(view.clone()) {
+                    self.replies.push(picked.explained(language.into()));
+                }
+            }
+            _ => {}
+        }
+        let project = self.project.id;
+        let task = self.toolbox.update(message, &self.services, project);
+        if let Some(inspected) = &mut self.inspected {
+            inspected.show_only(self.toolbox.visible_on(inspected.clip));
+        }
+        task.map(Message::Tools)
+    }
+
+    fn spot(&self) -> Spot {
+        let at = self.playhead;
+        let clip = self.inspected.as_ref().map(|inspected| inspected.clip);
+        clip.map_or(Spot::Ruler { marker: None, at }, |clip| Spot::Clip {
+            clip,
+            at,
+        })
+    }
+
     fn chosen(&mut self, choice: Choice, language: Language) -> Task<Message> {
         self.menu = None;
+        self.toolbox.close();
         match choice {
             Choice::Edit(commands) => self.apply(commands),
             Choice::Copy => self.copy(Afterwards::Nothing),
@@ -566,6 +605,8 @@ impl Editor {
             Choice::Title(at) => self.add_title(at, language),
             Choice::Toggle(track, switch) => self.toggle(track, switch),
             Choice::Open(clip) => self.open_nested(clip),
+            Choice::Do(shortcut) => self.shortcut(shortcut),
+            Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::SelectFrom(at) => {
                 self.selection = self
                     .clips()
@@ -728,7 +769,10 @@ impl Editor {
             .map(|(track, clip)| Inspected::new(track.kind, clip, &timeline))
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
-            Ok([only]) => Some(only),
+            Ok([only]) => {
+                let visible = self.toolbox.visible_on(only.clip);
+                Some(only.showing(visible))
+            }
             Err(_) => None,
         };
     }
@@ -954,6 +998,7 @@ impl Editor {
             Message::NoticeClosed => self.notice = None,
             Message::Web(event) => return self.web_event(event, language),
             Message::Voice(message) => return self.voice_changed(message, language),
+            Message::Tools(message) => return self.tools_changed(message, language),
             other => return self.work(other, language),
         }
         Task::none()
@@ -1307,8 +1352,11 @@ impl Editor {
                     Message::OutboundReady,
                 );
             }
-            Message::JobStarted(Err(error))
-            | Message::PreviewStarted(Err(error))
+            Message::JobStarted(Err(error)) => {
+                self.fail(&error, language);
+                return self.load_tools();
+            }
+            Message::PreviewStarted(Err(error))
             | Message::OutboundReady(Err(error))
             | Message::ConsentSaved(Err(error)) => self.fail(&error, language),
             Message::JobChanged(status) => return self.job_changed(status, language),
@@ -1418,7 +1466,7 @@ impl Editor {
             JobOutcome::AssetAnalyzed { .. } => self.load_assets(),
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);
-                self.reload()
+                Task::batch([self.reload(), self.load_tools()])
             }
             JobOutcome::ScriptWritten { voice } => {
                 self.voice.show(&voice);
@@ -1683,6 +1731,7 @@ impl Editor {
                 self.zoom_to((self.size.width - HEADER - 60.0) / length, 0.0);
             }
             Shortcut::Dismiss if self.menu.is_some() => self.menu = None,
+            Shortcut::Dismiss if self.toolbox.spot().is_some() => self.toolbox.close(),
             Shortcut::Dismiss if self.exporting.is_some() => self.exporting = None,
             Shortcut::Dismiss if self.outbound.is_some() => self.outbound = None,
             Shortcut::Dismiss => {
@@ -1847,19 +1896,27 @@ impl Editor {
             );
         }
         let page = page.push(panels).into();
-        match (self.menu, &self.timeline) {
-            (Some(menu), Some(timeline)) => menu.over(
-                page,
-                &Context {
-                    timeline,
-                    selection: &self.selection,
-                    can_paste: self.clipboard.is_some(),
-                    keys,
-                    language,
-                },
-                self.size,
-            ),
-            _ => stack![page].into(),
+        let Some(timeline) = &self.timeline else {
+            return stack![page].into();
+        };
+        let context = Context {
+            timeline,
+            selection: &self.selection,
+            can_paste: self.clipboard.is_some(),
+            keys,
+            visible: self.toolbox.visible(),
+            language,
+        };
+        match (self.menu, self.toolbox.spot()) {
+            (Some(menu), _) => menu.over(page, &context, self.size),
+            (None, Some(spot)) => Room {
+                actions: context.actions(spot),
+                clip: self.inspected.as_ref().map(Inspected::kind),
+                language,
+                toolbox: &self.toolbox,
+            }
+            .over(page),
+            (None, None) => stack![page].into(),
         }
     }
 
@@ -2057,12 +2114,16 @@ impl Editor {
         let shown = self.timeline.as_ref().filter(|_| source.is_none());
         let views = FormatDto::ALL.into_iter().fold(views, |views, format| {
             let chosen = shown.map(|timeline| (timeline.width, timeline.height) == format.size());
-            views.push(view(
-                format.name(),
-                chosen == Some(true),
-                (chosen == Some(false))
-                    .then_some(Message::Edit(TimelineCommandDto::SetFormat { format })),
-            ))
+            let is_shown = self.toolbox.shows("timeline.format");
+            views.extend(is_shown.then(|| {
+                view(
+                    format.name(),
+                    chosen == Some(true),
+                    (chosen == Some(false))
+                        .then_some(Message::Edit(TimelineCommandDto::SetFormat { format })),
+                )
+                .into()
+            }))
         });
         let transport = row![
             text(clock(self.position())).size(13).width(80),
@@ -2208,52 +2269,94 @@ impl Editor {
                 .style(style::toggle(active))
                 .on_press(message)
         };
-        let tools = row![
-            toggle(
-                language.pick("Selección (V)", "Select (V)"),
-                self.tool == Tool::Select,
-                Message::ToolChosen(Tool::Select)
+        let blade = self.tool == Tool::Blade;
+        let tools = [
+            (
+                "edit.select-tool",
+                toggle(
+                    language.pick("Selección (V)", "Select (V)"),
+                    self.tool == Tool::Select,
+                    Message::ToolChosen(Tool::Select),
+                )
+                .into(),
             ),
-            toggle(
-                language.pick("Cuchilla (B)", "Blade (B)"),
-                self.tool == Tool::Blade,
-                Message::ToolChosen(Tool::Blade)
+            (
+                "edit.blade",
+                toggle(
+                    language.pick("Cuchilla (B)", "Blade (B)"),
+                    blade,
+                    Message::ToolChosen(Tool::Blade),
+                )
+                .into(),
             ),
-            toggle(
-                language.pick("Imán (S)", "Snap (S)"),
-                self.snapping,
-                Message::SnappingToggled
+            (
+                "edit.snap",
+                toggle(
+                    language.pick("Imán (S)", "Snap (S)"),
+                    self.snapping,
+                    Message::SnappingToggled,
+                )
+                .into(),
             ),
-            action(
-                language.pick("Deshacer", "Undo"),
-                undo.then_some(Message::Shortcut(Shortcut::Undo))
+            (
+                "edit.undo",
+                action(
+                    language.pick("Deshacer", "Undo"),
+                    undo.then_some(Message::Shortcut(Shortcut::Undo)),
+                ),
             ),
-            action(
-                language.pick("Rehacer", "Redo"),
-                redo.then_some(Message::Shortcut(Shortcut::Redo))
+            (
+                "edit.redo",
+                action(
+                    language.pick("Rehacer", "Redo"),
+                    redo.then_some(Message::Shortcut(Shortcut::Redo)),
+                ),
             ),
-            action(language.pick("Título", "Title"), Some(Message::AddTitle)),
-            action(
-                language.pick("Crear subtítulos", "Create captions"),
-                Some(Message::Edit(TimelineCommandDto::CreateCaptions))
+            (
+                "title.add",
+                action(language.pick("Título", "Title"), Some(Message::AddTitle)),
             ),
-            action(
-                language.pick("+ Pista vídeo", "+ Video track"),
-                Some(Message::AddTrack(TrackType::Video))
+            (
+                "title.captions",
+                action(
+                    language.pick("Crear subtítulos", "Create captions"),
+                    Some(Message::Edit(TimelineCommandDto::CreateCaptions)),
+                ),
             ),
-            action(
-                language.pick("+ Pista audio", "+ Audio track"),
-                Some(Message::AddTrack(TrackType::Audio))
+            (
+                "track.add-video",
+                action(
+                    language.pick("+ Pista vídeo", "+ Video track"),
+                    Some(Message::AddTrack(TrackType::Video)),
+                ),
             ),
-            Space::new().width(Fill),
-            slider(0.0..=7.0, (self.zoom.max(1.0)).ln(), |value: f32| {
-                Message::ZoomChosen(value.exp())
+            (
+                "track.add-audio",
+                action(
+                    language.pick("+ Pista audio", "+ Audio track"),
+                    Some(Message::AddTrack(TrackType::Audio)),
+                ),
+            ),
+        ];
+        let shown = tools
+            .into_iter()
+            .filter(|(option, _)| {
+                let is_active = blade && matches!(*option, "edit.blade" | "edit.select-tool");
+                is_active || self.toolbox.shows(option)
             })
-            .step(0.05_f32)
-            .width(160),
-        ]
-        .spacing(6)
-        .align_y(Center);
+            .map(|(_, tool)| tool);
+        let tools = Row::with_children(shown)
+            .push(toolbox::more(self.spot(), language))
+            .push(Space::new().width(Fill))
+            .push(
+                slider(0.0..=7.0, (self.zoom.max(1.0)).ln(), |value: f32| {
+                    Message::ZoomChosen(value.exp())
+                })
+                .step(0.05_f32)
+                .width(160),
+            )
+            .spacing(6)
+            .align_y(Center);
         let body: Element<'_, Message> = match &self.timeline {
             Some(timeline) => responsive(move |room| {
                 let scene = Scene {

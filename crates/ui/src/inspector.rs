@@ -4,12 +4,15 @@ use crate::grading::{self, Tone};
 use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
+use crate::timeline::Spot;
+use crate::toolbox::{self, Visible};
 use contracts::{
-    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
-    TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, KeyDto, KeyframeDto, LookDto,
+    LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto,
+    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle,
+    VolumeDto, is_in_use,
 };
-use iced::widget::{Column, column, row, scrollable, text, text_input};
+use iced::widget::{Column, Row, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
 use std::path::Path;
 use uuid::Uuid;
@@ -64,6 +67,7 @@ pub(crate) struct Inspected {
     text_style: TextStyleDto,
     mixer: Vec<TrackDto>,
     mask: Option<MaskDto>,
+    visible: Visible,
 }
 
 fn seconds(ticks: i64) -> f32 {
@@ -80,6 +84,8 @@ const SWATCHES: [[u8; 3]; 8] = [
     [72, 156, 255],
     [178, 120, 255],
 ];
+
+type Animatable = (&'static str, Property, std::ops::RangeInclusive<f32>, f32);
 
 const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
     Some(match property {
@@ -117,6 +123,7 @@ impl Inspected {
             speed: clip.speed_percent,
             transition: clip.transition,
             mask: clip.mask,
+            visible: Visible::default(),
             mixer: timeline
                 .tracks
                 .iter()
@@ -128,6 +135,28 @@ impl Inspected {
                 })
                 .collect(),
         }
+    }
+
+    pub(crate) const fn kind(&self) -> ClipType {
+        ClipType::of(&self.source, self.track)
+    }
+
+    #[must_use]
+    pub(crate) fn showing(self, visible: Visible) -> Self {
+        Self { visible, ..self }
+    }
+
+    pub(crate) fn show_only(&mut self, visible: Visible) {
+        self.visible = visible;
+    }
+
+    fn has(&self, option: &str) -> bool {
+        let is_used = match option {
+            "title.design" => self.text_style != TextStyleDto::default(),
+            "sound.mixer" => self.mixer.iter().any(|track| track.gain_db.abs() > 0.0),
+            _ => is_in_use(&self.source, option),
+        };
+        is_used || self.visible.shows(option)
     }
 
     fn moment(&self, playhead: i64) -> Option<i64> {
@@ -299,8 +328,7 @@ impl Inspected {
             let base = self.mask.unwrap_or_else(|| MaskDto::new(shape));
             Some(MaskDto { shape, ..base })
         };
-        let mut content = column![
-            heading(language.pick("Máscara", "Mask")),
+        let shapes = || {
             choices(
                 row![
                     choice(language.pick("No", "No"), shape.is_none(), None),
@@ -315,12 +343,16 @@ impl Inspected {
                         with(MaskShapeDto::Ellipse)
                     ),
                 ]
-                .spacing(6)
-            ),
-            (!matches!(self.source.kind, ClipKind::Nested { .. }))
-                .then(|| self.face_mask(language, playhead)),
-        ]
-        .spacing(6);
+                .spacing(6),
+            )
+        };
+        let follows =
+            self.has("effect.mask-face") && !matches!(self.source.kind, ClipKind::Nested { .. });
+        let mut content = Column::new()
+            .push(heading(language.pick("Máscara", "Mask")))
+            .extend(self.has("effect.mask").then(|| shapes().into()))
+            .extend(follows.then(|| self.face_mask(language, playhead)))
+            .spacing(6);
         let Some(mask) = self.mask else {
             return content.into();
         };
@@ -426,13 +458,14 @@ impl Inspected {
         .into()
     }
 
-    fn animated_rows<const N: usize>(
+    fn animated_rows(
         &self,
-        rows: [(&'static str, Property, std::ops::RangeInclusive<f32>, f32); N],
+        rows: impl IntoIterator<Item = Animatable>,
         playhead: i64,
     ) -> (Element<'_, Message>, Option<KeyframeDto>) {
         let mut content = Column::new().spacing(6);
         let mut current = None;
+        let animates = self.has("clip.keyframes");
         for (label, property, range, step) in rows {
             let Some((look, unit)) = animatable(property) else {
                 continue;
@@ -443,24 +476,23 @@ impl Inspected {
             current = current.or(here);
             let value = self.shown(look, playhead) * unit;
             content = content.push(
-                row![
-                    self.diamond(look, here, playhead),
-                    control(label, property, range, value, step)
-                ]
-                .spacing(4)
-                .align_y(Center),
+                Row::new()
+                    .extend(animates.then(|| self.diamond(look, here, playhead)))
+                    .push(control(label, property, range, value, step))
+                    .spacing(4)
+                    .align_y(Center),
             );
         }
         (content.into(), current)
     }
 
-    fn shaping(&self, language: Language) -> Element<'_, Message> {
+    fn wheels(&self, language: Language) -> Element<'_, Message> {
         let wheel = |label, tone| {
             column![grading::wheel(tone, self.color), text(label).size(11)]
                 .spacing(4)
                 .align_x(Center)
         };
-        let mut content = column![
+        column![
             heading(language.pick("Tinte por zonas", "Tint by tone")),
             row![
                 wheel(language.pick("Sombras", "Shadows"), Tone::Shadows),
@@ -468,6 +500,13 @@ impl Inspected {
                 wheel(language.pick("Luces", "Highlights"), Tone::Highlights),
             ]
             .spacing(8),
+        ]
+        .spacing(6)
+        .into()
+    }
+
+    fn curve(&self, language: Language) -> Element<'_, Message> {
+        column![
             heading(language.pick("Curva", "Curve")),
             grading::curve(self.color),
             text(language.pick(
@@ -476,9 +515,13 @@ impl Inspected {
             ))
             .size(11)
             .style(style::muted),
-            heading(language.pick("LUT (.cube)", "LUT (.cube)")),
         ]
-        .spacing(6);
+        .spacing(6)
+        .into()
+    }
+
+    fn lut(&self, language: Language) -> Element<'_, Message> {
+        let mut content = column![heading("LUT (.cube)")].spacing(6);
         let open = button(text(language.pick("Elegir LUT…", "Choose LUT…")).size(12))
             .padding([4, 8])
             .style(style::quiet)
@@ -514,7 +557,7 @@ impl Inspected {
         scopes: Option<&'a Scopes>,
     ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
-        if let Some(value) = &self.text {
+        if let Some(value) = self.text.as_ref().filter(|_| self.has("title.text")) {
             content = content.push(heading(language.pick("Texto", "Text"))).push(
                 text_input("", value)
                     .on_input(Message::TextTyped)
@@ -522,51 +565,85 @@ impl Inspected {
                     .size(14),
             );
         }
-        if let ClipKind::Caption { style, .. } = &self.source.kind {
+        if let ClipKind::Caption { style, .. } = &self.source.kind
+            && self.has("title.caption-style")
+        {
             content = content.push(self.caption_look(language, *style));
         }
-        if self.text.is_some() {
+        if self.text.is_some() && self.has("title.design") {
             content = content.push(self.design(language));
         }
-        let sound = self.is_media && self.track == TrackType::Audio;
         if self.track == TrackType::Video && self.source.kind != ClipKind::Adjustment {
-            content = content.push(self.look(language, playhead));
+            content = content.extend(self.look(language, playhead));
         }
-        if sound {
-            let mixer = heading(language.pick("Mezcla de pistas (dB)", "Track mixer (dB)"));
-            content = content.push(self.sound(language)).push(mixer);
-            for (index, track) in self.mixer.iter().enumerate() {
-                let gain = Property::TrackGain(index);
-                content =
-                    content.push(control(&track.name, gain, -40.0..=12.0, track.gain_db, 0.5));
-            }
+        if self.is_media && self.track == TrackType::Audio {
+            content = content
+                .extend(self.sound(language))
+                .extend(self.track_mixer(language));
         }
-        if self.is_media {
+        if self.is_media && self.has("speed.constant") {
             content = content
                 .push(heading(language.pick("Velocidad", "Speed")))
                 .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
         }
         let is_adjustment = self.source.kind == ClipKind::Adjustment;
         if is_adjustment || self.is_media && self.track == TrackType::Video {
+            content = content.extend(self.graded(language, playhead, scopes));
+        }
+        if self.track == TrackType::Video && self.has("transition.start") {
+            content = content.push(self.transition(language));
+        }
+        let spot = Spot::Clip {
+            clip: self.clip,
+            at: playhead,
+        };
+        content = content.push(toolbox::more(spot, language));
+        scrollable(content).height(Fill).into()
+    }
+
+    fn track_mixer(&self, language: Language) -> Vec<Element<'_, Message>> {
+        if !self.has("sound.mixer") {
+            return Vec::new();
+        }
+        let title = heading(language.pick("Mezcla de pistas (dB)", "Track mixer (dB)"));
+        let tracks = self.mixer.iter().enumerate().map(|(index, track)| {
+            let gain = Property::TrackGain(index);
+            control(&track.name, gain, -40.0..=12.0, track.gain_db, 0.5)
+        });
+        std::iter::once(title).chain(tracks).collect()
+    }
+
+    fn graded<'a>(
+        &'a self,
+        language: Language,
+        playhead: i64,
+        scopes: Option<&'a Scopes>,
+    ) -> Vec<Element<'a, Message>> {
+        let mut content = self.color(language);
+        if scopes.is_some() || self.has("color.scopes") {
             let toggle = button(text(language.pick("Medidores", "Scopes")).size(12))
                 .padding([4, 8])
                 .style(style::toggle(scopes.is_some()))
                 .on_press(Message::ScopesToggled);
-            content = content.push(self.color(language)).push(toggle);
-            if let Some(scopes) = scopes {
-                content = content.push(scopes.view(language));
-            }
-            content = content
-                .push(self.shaping(language))
-                .push(self.masking(language, playhead));
+            content.push(toggle.into());
+            content.extend(scopes.map(|scopes| scopes.view(language)));
         }
-        if self.track == TrackType::Video {
-            content = content.push(self.transition(language));
+        if self.has("color.wheels") {
+            content.push(self.wheels(language));
         }
-        scrollable(content).height(Fill).into()
+        if self.has("color.curve") {
+            content.push(self.curve(language));
+        }
+        if self.has("color.lut") {
+            content.push(self.lut(language));
+        }
+        if self.has("effect.mask") || self.has("effect.mask-face") {
+            content.push(self.masking(language, playhead));
+        }
+        content
     }
 
-    fn look(&self, language: Language, playhead: i64) -> Element<'_, Message> {
+    fn look(&self, language: Language, playhead: i64) -> Option<Element<'_, Message>> {
         let rows = [
             ("X", Property::X, -100.0..=100.0, 0.5),
             ("Y", Property::Y, -100.0..=100.0, 0.5),
@@ -589,9 +666,25 @@ impl Inspected {
                 1.0,
             ),
         ];
+        let rows: Vec<_> = rows
+            .into_iter()
+            .filter(|(_, property, ..)| {
+                self.has(match property {
+                    Property::Scale => "clip.scale",
+                    Property::Rotation => "clip.rotation",
+                    Property::Opacity => "clip.opacity",
+                    _ => "clip.position",
+                })
+            })
+            .collect();
+        let follows =
+            matches!(self.source.kind, ClipKind::Asset { .. }) && self.has("clip.follow-face");
+        if rows.is_empty() && !follows {
+            return None;
+        }
         let (rows, current) = self.animated_rows(rows, playhead);
         let mut content = column![heading(language.pick("Imagen", "Picture")), rows].spacing(6);
-        if matches!(self.source.kind, ClipKind::Asset { .. }) {
+        if follows {
             content = content.push(
                 row![
                     button(text(language.pick("Seguir la cara", "Follow the face")).size(12))
@@ -612,7 +705,7 @@ impl Inspected {
         if self.keyframes_shown(false).next().is_some() {
             content = content.push(self.keyframes(language, playhead, current, false));
         }
-        content.into()
+        Some(content.into())
     }
 
     fn diamond(
@@ -799,120 +892,145 @@ impl Inspected {
         .into()
     }
 
-    fn sound(&self, language: Language) -> Element<'_, Message> {
+    fn sound(&self, language: Language) -> Vec<Element<'_, Message>> {
         let volume = &self.volume;
-        column![
-            heading(language.pick("Sonido", "Sound")),
-            control("dB", Property::Gain, -40.0..=12.0, volume.gain_db, 0.5),
-            control(
+        let mut content = Vec::new();
+        if self.has("sound.gain") {
+            let gain = control("dB", Property::Gain, -40.0..=12.0, volume.gain_db, 0.5);
+            content.push(gain);
+        }
+        if self.has("sound.fades") {
+            let fade =
+                |label, property, ticks| control(label, property, 0.0..=5.0, seconds(ticks), 0.1);
+            content.push(fade(
                 language.pick("Entrada", "Fade in"),
                 Property::FadeIn,
-                0.0..=5.0,
-                seconds(volume.fade_in_ticks),
-                0.1
-            ),
-            control(
+                volume.fade_in_ticks,
+            ));
+            content.push(fade(
                 language.pick("Salida", "Fade out"),
                 Property::FadeOut,
-                0.0..=5.0,
-                seconds(volume.fade_out_ticks),
-                0.1
-            ),
-            control(
+                volume.fade_out_ticks,
+            ));
+        }
+        if self.has("sound.duck") {
+            content.push(control(
                 language.pick("Al hablar −dB", "Speech −dB"),
                 Property::Duck,
                 0.0..=30.0,
                 volume.duck_db,
-                1.0
-            ),
-            button(
-                text(language.pick("Limpiar ruido de la voz", "Remove noise from the voice"))
-                    .size(12)
-            )
+                1.0,
+            ));
+            let hint = language.pick(
+                "Para música: baja sola mientras suena voz en otros clips.",
+                "For music: it gets quieter while other clips have speech.",
+            );
+            content.push(text(hint).size(11).style(style::muted).into());
+        }
+        if self.has("sound.clean-voice") {
+            content.push(self.voice_cleaner(language));
+        }
+        titled(language.pick("Sonido", "Sound"), content)
+    }
+
+    fn voice_cleaner(&self, language: Language) -> Element<'_, Message> {
+        let volume = self.volume;
+        let label = language.pick("Limpiar ruido de la voz", "Remove noise from the voice");
+        button(text(label).size(12))
             .padding([4, 8])
             .style(style::toggle(volume.clean_voice))
             .on_press(Message::Edit(TimelineCommandDto::SetVolume {
                 clip: self.clip,
                 volume: VolumeDto {
                     clean_voice: !volume.clean_voice,
-                    ..*volume
+                    ..volume
                 },
-            })),
-            text(language.pick(
-                "Para música: baja sola mientras suena voz en otros clips.",
-                "For music: it gets quieter while other clips have speech.",
-            ))
-            .size(11)
-            .style(style::muted),
-        ]
-        .spacing(6)
-        .into()
+            }))
+            .into()
     }
 
-    fn color(&self, language: Language) -> Element<'_, Message> {
+    fn color(&self, language: Language) -> Vec<Element<'_, Message>> {
         let color = &self.color;
-        column![
-            heading(language.pick("Color", "Color")),
-            control(
-                language.pick("Exposición", "Exposure"),
+        let pick = |spanish, english| language.pick(spanish, english);
+        let percent = |value: f32| value * 100.0;
+        let rows = [
+            (
+                "color.exposure",
+                pick("Exposición", "Exposure"),
                 Property::Exposure,
                 -3.0..=3.0,
                 color.exposure,
-                0.05
+                0.05,
             ),
-            control(
-                language.pick("Contraste", "Contrast"),
+            (
+                "color.contrast",
+                pick("Contraste", "Contrast"),
                 Property::Contrast,
                 0.0..=200.0,
-                color.contrast * 100.0,
-                1.0
+                percent(color.contrast),
+                1.0,
             ),
-            control(
-                language.pick("Saturación", "Saturation"),
+            (
+                "color.saturation",
+                pick("Saturación", "Saturation"),
                 Property::Saturation,
                 0.0..=200.0,
-                color.saturation * 100.0,
-                1.0
+                percent(color.saturation),
+                1.0,
             ),
-            control(
-                language.pick("Temperatura", "Temperature"),
+            (
+                "color.temperature",
+                pick("Temperatura", "Temperature"),
                 Property::Temperature,
                 -50.0..=50.0,
-                color.temperature * 100.0,
-                1.0
+                percent(color.temperature),
+                1.0,
             ),
-            control(
-                language.pick("Sombras", "Shadows"),
+            (
+                "color.tones",
+                pick("Sombras", "Shadows"),
                 Property::Shadows,
                 -200.0..=200.0,
-                color.shadows * 100.0,
-                5.0
+                percent(color.shadows),
+                5.0,
             ),
-            control(
-                language.pick("Luces", "Highlights"),
+            (
+                "color.tones",
+                pick("Luces", "Highlights"),
                 Property::Highlights,
                 -200.0..=200.0,
-                color.highlights * 100.0,
-                5.0
+                percent(color.highlights),
+                5.0,
             ),
-            control(
-                language.pick("Viñeta", "Vignette"),
+            (
+                "effect.vignette",
+                pick("Viñeta", "Vignette"),
                 Property::Vignette,
                 0.0..=100.0,
-                color.vignette * 100.0,
-                1.0
+                percent(color.vignette),
+                1.0,
             ),
-            control(
-                language.pick("Pixelado", "Pixelation"),
+            (
+                "effect.pixelate",
+                pick("Pixelado", "Pixelation"),
                 Property::Pixelate,
                 0.0..=100.0,
-                color.pixelate * 100.0,
-                1.0
+                percent(color.pixelate),
+                1.0,
             ),
-            self.key(language),
-        ]
-        .spacing(6)
-        .into()
+        ];
+        let shown = rows
+            .into_iter()
+            .filter(|(option, ..)| self.has(option))
+            .map(|(_, label, property, range, value, step)| {
+                control(label, property, range, value, step)
+            })
+            .collect();
+        let mut content = titled(pick("Color", "Color"), shown);
+        if self.has("effect.chroma") {
+            content.push(self.key(language));
+        }
+        content
     }
 
     fn key(&self, language: Language) -> Element<'_, Message> {
@@ -992,6 +1110,11 @@ impl Inspected {
     }
 }
 
+fn titled<'a>(title: &'a str, content: Vec<Element<'a, Message>>) -> Vec<Element<'a, Message>> {
+    let title = (!content.is_empty()).then(|| heading(title));
+    title.into_iter().chain(content).collect()
+}
+
 pub(crate) fn heading(label: &str) -> Element<'_, Message> {
     text(label).size(13).style(style::muted).into()
 }
@@ -1025,6 +1148,7 @@ fn control(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use contracts::{PickedByDto, StartSetDto, ToolViewDto};
     use iced_test::Simulator;
 
     const FRAME: i64 = TICKS_PER_SECOND / 30;
@@ -1081,6 +1205,34 @@ mod tests {
         let mut screen = tall(inspected, playhead);
         screen.click(label).unwrap();
         screen.into_messages().collect()
+    }
+
+    #[test]
+    fn only_the_chosen_options_and_those_in_use_are_shown() {
+        let mut inspected = zooming();
+        inspected.source.kind = ClipKind::Nested {
+            sequence: Uuid::now_v7(),
+            source_start_ticks: 0,
+        };
+        inspected.is_media = true;
+        inspected.text = None;
+        let mut none = ToolViewDto::of(StartSetDto::Basic, PickedByDto::User);
+        for option in contracts::options() {
+            none.pin(option, false);
+        }
+        inspected.show_only(Visible::of(none.clone()));
+        let shows = |inspected: &Inspected, label: &str| tall(inspected, 0).find(label).is_ok();
+        assert!(shows(&inspected, "Escala") && shows(&inspected, "Más opciones…"));
+        for hidden in ["Rotación", "Exposición", "Máscara", "Color", "Curva"] {
+            assert!(!shows(&inspected, hidden), "{hidden}");
+        }
+        inspected.source.mask = Some(MaskDto::new(MaskShapeDto::Ellipse));
+        inspected.mask = inspected.source.mask;
+        inspected.source.color.curve[0] = 0.1;
+        assert!(shows(&inspected, "Máscara") && shows(&inspected, "Curva"));
+        none.pin(contracts::option("color.exposure").unwrap(), true);
+        inspected.show_only(Visible::of(none));
+        assert!(shows(&inspected, "Exposición") && !shows(&inspected, "Contraste"));
     }
 
     #[test]

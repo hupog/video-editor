@@ -19,6 +19,7 @@ mod source;
 mod style;
 mod texts;
 mod timeline;
+mod toolbox;
 mod voice;
 mod web;
 

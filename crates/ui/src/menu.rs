@@ -4,13 +4,14 @@ use crate::keys::{Keys, Shortcut};
 use crate::style;
 use crate::texts::Language;
 use crate::timeline::{Spot, Switch};
+use crate::toolbox::{self, Visible};
 use contracts::{
-    ClipDto, ClipEdge, ClipKind, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TrackDto, TrackType, TransitionDto, TransitionStyle, TrimStyle,
+    ClipDto, ClipEdge, ClipKind, FormatDto, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto,
+    TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, TrimStyle, is_in_use,
 };
 use iced::widget::{Column, container, mouse_area, opaque, pin, row, rule, space, stack, text};
 use iced::{Element, Fill, Point, Size};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 const WIDTH: f32 = 290.0;
@@ -29,7 +30,11 @@ pub(crate) enum Choice {
     SelectFrom(i64),
     Toggle(Uuid, Switch),
     Open(Uuid),
+    Do(Shortcut),
+    More(Spot),
 }
+
+pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Menu {
@@ -40,6 +45,7 @@ pub(crate) struct Menu {
 #[derive(Clone, Debug)]
 enum Entry {
     Item {
+        option: &'static str,
         label: &'static str,
         keys: String,
         choice: Option<Choice>,
@@ -52,6 +58,7 @@ pub(crate) struct Context<'a> {
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) can_paste: bool,
     pub(crate) keys: &'a Keys,
+    pub(crate) visible: &'a Visible,
     pub(crate) language: Language,
 }
 
@@ -62,7 +69,7 @@ impl Menu {
         context: &Context<'_>,
         window: Size,
     ) -> Element<'a, Message> {
-        let entries = context.entries(self.spot);
+        let entries = context.shown(self.spot);
         let height = entries.iter().map(Entry::height).sum::<f32>() + 2.0 * PADDING;
         let x = self.at.x.min(window.width - WIDTH - 4.0).max(0.0);
         let y = self.at.y.min(window.height - height - 4.0).max(0.0);
@@ -82,6 +89,23 @@ impl Menu {
 }
 
 impl Entry {
+    fn of(self, id: &'static str) -> Self {
+        match self {
+            Self::Item {
+                label,
+                keys,
+                choice,
+                ..
+            } => Self::Item {
+                option: id,
+                label,
+                keys,
+                choice,
+            },
+            Self::Separator => Self::Separator,
+        }
+    }
+
     const fn height(&self) -> f32 {
         match self {
             Self::Item { .. } => ROW,
@@ -95,6 +119,7 @@ impl Entry {
                 label,
                 keys,
                 choice,
+                ..
             } => button(
                 row![text(label).size(13).width(Fill), text(keys).size(11),].align_y(iced::Center),
             )
@@ -114,6 +139,7 @@ impl Entry {
 
 fn item(label: &'static str, keys: impl Into<String>, choice: Choice) -> Entry {
     Entry::Item {
+        option: "",
         label,
         keys: keys.into(),
         choice: Some(choice),
@@ -122,10 +148,26 @@ fn item(label: &'static str, keys: impl Into<String>, choice: Choice) -> Entry {
 
 fn item_if(allowed: bool, label: &'static str, keys: impl Into<String>, choice: Choice) -> Entry {
     Entry::Item {
+        option: "",
         label,
         keys: keys.into(),
         choice: allowed.then_some(choice),
     }
+}
+
+fn tidy(entries: impl Iterator<Item = Entry>) -> Vec<Entry> {
+    let mut kept: Vec<Entry> = Vec::new();
+    for entry in entries {
+        let is_separator = matches!(entry, Entry::Separator);
+        if is_separator && !matches!(kept.last(), Some(Entry::Item { .. })) {
+            continue;
+        }
+        kept.push(entry);
+    }
+    if matches!(kept.last(), Some(Entry::Separator)) {
+        kept.pop();
+    }
+    kept
 }
 
 fn edit(command: TimelineCommandDto) -> Choice {
@@ -135,6 +177,124 @@ fn edit(command: TimelineCommandDto) -> Choice {
 impl Context<'_> {
     fn keys(&self, shortcut: Shortcut) -> String {
         self.keys.label_of(shortcut, self.language)
+    }
+
+    fn shown(&self, spot: Spot) -> Vec<Entry> {
+        let own = self.entries(spot).into_iter().filter(|entry| match entry {
+            Entry::Item { option, .. } => self.visible.shows(option) || self.is_used(spot, option),
+            Entry::Separator => true,
+        });
+        let mut shown = tidy(own);
+        if !shown.is_empty() {
+            shown.push(Entry::Separator);
+        }
+        let label = toolbox::more_label(self.language);
+        shown.push(item(label, "", Choice::More(spot)));
+        shown
+    }
+
+    fn is_used(&self, spot: Spot, option: &str) -> bool {
+        match spot {
+            Spot::Clip { .. } => self.chosen().any(|clip| is_in_use(clip, option)),
+            Spot::Ruler { marker, .. } => marker.is_some() && option == "timeline.marker",
+            Spot::Header(id) => {
+                let mut tracks = self.timeline.tracks.iter();
+                tracks
+                    .find(|track| track.id == id)
+                    .is_some_and(|track| match option {
+                        "track.lock" => track.locked,
+                        "track.mute" => track.muted,
+                        "track.solo" => track.solo,
+                        "track.hide" => track.hidden,
+                        _ => false,
+                    })
+            }
+            Spot::Lane { .. } => false,
+        }
+    }
+
+    pub(crate) fn actions(&self, spot: Spot) -> Actions {
+        let track = match spot {
+            Spot::Clip { clip, .. } => self
+                .timeline
+                .tracks
+                .iter()
+                .find(|track| track.clips.iter().any(|found| found.id == clip))
+                .map(|track| track.id),
+            Spot::Lane { track, .. } | Spot::Header(track) => Some(track),
+            Spot::Ruler { .. } => None,
+        };
+        let at = match spot {
+            Spot::Clip { at, .. } | Spot::Lane { at, .. } | Spot::Ruler { at, .. } => Some(at),
+            Spot::Header(_) => None,
+        };
+        let lane = track.zip(at).map(|(track, at)| Spot::Lane { track, at });
+        let places = [Some(spot), lane, track.map(Spot::Header)];
+        let mut actions = Actions::new();
+        let mut keep = |entries: Vec<Entry>| {
+            let mut own = Actions::new();
+            for entry in entries {
+                if let Entry::Item {
+                    option,
+                    label,
+                    choice,
+                    ..
+                } = entry
+                {
+                    own.entry(option).or_default().push((label, choice));
+                }
+            }
+            for (option, found) in own {
+                actions.entry(option).or_insert(found);
+            }
+        };
+        for place in places.into_iter().flatten() {
+            keep(self.entries(place));
+        }
+        keep(self.toolbar());
+        actions
+    }
+
+    fn toolbar(&self) -> Vec<Entry> {
+        let pick = |spanish, english| self.language.pick(spanish, english);
+        let press = |allowed, label, shortcut| item_if(allowed, label, "", Choice::Do(shortcut));
+        let mut entries = vec![
+            press(
+                self.timeline.can_undo,
+                pick("Deshacer", "Undo"),
+                Shortcut::Undo,
+            )
+            .of("edit.undo"),
+            press(
+                self.timeline.can_redo,
+                pick("Rehacer", "Redo"),
+                Shortcut::Redo,
+            )
+            .of("edit.redo"),
+            press(true, pick("Usar", "Use"), Shortcut::SelectTool).of("edit.select-tool"),
+            press(true, pick("Usar", "Use"), Shortcut::BladeTool).of("edit.blade"),
+            press(
+                true,
+                pick("Activar o desactivar", "Turn on or off"),
+                Shortcut::Snapping,
+            )
+            .of("edit.snap"),
+            item(
+                pick("Crear subtítulos", "Create captions"),
+                "",
+                edit(TimelineCommandDto::CreateCaptions),
+            )
+            .of("title.captions"),
+        ];
+        entries.extend(FormatDto::ALL.into_iter().map(|format| {
+            item(
+                format.name(),
+                "",
+                edit(TimelineCommandDto::SetFormat { format }),
+            )
+            .of("timeline.format")
+        }));
+        entries
     }
 
     fn entries(&self, spot: Spot) -> Vec<Entry> {
@@ -170,7 +330,8 @@ impl Context<'_> {
                     at,
                     mode: PlaceMode::Overwrite,
                 },
-            ),
+            )
+            .of("clip.paste"),
             item_if(
                 self.can_paste,
                 pick(
@@ -182,7 +343,8 @@ impl Context<'_> {
                     at,
                     mode: PlaceMode::Insert,
                 },
-            ),
+            )
+            .of("clip.paste-insert"),
         ]
     }
 
@@ -222,26 +384,30 @@ impl Context<'_> {
                     clip: clip.id,
                     at_ticks: at,
                 }),
-            ),
+            )
+            .of("edit.split"),
             item_if(
                 inside,
                 pick("Quitar lo anterior a este punto", "Trim start to here"),
                 "",
                 trim(ClipEdge::Start, at - clip.start_ticks),
-            ),
+            )
+            .of("edit.trim-start"),
             item_if(
                 inside,
                 pick("Quitar lo posterior a este punto", "Trim end to here"),
                 "",
                 trim(ClipEdge::End, at - end),
-            ),
+            )
+            .of("edit.trim-end"),
             Entry::Separator,
-            item(pick("Cortar", "Cut"), self.keys(Shortcut::Cut), Choice::Cut),
+            item(pick("Cortar", "Cut"), self.keys(Shortcut::Cut), Choice::Cut).of("clip.cut"),
             item(
                 pick("Copiar", "Copy"),
                 self.keys(Shortcut::Copy),
                 Choice::Copy,
-            ),
+            )
+            .of("clip.copy"),
         ];
         entries.extend(self.paste(at));
         entries.extend([
@@ -249,18 +415,21 @@ impl Context<'_> {
                 pick("Duplicar", "Duplicate"),
                 self.keys(Shortcut::Duplicate),
                 Choice::Duplicate,
-            ),
+            )
+            .of("clip.duplicate"),
             Entry::Separator,
             item(
                 pick("Borrar", "Delete"),
                 self.keys(Shortcut::Remove),
                 remove(false),
-            ),
+            )
+            .of("clip.delete"),
             item(
                 pick("Borrar y cerrar el hueco", "Ripple delete"),
                 self.keys(Shortcut::RippleRemove),
                 remove(true),
-            ),
+            )
+            .of("clip.ripple-delete"),
             Entry::Separator,
         ]);
         entries.extend(self.states(&ids));
@@ -284,24 +453,30 @@ impl Context<'_> {
         } else {
             pick("Activar", "Enable")
         };
-        let mut entries = vec![item(
-            label,
-            self.keys(Shortcut::Disable),
-            edit(TimelineCommandDto::SetDisabled {
-                clips: ids.to_vec(),
-                disabled: enabled,
-            }),
-        )];
+        let mut entries = vec![
+            item(
+                label,
+                self.keys(Shortcut::Disable),
+                edit(TimelineCommandDto::SetDisabled {
+                    clips: ids.to_vec(),
+                    disabled: enabled,
+                }),
+            )
+            .of("clip.disable"),
+        ];
         let links: HashSet<_> = self.chosen().filter_map(|clip| clip.link_id).collect();
         if links.is_empty() {
-            entries.push(item_if(
-                ids.len() > 1,
-                pick("Vincular los clips elegidos", "Link chosen clips"),
-                "",
-                edit(TimelineCommandDto::Link {
-                    clips: ids.to_vec(),
-                }),
-            ));
+            entries.push(
+                item_if(
+                    ids.len() > 1,
+                    pick("Vincular los clips elegidos", "Link chosen clips"),
+                    "",
+                    edit(TimelineCommandDto::Link {
+                        clips: ids.to_vec(),
+                    }),
+                )
+                .of("clip.link"),
+            );
         } else {
             let clips = self
                 .timeline
@@ -311,34 +486,42 @@ impl Context<'_> {
                 .filter(|clip| clip.link_id.is_some_and(|link| links.contains(&link)))
                 .map(|clip| clip.id)
                 .collect();
-            entries.push(item(
-                pick("Separar vídeo y audio", "Unlink picture and sound"),
-                "",
-                edit(TimelineCommandDto::Unlink { clips }),
-            ));
+            entries.push(
+                item(
+                    pick("Separar vídeo y audio", "Unlink picture and sound"),
+                    "",
+                    edit(TimelineCommandDto::Unlink { clips }),
+                )
+                .of("clip.link"),
+            );
         }
         entries
     }
 
     fn nesting(&self, clip: &ClipDto, clips: Vec<Uuid>) -> Vec<Entry> {
         let pick = |spanish, english| self.language.pick(spanish, english);
-        let mut entries = vec![item(
-            pick("Anidar", "Nest"),
-            "",
-            edit(TimelineCommandDto::Nest { clips }),
-        )];
+        let mut entries = vec![
+            item(
+                pick("Anidar", "Nest"),
+                "",
+                edit(TimelineCommandDto::Nest { clips }),
+            )
+            .of("clip.nest"),
+        ];
         if matches!(clip.kind, ClipKind::Nested { .. }) {
             entries.extend([
                 item(
                     pick("Abrir lo anidado", "Open nested clip"),
                     "",
                     Choice::Open(clip.id),
-                ),
+                )
+                .of("clip.open-nested"),
                 item(
                     pick("Desanidar", "Unnest"),
                     "",
                     edit(TimelineCommandDto::Unnest { clip: clip.id }),
-                ),
+                )
+                .of("clip.unnest"),
             ]);
         }
         entries
@@ -364,6 +547,7 @@ impl Context<'_> {
                     percent,
                 }),
             )
+            .of("speed.constant")
         })
         .collect()
     }
@@ -389,6 +573,7 @@ impl Context<'_> {
                 transition,
             }),
         )
+        .of("transition.start")
     }
 
     fn insertions(&self, at: i64) -> [Entry; 4] {
@@ -398,7 +583,8 @@ impl Context<'_> {
                 pick("Añadir título aquí", "Add title here"),
                 "",
                 Choice::Title(at),
-            ),
+            )
+            .of("title.add"),
             item(
                 pick("Añadir capa de ajuste aquí", "Add adjustment layer here"),
                 "",
@@ -406,7 +592,8 @@ impl Context<'_> {
                     at_ticks: at,
                     duration_ticks: 5 * TICKS_PER_SECOND,
                 }),
-            ),
+            )
+            .of("timeline.adjustment"),
             item(
                 pick("Añadir marcador aquí", "Add marker here"),
                 "",
@@ -414,12 +601,14 @@ impl Context<'_> {
                     at_ticks: at,
                     label: String::new(),
                 }),
-            ),
+            )
+            .of("timeline.marker"),
             item(
                 pick("Dividir todas las pistas aquí", "Split all tracks here"),
                 "",
                 edit(TimelineCommandDto::SplitAll { at_ticks: at }),
-            ),
+            )
+            .of("edit.split-all"),
         ]
     }
 
@@ -441,12 +630,14 @@ impl Context<'_> {
                     track: id,
                     at_ticks: at,
                 }),
-            ),
+            )
+            .of("edit.close-gap"),
             item(
                 pick("Elegir todo desde aquí", "Select all from here"),
                 "",
                 Choice::SelectFrom(at),
-            ),
+            )
+            .of("edit.select-from"),
             Entry::Separator,
         ]);
         entries.extend(self.insertions(at));
@@ -463,7 +654,8 @@ impl Context<'_> {
                         .pick("Quitar este marcador", "Remove this marker"),
                     "",
                     edit(TimelineCommandDto::RemoveMarker { marker }),
-                ),
+                )
+                .of("timeline.marker"),
             );
         }
         entries
@@ -471,15 +663,26 @@ impl Context<'_> {
 
     fn header(&self, track: &TrackDto) -> Vec<Entry> {
         let pick = |spanish, english| self.language.pick(spanish, english);
-        let toggle = |label, switch| item(label, "", Choice::Toggle(track.id, switch));
-        let mut entries = vec![toggle(
-            if track.locked {
-                pick("Desbloquear pista", "Unlock track")
-            } else {
-                pick("Bloquear pista", "Lock track")
-            },
-            Switch::Lock,
-        )];
+        let toggle = |label, switch| {
+            let option = match switch {
+                Switch::Lock => "track.lock",
+                Switch::Mute => "track.mute",
+                Switch::Solo => "track.solo",
+                Switch::Hide => "track.hide",
+            };
+            item(label, "", Choice::Toggle(track.id, switch)).of(option)
+        };
+        let mut entries = vec![
+            toggle(
+                if track.locked {
+                    pick("Desbloquear pista", "Unlock track")
+                } else {
+                    pick("Bloquear pista", "Lock track")
+                },
+                Switch::Lock,
+            )
+            .of("clip.disable"),
+        ];
         if track.kind == TrackType::Audio {
             entries.push(toggle(
                 if track.muted {
@@ -515,21 +718,97 @@ impl Context<'_> {
                 edit(TimelineCommandDto::AddTrack {
                     kind: TrackType::Video,
                 }),
-            ),
+            )
+            .of("track.add-video"),
             item(
                 pick("Añadir pista de audio", "Add audio track"),
                 "",
                 edit(TimelineCommandDto::AddTrack {
                     kind: TrackType::Audio,
                 }),
-            ),
+            )
+            .of("track.add-audio"),
             item_if(
                 !track.locked,
                 pick("Borrar esta pista", "Delete this track"),
                 "",
                 edit(TimelineCommandDto::RemoveTrack { track: track.id }),
-            ),
+            )
+            .of("track.delete"),
         ]);
         entries
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contracts::{PickedByDto, StartSetDto, ToolViewDto, option, options};
+
+    fn labels(entries: &[Entry]) -> Vec<&'static str> {
+        let label = |entry: &Entry| match entry {
+            Entry::Item { label, .. } => *label,
+            Entry::Separator => "-",
+        };
+        entries.iter().map(label).collect()
+    }
+
+    fn seen(visible: &Visible, change: fn(&mut ClipDto)) -> (Vec<&'static str>, Actions) {
+        let mut timeline = crate::nested::tests::nested_timeline();
+        let clip = &mut timeline.tracks[0].clips[0];
+        change(clip);
+        let (clip, at) = (clip.id, clip.start_ticks + TICKS_PER_SECOND);
+        let context = Context {
+            timeline: &timeline,
+            selection: &HashSet::from([clip]),
+            can_paste: false,
+            keys: &Keys::default(),
+            visible,
+            language: Language::Spanish,
+        };
+        let spot = Spot::Clip { clip, at };
+        (labels(&context.shown(spot)), context.actions(spot))
+    }
+
+    fn nothing() -> ToolViewDto {
+        let mut view = ToolViewDto::of(StartSetDto::Basic, PickedByDto::User);
+        for option in options() {
+            view.pin(option, false);
+        }
+        view
+    }
+
+    #[test]
+    fn only_chosen_and_used_entries_are_listed_and_the_rest_is_one_step_away() {
+        let mut view = nothing();
+        view.pin(option("edit.split").unwrap(), true);
+        view.pin(option("clip.delete").unwrap(), true);
+        let (shown, _) = seen(&Visible::of(view.clone()), |_| {});
+        let inside = ["Abrir lo anidado", "Desanidar"];
+        assert_eq!(shown[..3], ["Dividir el clip aquí", "-", "Borrar"]);
+        assert_eq!(shown[4..6], inside);
+        assert_eq!(shown[shown.len() - 2..], ["-", "Más opciones…"]);
+        assert_eq!(shown.len(), 8);
+        let (shown, _) = seen(&Visible::of(view), |clip| clip.speed_percent = 200.0);
+        assert!(shown.contains(&"Velocidad normal"));
+    }
+
+    #[test]
+    fn everything_hidden_still_leaves_the_way_to_the_options() {
+        let (shown, actions) = seen(&Visible::of(nothing()), |_| {});
+        assert_eq!(shown.last(), Some(&"Más opciones…"));
+        for id in ["edit.split", "clip.nest", "track.lock", "edit.undo"] {
+            assert!(actions.contains_key(id), "{id}");
+        }
+        assert_eq!(actions["speed.constant"].len(), 4);
+        assert!(!actions.contains_key(""));
+    }
+
+    #[test]
+    fn every_entry_belongs_to_an_option_of_the_catalogue() {
+        let (_, actions) = seen(&Visible::default(), |_| {});
+        for id in actions.keys() {
+            assert!(option(id).is_some(), "{id}");
+        }
     }
 }
