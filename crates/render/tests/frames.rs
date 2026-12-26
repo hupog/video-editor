@@ -576,6 +576,7 @@ fn a_mask_measured_on_the_picture_moves_with_the_steadied_picture() {
     for at in 0..9 {
         let layers = layers_at(&timeline, ms(500 + at * 33));
         let (view, mask) = (layers[0].steady.unwrap(), layers[0].mask.unwrap());
+        let view = view.at(ms(500 + at * 33)).view;
         let [x, y] = view.shown_at([0.4, 0.5], 1.0);
         assert!((mask.x - x).abs() < 1e-5 && (mask.y - y).abs() < 1e-5);
         assert!(mask.width > 0.2);

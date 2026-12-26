@@ -1,8 +1,8 @@
 use crate::effects::ActiveEffect;
 use domain::{
     Animated, AssetId, BlendMode, CameraLog, Clip, ClipId, ColorAdjust, ColorStepId, Content,
-    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, Steadied, SteadyView,
-    StyleId, TextStyle, TimeCode, Timeline, Track, TrackKind, Transform, TransitionKind, Word,
+    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, Steadied, Steadier, StyleId,
+    TextStyle, TimeCode, Timeline, Track, TrackKind, Transform, TransitionKind, Word,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -89,7 +89,7 @@ pub struct Layer<'a> {
     pub effects: Vec<ActiveEffect>,
     pub blend: BlendMode,
     pub camera: CameraLog,
-    pub steady: Option<SteadyView>,
+    pub steady: Option<Steadier<'a>>,
 }
 
 impl Layer<'_> {
@@ -325,10 +325,15 @@ impl<'a> Scope<'a> {
                 reveal: pose.reveal,
             },
         };
-        let steadied = match source {
-            LayerSource::Media { time, .. } => self.timeline.steadied(clip, time),
-            _ => None,
-        };
+        let steady = self.timeline.steadier(clip);
+        let steps = clip.color_steps.iter();
+        let mut masks = clip
+            .mask
+            .iter()
+            .chain(steps.filter_map(|step| step.mask.as_ref()));
+        let steadied = steady
+            .filter(|_| masks.any(|mask| mask.follows))
+            .map(|own| own.at(moment(elapsed)));
         let transform = &clip.transform;
         let shown = || clip.effects.iter().filter(|effect| effect.enabled);
         let is_whole = shown().any(|effect| effect.kind == EffectKind::BackgroundFill);
@@ -360,7 +365,7 @@ impl<'a> Scope<'a> {
                 .collect(),
             blend: clip.blend,
             camera: clip.camera,
-            steady: steadied.map(|own| own.view),
+            steady,
         }
     }
 }

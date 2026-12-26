@@ -266,10 +266,11 @@ impl<'a> Ready<'a> {
         Some(match &layer.source {
             LayerSource::Media { .. } => {
                 let reader = &self.readers.get(&layer.clip)?.reader;
-                let planes = planes(reader.current()?, reader.rotation());
+                let picture = reader.current()?;
+                let planes = planes(picture, reader.rotation());
                 Pixels::Video(Planes {
                     transfer: recorded(layer.camera).unwrap_or(planes.transfer),
-                    steady: layer.steady,
+                    steady: layer.steady.map(|own| own.at(picture.time).view),
                     ..planes
                 })
             }

@@ -55,13 +55,19 @@ fn shaken(frame: f32) -> Pose {
     clippy::cast_precision_loss,
     reason = "a synthetic picture"
 )]
-fn filmed(folder: &Path, size: (usize, usize), frames: usize, pose: fn(f32) -> Pose) -> PathBuf {
+fn filmed_at(
+    frame_rate: FrameRate,
+    folder: &Path,
+    size: (usize, usize),
+    frames: usize,
+    pose: fn(f32) -> Pose,
+) -> PathBuf {
     let (width, height) = size;
     let path = folder.join(format!("filmed-{width}.mp4"));
     let format = VideoFormat {
         width: u32::try_from(width).unwrap(),
         height: u32::try_from(height).unwrap(),
-        frame_rate: FrameRate::FPS_30,
+        frame_rate,
         encoding: Encoding::default(),
     };
     let mut writer = Mp4Writer::create(&path, format).unwrap();
@@ -91,6 +97,10 @@ fn filmed(folder: &Path, size: (usize, usize), frames: usize, pose: fn(f32) -> P
     }
     writer.finish().unwrap();
     path
+}
+
+fn filmed(folder: &Path, size: (usize, usize), frames: usize, pose: fn(f32) -> Pose) -> PathBuf {
+    filmed_at(FrameRate::FPS_30, folder, size, frames, pose)
 }
 
 fn moves(path: &Path) -> Vec<CameraMove> {
@@ -185,6 +195,33 @@ fn a_shaky_video_is_exported_steady_and_the_same_inside_a_nested_clip() {
     println!("shake {before} -> {after}, nested {nested}");
     assert!(after < before * 0.12, "{after} of {before}");
     assert!((nested - after).abs() < before * 0.02, "{nested}");
+}
+
+#[test]
+fn a_light_copy_with_fewer_frames_is_as_steady_as_the_original() {
+    let folder = TempDir::new().unwrap();
+    let quick = |frame: f32| shaken(frame / 2.0);
+    let fast = FrameRate::new(60, 1).unwrap();
+    let source = filmed_at(fast, folder.path(), (640, 360), 120, quick);
+    let shot = shot(&source, 2000, (640, 360));
+    let late = EditCommand::Trim {
+        clip: shot.clip,
+        edge: domain::Edge::Start,
+        delta: TimeCode::from_ticks(domain::TICKS_PER_SECOND / 60),
+        mode: domain::TrimMode::Ripple,
+    };
+    let steady = steadying(&shot, 2000);
+    let light = exported(&shot, folder.path(), "light.mp4", &[]);
+    let commands = [steady, late];
+    let original = exported(&shot, folder.path(), "steady.mp4", &commands);
+    let mut lighter = shot;
+    for asset in lighter.request.assets.values_mut() {
+        asset.path.clone_from(&light);
+    }
+    let copied = exported(&lighter, folder.path(), "copied.mp4", &commands);
+    let [raw, original, copied] = [&light, &original, &copied].map(|path| shake(&moves(path)));
+    println!("raw {raw}, original {original}, light copy {copied}");
+    assert!(original < raw * 0.15 && copied < raw * 0.15);
 }
 
 #[test]

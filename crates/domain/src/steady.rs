@@ -71,6 +71,21 @@ pub struct Steadied {
     pub tallness: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Steadier<'a> {
+    path: &'a CameraPath,
+    steady: Steady,
+}
+
+impl Steadier<'_> {
+    pub fn at(&self, source: TimeCode) -> Steadied {
+        Steadied {
+            view: smooth::view(self.path, self.steady, source),
+            tallness: self.path.tallness(),
+        }
+    }
+}
+
 fn covers(path: &CameraPath, range: TimeRange) -> bool {
     path.range().start() <= range.start() + SOURCE_TOLERANCE
         && range.end() <= path.range().end() + SOURCE_TOLERANCE
@@ -100,13 +115,14 @@ impl Timeline {
             .is_some_and(|(path, range)| covers(path, range))
     }
 
-    pub fn steadied(&self, clip: &Clip, source: TimeCode) -> Option<Steadied> {
+    pub fn steadier(&self, clip: &Clip) -> Option<Steadier<'_>> {
         let steady = clip.steady?;
         let path = self.camera_path(clip)?;
-        Some(Steadied {
-            view: smooth::view(path, steady, source),
-            tallness: path.tallness(),
-        })
+        Some(Steadier { path, steady })
+    }
+
+    pub fn steadied(&self, clip: &Clip, source: TimeCode) -> Option<Steadied> {
+        self.steadier(clip).map(|own| own.at(source))
     }
 
     pub(crate) fn stabilise(
