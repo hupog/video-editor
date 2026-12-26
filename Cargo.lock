@@ -4024,6 +4024,7 @@ dependencies = [
  "domain",
  "media-analysis",
  "media-io",
+ "nnnoiseless",
  "render",
  "tempfile",
  "tracing",

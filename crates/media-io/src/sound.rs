@@ -28,110 +28,94 @@ impl AudioFormat {
     }
 }
 
-pub fn read_audio(
-    path: &Path,
-    range: Option<TimeRange>,
-    format: AudioFormat,
-    cancel: &CancelFlag,
-) -> Result<Vec<f32>, MediaError> {
-    let mut input = open(path)?;
-    let stream = input
-        .streams()
-        .best(ffmpeg::media::Type::Audio)
-        .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
-    let (index, base) = (stream.index(), stream.time_base());
-    let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
-        .and_then(|context| context.decoder().audio())
-        .map_err(failed("start the audio decoder"))?;
-    let zero = origin(&input);
-    let start = range.map_or(TimeCode::ZERO, |range| range.start());
-    if start > PREROLL {
-        seek(&mut input, start - PREROLL + zero)?;
-    }
-    let mut output = Output {
-        samples: Vec::new(),
-        cursor: None,
-        limit: range.map(|range| format.frames(range.duration())),
-        format,
-        resampler: None,
-    };
-    let mut frame = ffmpeg::frame::Audio::empty();
-    let mut finished = false;
-    while !finished {
-        if cancel.is_cancelled() {
-            return Err(MediaError::Cancelled);
-        }
-        match next_packet(&mut input) {
-            Ok(packet) if packet.stream() != index => continue,
-            Ok(packet) => match decoder.send_packet(&packet) {
-                Ok(()) => {}
-                Err(ffmpeg::Error::InvalidData) => continue,
-                Err(error) => return Err(failed("decode the audio")(error)),
-            },
-            Err(ffmpeg::Error::Eof) => {
-                decoder
-                    .send_eof()
-                    .map_err(failed("finish decoding the audio"))?;
-                finished = true;
-            }
-            Err(error) => return Err(failed("read the file")(error)),
-        }
-        while decoder.receive_frame(&mut frame).is_ok() {
-            let time = frame
-                .timestamp()
-                .or(frame.pts())
-                .map(|value| to_time(value, base) - zero - start);
-            output.push(&mut frame, time)?;
-            if output.is_full() {
-                finished = true;
-                break;
-            }
-        }
-    }
-    if let Some(limit) = output.limit {
-        let length = usize::try_from(limit).unwrap_or(0) * format.channels;
-        lengthen(&mut output.samples, length)?;
-    }
-    Ok(output.samples)
-}
-
-fn room_for(decoded: &ffmpeg::frame::Audio, format: AudioFormat) -> ffmpeg::frame::Audio {
-    let rate = u64::from(decoded.rate().max(1));
-    let longest = decoded.samples() as u64 * u64::from(format.sample_rate) / rate;
-    let samples = usize::try_from(longest).unwrap_or(0) + FILTER_ROOM;
-    ffmpeg::frame::Audio::new(Sample::F32(Type::Packed), samples, format.layout())
-}
-
-fn lengthen(samples: &mut Vec<f32>, length: usize) -> Result<(), MediaError> {
-    let missing = length.saturating_sub(samples.len());
-    samples
-        .try_reserve(missing)
-        .map_err(|error| MediaError::Failed {
-            context: "hold the sound in memory".into(),
-            source: Box::new(error),
-        })?;
-    samples.resize(length, 0.0);
-    Ok(())
-}
-
-struct Output {
-    samples: Vec<f32>,
-    cursor: Option<i64>,
-    limit: Option<i64>,
+pub struct SoundReader {
+    input: ffmpeg::format::context::Input,
+    decoder: ffmpeg::decoder::Audio,
+    stream: usize,
+    base: ffmpeg::Rational,
+    zero: TimeCode,
     format: AudioFormat,
     resampler: Option<ffmpeg::software::resampling::Context>,
+    cursor: Option<i64>,
+    frame: ffmpeg::frame::Audio,
+    finished: bool,
 }
 
-impl Output {
-    fn is_full(&self) -> bool {
-        matches!((self.cursor, self.limit), (Some(cursor), Some(limit)) if cursor >= limit)
+impl SoundReader {
+    pub fn open(
+        path: &Path,
+        zero: TimeCode,
+        from: TimeCode,
+        format: AudioFormat,
+    ) -> Result<Self, MediaError> {
+        let mut input = open(path)?;
+        let stream = input
+            .streams()
+            .best(ffmpeg::media::Type::Audio)
+            .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
+        let (index, base) = (stream.index(), stream.time_base());
+        let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+            .and_then(|context| context.decoder().audio())
+            .map_err(failed("start the audio decoder"))?;
+        let origin = origin(&input);
+        if from > PREROLL {
+            seek(&mut input, from - PREROLL + origin)?;
+        }
+        Ok(Self {
+            input,
+            decoder,
+            stream: index,
+            base,
+            zero: origin + zero,
+            format,
+            resampler: None,
+            cursor: None,
+            frame: ffmpeg::frame::Audio::empty(),
+            finished: false,
+        })
     }
 
-    fn push(
+    pub fn next_samples(
         &mut self,
-        decoded: &mut ffmpeg::frame::Audio,
-        time: Option<TimeCode>,
-    ) -> Result<(), MediaError> {
+        cancel: &CancelFlag,
+    ) -> Result<Option<(i64, Vec<f32>)>, MediaError> {
+        loop {
+            if cancel.is_cancelled() {
+                return Err(MediaError::Cancelled);
+            }
+            if self.decoder.receive_frame(&mut self.frame).is_ok() {
+                return self.converted().map(Some);
+            }
+            if self.finished {
+                return Ok(None);
+            }
+            self.feed()?;
+        }
+    }
+
+    fn feed(&mut self) -> Result<(), MediaError> {
+        match next_packet(&mut self.input) {
+            Ok(packet) if packet.stream() != self.stream => Ok(()),
+            Ok(packet) => match self.decoder.send_packet(&packet) {
+                Ok(()) | Err(ffmpeg::Error::InvalidData) => Ok(()),
+                Err(error) => Err(failed("decode the audio")(error)),
+            },
+            Err(ffmpeg::Error::Eof) => {
+                self.finished = true;
+                self.decoder
+                    .send_eof()
+                    .map_err(failed("finish decoding the audio"))
+            }
+            Err(error) => Err(failed("read the file")(error)),
+        }
+    }
+
+    fn converted(&mut self) -> Result<(i64, Vec<f32>), MediaError> {
+        let decoded = &mut self.frame;
+        let time = decoded
+            .timestamp()
+            .or(decoded.pts())
+            .map(|value| to_time(value, self.base) - self.zero);
         if decoded.channel_layout().is_empty() {
             decoded.set_channel_layout(ChannelLayout::default(i32::from(decoded.channels())));
         }
@@ -161,7 +145,7 @@ impl Output {
             (None, expected) => expected.unwrap_or(0),
         };
         let count = converted.samples();
-        let values: Vec<f32> = converted
+        let values = converted
             .data(0)
             .as_chunks::<4>()
             .0
@@ -169,11 +153,88 @@ impl Output {
             .take(count * self.format.channels)
             .map(|bytes| f32::from_ne_bytes(*bytes))
             .collect();
-        self.write(at, &values)?;
         self.cursor = Some(at + i64::try_from(count).unwrap_or(0));
-        Ok(())
+        Ok((at, values))
     }
+}
 
+pub fn read_audio(
+    path: &Path,
+    range: Option<TimeRange>,
+    format: AudioFormat,
+    cancel: &CancelFlag,
+) -> Result<Vec<f32>, MediaError> {
+    let start = range.map_or(TimeCode::ZERO, |range| range.start());
+    let mut reader = SoundReader::open(path, start, start, format)?;
+    let mut output = Output {
+        samples: Vec::new(),
+        limit: range.map(|range| format.frames(range.duration())),
+        format,
+    };
+    while let Some((at, values)) = reader.next_samples(cancel)? {
+        output.write(at, &values)?;
+        if matches!((reader.cursor, output.limit), (Some(end), Some(limit)) if end >= limit) {
+            break;
+        }
+    }
+    if let Some(limit) = output.limit {
+        let length = usize::try_from(limit).unwrap_or(0) * format.channels;
+        lengthen(&mut output.samples, length)?;
+    }
+    Ok(output.samples)
+}
+
+pub fn visit_audio(
+    path: &Path,
+    format: AudioFormat,
+    cancel: &CancelFlag,
+    mut visit: impl FnMut(usize, &[f32]),
+) -> Result<(), MediaError> {
+    let mut reader = SoundReader::open(path, TimeCode::ZERO, TimeCode::ZERO, format)?;
+    let longest = format.frames(LONGEST);
+    while let Some((at, values)) = reader.next_samples(cancel)? {
+        for (frame, position) in values.chunks_exact(format.channels).zip(at..) {
+            if position >= longest {
+                return Err(too_long());
+            }
+            if let Ok(position) = usize::try_from(position) {
+                visit(position, frame);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn too_long() -> MediaError {
+    MediaError::Unsupported("the sound is too long".into())
+}
+
+fn room_for(decoded: &ffmpeg::frame::Audio, format: AudioFormat) -> ffmpeg::frame::Audio {
+    let rate = u64::from(decoded.rate().max(1));
+    let longest = decoded.samples() as u64 * u64::from(format.sample_rate) / rate;
+    let samples = usize::try_from(longest).unwrap_or(0) + FILTER_ROOM;
+    ffmpeg::frame::Audio::new(Sample::F32(Type::Packed), samples, format.layout())
+}
+
+fn lengthen(samples: &mut Vec<f32>, length: usize) -> Result<(), MediaError> {
+    let missing = length.saturating_sub(samples.len());
+    samples
+        .try_reserve(missing)
+        .map_err(|error| MediaError::Failed {
+            context: "hold the sound in memory".into(),
+            source: Box::new(error),
+        })?;
+    samples.resize(length, 0.0);
+    Ok(())
+}
+
+struct Output {
+    samples: Vec<f32>,
+    limit: Option<i64>,
+    format: AudioFormat,
+}
+
+impl Output {
     fn write(&mut self, at: i64, values: &[f32]) -> Result<(), MediaError> {
         let longest = self.format.frames(LONGEST);
         for (frame, position) in values.chunks_exact(self.format.channels).zip(at..) {
@@ -181,7 +242,7 @@ impl Output {
                 return Ok(());
             }
             if self.limit.is_none() && position >= longest {
-                return Err(MediaError::Unsupported("the sound is too long".into()));
+                return Err(too_long());
             }
             let Ok(position) = usize::try_from(position) else {
                 continue;
