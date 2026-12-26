@@ -1,5 +1,6 @@
 use crate::animated::{Animated, Easing};
 use crate::brand::{BrandFile, BrandFileKind, BrandPart};
+use crate::color::{CameraLog, ColorStep, are_valid_steps};
 use crate::effects::{BlendMode, Effect, is_valid_stack};
 use crate::graphics::{Graphic, Shape, TextAlign, TextBox, TextShadow};
 use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
@@ -193,7 +194,7 @@ impl Mask {
     pub const PLACES: RangeInclusive<f32> = -1.0..=2.0;
     pub const SIZES: RangeInclusive<f32> = 0.01..=2.0;
 
-    fn is_valid(&self) -> bool {
+    pub(crate) fn is_valid(&self) -> bool {
         [&self.x, &self.y]
             .iter()
             .all(|place| place.stays_within(&Self::PLACES))
@@ -405,6 +406,10 @@ pub struct Clip {
     pub name: Option<String>,
     #[serde(default)]
     pub tint: Option<Tint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub color_steps: Vec<ColorStep>,
+    #[serde(default, skip_serializing_if = "CameraLog::is_none")]
+    pub camera: CameraLog,
     #[serde(default, skip_serializing_if = "Graphic::is_plain")]
     pub graphic: Graphic,
 }
@@ -431,6 +436,8 @@ impl Clip {
             group: None,
             name: None,
             tint: None,
+            color_steps: Vec::new(),
+            camera: CameraLog::None,
             graphic: Graphic::default(),
         }
     }
@@ -462,7 +469,12 @@ impl Clip {
     }
 
     pub(crate) fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
-        let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
+        let steps = self.color_steps.iter_mut();
+        let masks = self
+            .mask
+            .iter_mut()
+            .chain(steps.filter_map(|step| step.mask.as_mut()));
+        let masked = masks.flat_map(Mask::properties_mut);
         let look = self.transform.properties_mut().into_iter().chain(masked);
         let effects = self.effects.iter_mut();
         look.chain([&mut self.sound.gain_db])
@@ -476,7 +488,10 @@ impl Clip {
         };
         *source_start += delta;
         let shown = speed.source_to_timeline(delta);
-        for property in self.mask.iter_mut().flat_map(Mask::properties_mut) {
+        let steps = self.color_steps.iter_mut();
+        let masks = steps.filter_map(|step| step.mask.as_mut());
+        let masks = self.mask.iter_mut().chain(masks);
+        for property in masks.flat_map(Mask::properties_mut) {
             if before.pace.is_steady() {
                 property.shift(-shown);
             } else {
@@ -537,6 +552,7 @@ impl Clip {
                 transition.duration > TimeCode::ZERO && transition.easing.is_valid()
             })
             && is_valid_stack(&self.effects)
+            && are_valid_steps(&self.color_steps)
             && self.graphic.is_valid()
             && !matches!(&self.content, Content::Shape { shape } if !shape.is_valid())
     }

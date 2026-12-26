@@ -1,4 +1,5 @@
 mod brand;
+pub(crate) mod colors;
 mod effects;
 mod limits;
 mod montage;
@@ -416,6 +417,7 @@ pub(crate) struct Drafting {
     presets: Vec<EffectPreset>,
     fence: Option<Fence>,
     prepared: usize,
+    palette: colors::Palette,
 }
 
 impl Drafting {
@@ -460,6 +462,7 @@ impl Drafting {
             presets: Vec::new(),
             fence: None,
             prepared: 0,
+            palette: colors::Palette::default(),
         };
         if brief.is_some() {
             draft.clear()?;

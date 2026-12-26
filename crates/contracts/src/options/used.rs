@@ -1,4 +1,5 @@
 use super::ClipType;
+use crate::color::{CameraLogDto, ColorLineDto, ColorStepDto};
 use crate::effects::BlendDto;
 use crate::model::{
     CaptionLook, ClipDto, ClipKind, ColorDto, KeyDto, LookDto, LookProperty, TextStyleDto,
@@ -30,6 +31,7 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         ColorDto::default(),
         VolumeDto::default(),
     );
+    let stepped = |has: fn(&ColorStepDto) -> bool| clip.color_steps.iter().any(has);
     let animated = |property| clip.is_animated(property);
     let (own, usual) = (clip.graphic.design.as_deref(), TextStyleDto::default());
     match id {
@@ -63,6 +65,12 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         }
         "color.curve" => color.curve != plain.curve,
         "color.lut" => clip.lut.is_some(),
+        "color.steps" => !clip.color_steps.is_empty(),
+        "color.curves" => stepped(|step| step.curves.has(ColorLineDto::TONES)),
+        "color.hue-curves" => stepped(|step| step.curves.has(ColorLineDto::CHANGES)),
+        "color.tone" => stepped(|step| step.tone.is_some()),
+        "color.looks" => stepped(|step| !step.look.is_empty()),
+        "color.camera" => clip.camera != CameraLogDto::None,
         "sound.gain" => volume.gain_db != quiet.gain_db,
         "sound.fades" => {
             (volume.fade_in_ticks, volume.fade_out_ticks)
@@ -140,6 +148,8 @@ mod tests {
             effects: Vec::new(),
             blend: BlendDto::Normal,
             details: crate::ClipDetailsDto::default(),
+            color_steps: Vec::new(),
+            camera: CameraLogDto::None,
             graphic: crate::GraphicDto::default(),
         }
     }

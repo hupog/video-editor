@@ -3,6 +3,7 @@ mod brand_store;
 mod branding;
 mod captioning;
 mod captions;
+mod colors;
 mod delivery;
 mod drafting;
 mod effects;

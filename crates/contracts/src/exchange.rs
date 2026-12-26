@@ -55,6 +55,7 @@ pub enum LossKindDto {
     Nested,
     Shapes,
     PacedNested,
+    KeptPitch,
 }
 
 impl LossKindDto {
@@ -127,6 +128,10 @@ impl LossKindDto {
             Self::Shapes => (
                 "formas, que no se llevan",
                 "shapes, which are not carried over",
+            ),
+            Self::KeptPitch => (
+                "clips que conservan el tono de la voz, que hay que volver a activar en el otro programa",
+                "clips that keep the pitch of the voice, which must be turned on again in the other program",
             ),
             Self::PacedNested => (
                 "clips anidados al revés, congelados o de velocidad variable, que no se llevan",

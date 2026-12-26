@@ -2,6 +2,8 @@
 
 #[path = "workflow/brand.rs"]
 mod brand;
+#[path = "workflow/colors.rs"]
+mod colors;
 #[path = "workflow/effects.rs"]
 mod effects;
 #[path = "workflow/examples.rs"]
@@ -225,6 +227,15 @@ impl MediaPreview for FakeMedia {
     fn waveform(&self, _: &Asset, _: &CancelFlag) -> Result<Vec<u8>, MediaError> {
         Ok(Vec::new())
     }
+
+    fn frame(
+        &self,
+        timeline: &Timeline,
+        _: &HashMap<AssetId, Asset>,
+        at: TimeCode,
+    ) -> Result<Thumbnail, MediaError> {
+        Ok(colors::painted(timeline, at))
+    }
 }
 
 struct Script {
@@ -318,7 +329,11 @@ struct Setup {
 }
 
 #[derive(Default)]
-struct FakePlayer(Mutex<Vec<(u32, u32, usize)>>, AtomicUsize);
+struct FakePlayer(
+    Mutex<Vec<(u32, u32, usize)>>,
+    AtomicUsize,
+    Mutex<Option<domain::Comparison>>,
+);
 
 impl PlaybackEngine for FakePlayer {
     fn show(&self, timeline: Arc<Timeline>, _: HashMap<AssetId, Asset>, light: LightCopies) {
@@ -333,6 +348,12 @@ impl PlaybackEngine for FakePlayer {
     fn pause(&self) {}
 
     fn seek(&self, _: TimeCode) {}
+
+    fn compare(&self, comparison: Option<domain::Comparison>) {
+        *self.2.lock().unwrap() = comparison;
+    }
+
+    fn reveal(&self, _: Option<domain::ColorStepId>) {}
 
     fn state(&self) -> PlaybackState {
         PlaybackState::default()

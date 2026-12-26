@@ -1,6 +1,7 @@
 use crate::branding;
 use crate::captioning;
 use crate::captions;
+use crate::colors;
 use crate::effects::{self, easing, transition_kind};
 use crate::facade::catalog;
 use crate::formats;
@@ -169,6 +170,7 @@ fn own_commands(
         | TimelineCommandDto::SetMask { .. }
         | TimelineCommandDto::HoldMask { .. }
         | TimelineCommandDto::ChangeEffects { .. }
+        | TimelineCommandDto::ChangeColor { .. }
         | TimelineCommandDto::SetBlend { .. }
         | TimelineCommandDto::ApplyMove { .. }) => {
             return picture(request, timeline, assets);
@@ -227,6 +229,9 @@ fn picture(
         }
         TimelineCommandDto::ChangeEffects { clip, change } => {
             return effects::changed(find(timeline, clip)?.1, change);
+        }
+        TimelineCommandDto::ChangeColor { clips, change } => {
+            return colors::changed(timeline, &clips, &change);
         }
         TimelineCommandDto::SetBlend { clip, blend } => effects::blended(clip, blend),
         TimelineCommandDto::ApplyMove {

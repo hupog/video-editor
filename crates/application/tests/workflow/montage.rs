@@ -548,3 +548,74 @@ async fn a_clip_is_cut_by_the_shots_of_its_recording() {
     let undone = setup.core.undo(setup.project).await.unwrap();
     assert_eq!(pictures(&undone).len(), 2);
 }
+
+#[tokio::test]
+async fn the_color_steps_and_the_design_of_a_clip_are_pasted_too() {
+    let (setup, before) = draft(Vec::new()).await;
+    let first = clips(&before, TrackType::Video)[0].id;
+    let second = clips(&before, TrackType::Video)[1].id;
+    let title = |text: &str, at_ticks| TimelineCommandDto::PlaceTitle {
+        text: text.into(),
+        at_ticks,
+        duration_ticks: SECOND,
+    };
+    let change = |change| TimelineCommandDto::ChangeColor {
+        clips: vec![first],
+        change,
+    };
+    let step = contracts::ColorStepDto::default();
+    let commands = vec![
+        change(contracts::ColorChangeDto::Steps {
+            steps: vec![step.clone()],
+        }),
+        change(contracts::ColorChangeDto::SetCamera {
+            camera: contracts::CameraLogDto::SLog3,
+        }),
+        title("Uno", 0),
+        title("Dos", 3 * SECOND),
+    ];
+    let styled = edited(&setup, commands).await;
+    let titles = || -> Vec<ClipDto> {
+        let all = styled.tracks.iter().flat_map(|track| &track.clips);
+        let titles = all.filter(|clip| matches!(clip.kind, ClipKind::Title { .. }));
+        titles.cloned().collect()
+    };
+    let moves = TimelineCommandDto::SetMotion {
+        clip: titles()[0].id,
+        entrance: Some(contracts::MotionDto {
+            kind: contracts::MotionKindDto::Fade,
+            duration_ticks: SECOND / 4,
+        }),
+        exit: None,
+        whole_track: false,
+    };
+    edited(&setup, vec![moves]).await;
+    for (from, to, group) in [
+        (first, second, AttributeGroup::Color),
+        (titles()[0].id, titles()[1].id, AttributeGroup::Design),
+    ] {
+        let content = setup.core.copy(setup.project, vec![from]).await.unwrap();
+        let paste = MontageDto::PasteAttributes {
+            content,
+            clips: vec![to],
+            groups: vec![group],
+        };
+        edited(&setup, vec![paste.into()]).await;
+    }
+    let after = setup.core.snapshot(setup.project).await.unwrap();
+    let find = |id| {
+        let mut all = after.tracks.iter().flat_map(|track| &track.clips);
+        all.find(|clip| clip.id == id).unwrap()
+    };
+    let graded = find(second);
+    assert_eq!(graded.camera, contracts::CameraLogDto::SLog3);
+    assert_eq!(graded.color_steps.len(), 1);
+    assert_ne!(graded.color_steps[0].id, step.id);
+    let moved = find(titles()[1].id);
+    assert_eq!(
+        moved.graphic.entrance,
+        find(titles()[0].id).graphic.entrance
+    );
+    assert!(moved.graphic.entrance.is_some());
+    assert_eq!(moved.kind, titles()[1].kind);
+}

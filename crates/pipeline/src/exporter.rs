@@ -1,5 +1,5 @@
 use crate::mixer::{Mixer, Scene, Unreadable, check_recordings};
-use crate::painter::{Painter, graphics};
+use crate::painter::{Painter, Viewed, graphics};
 use audio::{LoudnessMeter, SOUND_BLOCK, amplify, frames, gain_for};
 use domain::{
     CancelFlag, Container, ExportRequest, MediaError, TimeCode, VideoCodec, VideoExporter,
@@ -181,7 +181,7 @@ impl<'a> Artist<'a> {
     fn draw_master(&mut self, time: TimeCode) -> Result<Drawn, MediaError> {
         let request = self.request;
         self.painter
-            .compose(&request.timeline, &request.assets, time)?;
+            .compose(&request.timeline, &request.assets, time, &Viewed::default())?;
         let composed = self.painter.surface(0).view;
         let master = self.master.as_ref();
         let read = master.map(|master| master.read(&composed));

@@ -1,8 +1,8 @@
 use crate::{CliError, Services, edit};
 use clap::{Args, Subcommand, ValueEnum};
 use contracts::{
-    MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto, SubtitleFormatDto,
-    SubtitleOutputDto, TICKS_PER_SECOND, TimelineCommandDto,
+    ImportedSubtitlesDto, MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto,
+    SubtitleFormatDto, SubtitleOutputDto, TICKS_PER_SECOND, TimelineCommandDto,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -133,7 +133,15 @@ pub enum TitleAction {
     #[command(about = "Trae los subtítulos de un archivo SRT o VTT y sustituye los que haya")]
     Import { project: Uuid, file: String },
     #[command(about = "Guarda los subtítulos en un archivo .srt o .vtt")]
-    Export { project: Uuid, file: String },
+    Export {
+        project: Uuid,
+        file: String,
+        #[arg(
+            long,
+            help = "Reemplaza el archivo si ya existe; sin esto se le pone un número"
+        )]
+        replace: bool,
+    },
     #[command(about = "Limita las letras por línea y las líneas de los subtítulos")]
     Limit {
         project: Uuid,
@@ -142,6 +150,14 @@ pub enum TitleAction {
         #[arg(long, default_value_t = 2)]
         lines: u8,
     },
+}
+
+fn imported(found: &ImportedSubtitlesDto, out: &mut (dyn Write + Send)) -> std::io::Result<()> {
+    writeln!(out, "{} subtítulos añadidos", found.added)?;
+    if found.ignored > 0 {
+        writeln!(out, "{} no se pudieron usar", found.ignored)?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn run<S: Services>(
@@ -223,23 +239,22 @@ pub(crate) async fn run<S: Services>(
             letters,
             lines,
         } => {
-            let line_letters = letters;
             let command = TimelineCommandDto::FitCaptions {
-                line_letters,
+                line_letters: letters,
                 lines,
             };
             (project, command)
         }
         TitleAction::Import { project, file } => {
             let found = services.import_subtitles(project, file).await?;
-            writeln!(out, "{} subtítulos añadidos", found.added)?;
-            if found.ignored > 0 {
-                writeln!(out, "{} no se pudieron usar", found.ignored)?;
-            }
-            return Ok(());
+            return Ok(imported(&found, out)?);
         }
-        TitleAction::Export { project, file } => {
-            services.export_subtitles(project, file.clone()).await?;
+        TitleAction::Export {
+            project,
+            file,
+            replace,
+        } => {
+            let file = services.export_subtitles(project, file, replace).await?;
             writeln!(out, "Subtítulos guardados en {file}")?;
             return Ok(());
         }
@@ -276,9 +291,12 @@ mod tests {
             &["export", "PROJECT", "a.mp4", "--subtitles", "video-and-vtt"],
         )
         .await;
+        told(&services, &["export", "PROJECT", "a.mp4", "--replace"]).await;
         let sent = services.studio.exports.lock().unwrap();
         let wanted = SubtitleOutputDto::Both(SubtitleFormatDto::Vtt);
         assert_eq!(sent[0].subtitles, wanted);
+        assert!(!sent[0].settings.replaces_subtitles);
+        assert!(sent[1].settings.replaces && sent[1].settings.replaces_subtitles);
     }
 
     #[test]

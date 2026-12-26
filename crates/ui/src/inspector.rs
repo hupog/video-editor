@@ -4,6 +4,7 @@ mod titles;
 pub(crate) use effects::{PresetMessage, Presets, Section};
 
 use crate::brand;
+use crate::coloring::Coloring;
 use crate::easing;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
@@ -15,10 +16,10 @@ use crate::texts::Language;
 use crate::timeline::Spot;
 use crate::toolbox::{self, Visible};
 use contracts::{
-    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, EffectChangeDto,
-    EffectParameterDto, GraphicDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto,
-    MaskShapeDto, TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType,
-    TransitionDto, VolumeDto, is_in_use,
+    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, ColorStepDto, Curve,
+    EffectChangeDto, EffectParameterDto, GraphicDto, KeyDto, KeyframeDto, LookDto, LookProperty,
+    LutDto, MaskDto, MaskShapeDto, TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto,
+    TrackType, TransitionDto, VolumeDto, is_in_use,
 };
 use iced::widget::{Column, Row, column, row, scrollable, text, text_editor, text_input};
 use iced::{Center, Element, Fill};
@@ -103,6 +104,7 @@ pub(crate) struct Inspected {
     mask: Option<MaskDto>,
     visible: Visible,
     presets: Presets,
+    coloring: Coloring,
     unfolded: Option<Section>,
     handles: Option<([i16; 4], Group)>,
 }
@@ -163,6 +165,7 @@ impl Inspected {
             mask: clip.mask,
             visible: Visible::default(),
             presets: Presets::default(),
+            coloring: Coloring::default(),
             unfolded: None,
             handles: None,
             mixer: timeline
@@ -206,6 +209,14 @@ impl Inspected {
             },
         };
         is_used || self.visible.shows(option)
+    }
+
+    pub(crate) fn set_coloring(&mut self, coloring: Coloring) {
+        self.coloring = coloring;
+    }
+
+    pub(crate) fn color_steps(&self) -> &[ColorStepDto] {
+        &self.source.color_steps
     }
 
     pub(crate) fn with_kit(self, kit: Arc<BrandKitDto>) -> Self {
@@ -742,6 +753,8 @@ impl Inspected {
         if self.has("color.lut") {
             content.push(self.lut(language));
         }
+        let has = |option: &str| self.has(option);
+        content.extend(self.coloring.panel(&self.source, &has, language));
         if self.has("effect.mask") || self.has("effect.mask-face") {
             content.push(self.masking(language, playhead));
         }
@@ -1236,6 +1249,8 @@ mod tests {
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
             details: contracts::ClipDetailsDto::default(),
+            color_steps: Vec::new(),
+            camera: contracts::CameraLogDto::None,
             graphic: GraphicDto::default(),
         };
         let timeline = TimelineDto {

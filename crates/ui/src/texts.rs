@@ -8,7 +8,47 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 98] = [
+const REASONS: [(&str, &str, &str); 106] = [
+    (
+        "up to 8 color steps",
+        "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
+        "A clip takes up to 8 color steps. Remove one first.",
+    ),
+    (
+        "clip has no color changes",
+        "Este clip no tiene cambios de color que guardar.",
+        "This clip has no color changes to save.",
+    ),
+    (
+        "ready look already has",
+        "Ese nombre es de un estilo preparado. Elige otro.",
+        "That is the name of a ready look. Choose another.",
+    ),
+    (
+        "matched to itself",
+        "Un clip no se puede igualar consigo mismo.",
+        "A clip cannot be matched to itself.",
+    ),
+    (
+        "no picture at that time",
+        "Lleva el cursor a una imagen del vídeo para guardarla.",
+        "Move the playhead over a picture of the video to save it.",
+    ),
+    (
+        "up to 30 stills",
+        "Un proyecto guarda hasta 30 imágenes. Borra alguna antes.",
+        "A project keeps up to 30 stills. Delete one first.",
+    ),
+    (
+        "name is empty or too long",
+        "Escribe un nombre de hasta 60 letras.",
+        "Write a name of up to 60 letters.",
+    ),
+    (
+        "does not have this color step",
+        "Ese paso de color ya no está en el clip.",
+        "That color step is no longer on the clip.",
+    ),
     (
         "the subtitle file cannot be read",
         "No se puede leer ese archivo de subtítulos.",

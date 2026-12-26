@@ -4,13 +4,14 @@ use crate::mapping::{self, invalid};
 use crate::subtitles::{self, Cue, LARGEST_FILE};
 use async_trait::async_trait;
 use contracts::{
-    ImportedSubtitlesDto, Result, SubtitleFormatDto, SubtitleOutputDto, SubtitleService,
+    ExportDto, ImportedSubtitlesDto, Result, SubtitleFormatDto, SubtitleOutputDto, SubtitleService,
 };
 use domain::{
     AssetCatalog, Container, EditCommand, ExportRequest, Origin, ProjectId, Timeline, TrackKind,
     TrackState,
 };
-use std::io::Read;
+use std::fs::File;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -21,7 +22,7 @@ fn content(path: &Path) -> Result<Vec<u8>> {
     if !is_file {
         return Err(invalid("the subtitle file cannot be read"));
     }
-    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let file = File::open(path).map_err(unreadable)?;
     let mut data = Vec::new();
     let mut limited = file.take(LARGEST_FILE + 1);
     let size = limited.read_to_end(&mut data).map_err(unreadable)?;
@@ -53,33 +54,41 @@ fn without_captions(timeline: &Timeline) -> Vec<EditCommand> {
     hidden(timeline).into_iter().chain(nested).collect()
 }
 
-fn beside(video: &Path, format: SubtitleFormatDto, replaces: bool) -> PathBuf {
-    let extension = format.extension();
-    let first = video.with_extension(extension);
-    let stem = video.file_stem().unwrap_or_default().to_string_lossy();
-    let others = (2..).map(|copy| video.with_file_name(format!("{stem} ({copy}).{extension}")));
-    std::iter::once(first.clone())
-        .chain(others)
-        .find(|path| replaces || !path.exists())
-        .unwrap_or(first)
-}
-
-fn save(path: &Path, cues: &[Cue], format: SubtitleFormatDto) -> Result<()> {
+fn save(asked: &Path, cues: &[Cue], format: SubtitleFormatDto, replaces: bool) -> Result<PathBuf> {
     let text = subtitles::written(cues, format);
-    std::fs::write(path, text).map_err(|_| invalid("the subtitle file cannot be written"))
+    let failed = |_| invalid("the subtitle file cannot be written");
+    if replaces {
+        std::fs::write(asked, text).map_err(failed)?;
+        return Ok(asked.to_owned());
+    }
+    let extension = asked.extension().unwrap_or_default().to_string_lossy();
+    let stem = asked.file_stem().unwrap_or_default().to_string_lossy();
+    let mut path = asked.to_owned();
+    let mut copy = 2;
+    let mut file = loop {
+        match File::create_new(&path) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                path.set_file_name(format!("{stem} ({copy}).{extension}"));
+                copy += 1;
+            }
+            created => break created.map_err(failed)?,
+        }
+    };
+    file.write_all(text.as_bytes()).map_err(failed)?;
+    Ok(path)
 }
 
 impl Shared {
     pub(super) fn deliver(
         &self,
         request: &ExportRequest,
-        output: SubtitleOutputDto,
+        options: &ExportDto,
         job: &JobHandle,
         report: &dyn Fn(f32),
     ) -> Result<Option<PathBuf>> {
         let output = match request.encoding.container {
             Container::Image => SubtitleOutputDto::InVideo,
-            _ => output,
+            _ => options.subtitles,
         };
         let cues = subtitles::cues(&request.timeline);
         let cues = match request.range {
@@ -87,7 +96,6 @@ impl Shared {
             None => cues,
         };
         let has_captions = !cues.is_empty();
-        let replaces = request.output.exists();
         let apart = if output.is_in_video() || !has_captions {
             None
         } else {
@@ -111,9 +119,13 @@ impl Shared {
         let Some(format) = output.file().filter(|_| has_captions) else {
             return Ok(None);
         };
-        let path = beside(&request.output, format, replaces);
-        save(&path, &cues, format)?;
-        Ok(Some(path))
+        let path = request.output.with_extension(format.extension());
+        let confirmed = options
+            .replaceable_subtitles()
+            .filter(|_| options.settings.replaces_subtitles)
+            .and_then(|asked| std::path::absolute(asked).ok());
+        let replaces = confirmed.is_some_and(|asked| asked == path);
+        save(&path, &cues, format, replaces).map(Some)
     }
 
     fn import_subtitles(&self, id: ProjectId, path: &Path) -> Result<ImportedSubtitlesDto> {
@@ -130,7 +142,7 @@ impl Shared {
         })
     }
 
-    fn export_subtitles(&self, id: ProjectId, path: &Path) -> Result<()> {
+    fn export_subtitles(&self, id: ProjectId, path: &Path, replaces: bool) -> Result<String> {
         let is = |format: SubtitleFormatDto| {
             path.extension()
                 .is_some_and(|own| own.eq_ignore_ascii_case(format.extension()))
@@ -144,7 +156,7 @@ impl Shared {
         if cues.is_empty() {
             return Err(invalid("the video has no captions"));
         }
-        save(path, &cues, format)
+        save(path, &cues, format, replaces).map(|path| path.display().to_string())
     }
 }
 
@@ -155,8 +167,13 @@ impl SubtitleService for Core {
         blocking(move || shared.import_subtitles(id, Path::new(&path))).await
     }
 
-    async fn export_subtitles(&self, project: Uuid, path: String) -> Result<()> {
+    async fn export_subtitles(
+        &self,
+        project: Uuid,
+        path: String,
+        replaces: bool,
+    ) -> Result<String> {
         let (shared, id) = (Arc::clone(&self.shared), ProjectId::from_uuid(project));
-        blocking(move || shared.export_subtitles(id, Path::new(&path))).await
+        blocking(move || shared.export_subtitles(id, Path::new(&path), replaces)).await
     }
 }

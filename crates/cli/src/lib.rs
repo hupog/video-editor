@@ -1,4 +1,5 @@
 mod brand;
+mod color;
 mod effects;
 mod examples;
 mod formats;
@@ -13,12 +14,13 @@ mod web;
 
 pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
+pub use color::{ColorAction, Source};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
-    BriefDto, ClipKind, EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService,
-    ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome,
-    JobService, JobState, LanguageDto, MediaLibraryService, MontageService, PostService,
-    ProjectService, RhythmService, ServiceError, SettingsService, SubtitleOutputDto,
+    BriefDto, ClipKind, ColorService, EditorialProfileDto, EffectPresetService, ExampleChoiceDto,
+    ExampleService, ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId,
+    JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, MontageService,
+    PostService, ProjectService, RhythmService, ServiceError, SettingsService, SubtitleOutputDto,
     SubtitleService, SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
     TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
@@ -56,6 +58,7 @@ pub trait Services:
     + BrandService
     + PostService
     + EffectPresetService
+    + ColorService
     + ExchangeService
     + SubtitleService
 {
@@ -80,6 +83,7 @@ impl<T> Services for T where
         + BrandService
         + PostService
         + EffectPresetService
+        + ColorService
         + ExchangeService
         + SubtitleService
 {
@@ -403,6 +407,11 @@ pub enum Command {
         #[command(subcommand)]
         action: EffectAction,
     },
+    #[command(about = "Cambia, iguala, guarda y copia el color de los clips")]
+    Color {
+        #[command(subcommand)]
+        action: ColorAction,
+    },
     #[command(
         about = "Permite o prohíbe enviar textos y números a la IA en la nube: petición, perfil, transcripciones y resumen de vídeos de ejemplo"
     )]
@@ -524,6 +533,7 @@ pub async fn run<S: Services>(
         Command::Rhythm { action } => rhythm::run(services, action, out).await?,
         Command::Brand { action } => brand::run(services, action, out).await?,
         Command::Effects { action } => effects::run(services, action, out).await?,
+        Command::Color { action } => color::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,

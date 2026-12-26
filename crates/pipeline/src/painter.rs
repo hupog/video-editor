@@ -1,8 +1,11 @@
-use domain::{Asset, AssetId, ClipId, Cube, MediaError, MediaKind, TimeCode, Timeline};
+use domain::{
+    Asset, AssetId, BlendMode, CameraLog, ClipId, ColorAdjust, ColorStepId, Cube, Fit, MaskShape,
+    MediaError, MediaKind, TimeCode, Timeline,
+};
 use media_io::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
 use render::{
-    Change, Compositor, Drawing, Grading, Layer, LayerSource, Matrix, Nv12Frame, Pixels, Planes,
-    RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, clips_near, layers_at,
+    Change, Compositor, Drawing, Grading, Layer, LayerSource, MaskArea, Matrix, Nv12Frame, Pixels,
+    Planes, RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, clips_near, layers_at,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +32,19 @@ struct Opened {
     reader: VideoReader,
 }
 
+pub(crate) enum Side {
+    WithoutColor(Arc<Timeline>),
+    Still(video_surface::Picture),
+}
+
+#[derive(Default)]
+pub(crate) struct Viewed {
+    pub(crate) side: Option<(Side, f32)>,
+    pub(crate) revealed: Option<ColorStepId>,
+}
+
 pub(crate) struct Painter {
+    side: ClipId,
     size: (u32, u32),
     compositor: Compositor,
     text: TextEngine,
@@ -44,6 +59,7 @@ impl Painter {
     pub(crate) fn new(gpu: GpuHandle, size: (u32, u32), fonts: &Path) -> Self {
         let (ready, prepared) = channel();
         Self {
+            side: ClipId::generate(),
             size,
             compositor: Compositor::new(gpu, size),
             text: TextEngine::new(fonts.to_owned()),
@@ -77,7 +93,7 @@ impl Painter {
         assets: &Assets,
         time: TimeCode,
     ) -> Result<Nv12Frame, MediaError> {
-        self.draw(timeline, assets, time, |compositor, drawings| {
+        self.draw((timeline, None), assets, time, |compositor, drawings| {
             compositor.render(drawings).map_err(graphics)
         })
     }
@@ -87,9 +103,29 @@ impl Painter {
         timeline: &Timeline,
         assets: &Assets,
         time: TimeCode,
+        viewed: &Viewed,
     ) -> Result<(), MediaError> {
-        self.draw(timeline, assets, time, |compositor, drawings| {
-            compositor.compose(drawings);
+        let side = self.side;
+        let shown = (timeline, viewed.revealed);
+        let Some((other, split)) = &viewed.side else {
+            return self.draw(shown, assets, time, |compositor, drawings| {
+                compositor.compose(drawings);
+                Ok(())
+            });
+        };
+        match other {
+            Side::WithoutColor(plain) => {
+                self.draw((plain, None), assets, time, |compositor, drawings| {
+                    compositor.compose_side(side, drawings);
+                    Ok(())
+                })?;
+            }
+            Side::Still(picture) => self.compositor.keep_side(side, picture),
+        }
+        self.draw(shown, assets, time, |compositor, drawings| {
+            let mut every = drawings.to_vec();
+            every.push(beside(side, *split));
+            compositor.compose(&every);
             Ok(())
         })
     }
@@ -129,12 +165,17 @@ impl Painter {
 
     fn draw<T>(
         &mut self,
-        timeline: &Timeline,
+        (timeline, revealed): (&Timeline, Option<ColorStepId>),
         assets: &Assets,
         time: TimeCode,
         finish: impl FnOnce(&mut Compositor, &[Drawing<'_>]) -> Result<T, MediaError>,
     ) -> Result<T, MediaError> {
-        let layers = layers_at(timeline, time);
+        let mut layers = layers_at(timeline, time);
+        if let Some(step) = revealed {
+            for layer in &mut layers {
+                layer.reveal(step);
+            }
+        }
         while let Ok((clip, opened)) = self.prepared.try_recv() {
             self.warming.remove(&clip);
             self.readers.entry(clip).or_insert(opened);
@@ -225,7 +266,11 @@ impl<'a> Ready<'a> {
         Some(match &layer.source {
             LayerSource::Media { .. } => {
                 let reader = &self.readers.get(&layer.clip)?.reader;
-                Pixels::Video(planes(reader.current()?, reader.rotation()))
+                let planes = planes(reader.current()?, reader.rotation());
+                Pixels::Video(Planes {
+                    transfer: recorded(layer.camera).unwrap_or(planes.transfer),
+                    ..planes
+                })
             }
             LayerSource::Title { .. } | LayerSource::Caption { .. } | LayerSource::Shape { .. } => {
                 Pixels::Text(self.texts.get(&layer.clip)?)
@@ -286,6 +331,32 @@ fn opened(path: &Path, still: bool, start: TimeCode) -> Option<VideoReader> {
         .ok()
 }
 
+fn beside<'a>(side: ClipId, split: f32) -> Drawing<'a> {
+    Drawing {
+        clip: side,
+        pixels: Pixels::Nested,
+        fit: Fit::Contain,
+        x: 0.0,
+        y: 0.0,
+        scale: 1.0,
+        rotation_degrees: 0.0,
+        opacity: 1.0,
+        color: ColorAdjust::default(),
+        grading: None,
+        mask: Some(MaskArea {
+            shape: MaskShape::Rectangle,
+            x: split / 2.0,
+            y: 0.5,
+            width: split.max(0.001),
+            height: 2.0,
+            feather: 0.0,
+            inverted: false,
+        }),
+        effects: &[],
+        blend: BlendMode::Normal,
+    }
+}
+
 fn drawing<'a>(layer: &'a Layer<'a>, pixels: Pixels<'a>) -> Drawing<'a> {
     Drawing {
         clip: layer.clip,
@@ -302,6 +373,16 @@ fn drawing<'a>(layer: &'a Layer<'a>, pixels: Pixels<'a>) -> Drawing<'a> {
         effects: &layer.effects,
         blend: layer.blend,
     }
+}
+
+const fn recorded(camera: CameraLog) -> Option<TransferCurve> {
+    Some(match camera {
+        CameraLog::None => return None,
+        CameraLog::SLog3 => TransferCurve::SLog3,
+        CameraLog::CLog3 => TransferCurve::CLog3,
+        CameraLog::VLog => TransferCurve::VLog,
+        CameraLog::DLog => TransferCurve::DLog,
+    })
 }
 
 fn planes(picture: &Picture, rotation_degrees: i32) -> Planes<'_> {

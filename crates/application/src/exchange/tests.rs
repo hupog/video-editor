@@ -532,9 +532,11 @@ fn clips_of_another_speed_leave_with_their_mean_one_and_are_reported() {
     }]);
     let (shown, ramped) = paced(domain::Pace {
         ramp: Some(fast),
+        keep_pitch: true,
         ..domain::Pace::default()
     });
     assert!(kinds(&ramped).contains(&LossKindDto::SpeedChanges));
+    assert!(kinds(&ramped).contains(&LossKindDto::KeptPitch));
     let cut = &ramped.lanes[0].cuts[0];
     assert_eq!(cut.speed.num(), 2 * cut.speed.den());
     assert_eq!(cut.duration, shown.duration);

@@ -1,9 +1,12 @@
-use crate::effects::{LEVELS, Pass, Plan, Spot};
+use crate::effects::{ActiveEffect, LEVELS, Plan, Spot, StepData};
+use crate::grades::TABLE_SIZE;
+use std::collections::HashMap;
 use std::num::NonZeroU64;
 use video_surface::GpuHandle;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const STRIDE: usize = 256;
+const KEPT_CURVES: usize = 64;
 
 pub(crate) struct Passes {
     gpu: GpuHandle,
@@ -11,6 +14,8 @@ pub(crate) struct Passes {
     pictures_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     effect: wgpu::RenderPipeline,
+    graded: wgpu::RenderPipeline,
+    curves: HashMap<u64, wgpu::TextureView>,
     between: wgpu::RenderPipeline,
     placed: wgpu::RenderPipeline,
     blended: wgpu::RenderPipeline,
@@ -23,6 +28,7 @@ pub(crate) struct Passes {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Work {
     Effect,
+    Graded,
     Between,
     Placed,
     Blended,
@@ -37,7 +43,8 @@ impl Passes {
                 concat!(
                     include_str!("passes.wgsl"),
                     include_str!("effects.wgsl"),
-                    include_str!("transitions.wgsl")
+                    include_str!("transitions.wgsl"),
+                    include_str!("grades.wgsl")
                 )
                 .into(),
             ),
@@ -56,6 +63,8 @@ impl Passes {
         };
         Self {
             effect: pipeline("effect", None),
+            graded: pipeline("graded", None),
+            curves: HashMap::new(),
             between: pipeline("between", None),
             placed: pipeline("placed", Some(over)),
             blended: pipeline("blended", None),
@@ -74,9 +83,45 @@ impl Passes {
         }
     }
 
-    pub(crate) fn queue(&mut self, data: &Pass) -> u32 {
+    pub(crate) fn keep_curves(&mut self, effects: &[ActiveEffect]) {
+        for effect in effects {
+            let ActiveEffect::Graded(step) = effect else {
+                continue;
+            };
+            let Some(mark) = step.curves().filter(|_| step.is_seen()) else {
+                continue;
+            };
+            if !self.curves.contains_key(&mark) {
+                self.curves.insert(mark, self.table(&step.table()));
+            }
+        }
+    }
+
+    pub(crate) fn forget_old_curves(&mut self) {
+        if self.curves.len() > KEPT_CURVES {
+            self.curves.clear();
+        }
+    }
+
+    fn table(&self, data: &[u8]) -> wgpu::TextureView {
+        let (width, height) = TABLE_SIZE;
+        let table = target(&self.gpu.device, TABLE_SIZE);
+        self.gpu.queue.write_texture(
+            table.texture().as_image_copy(),
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 8),
+                rows_per_image: Some(height),
+            },
+            table.texture().size(),
+        );
+        table
+    }
+
+    pub(crate) fn queue(&mut self, data: &[u8]) -> u32 {
         let offset = self.queued.len();
-        self.queued.extend_from_slice(bytemuck::bytes_of(data));
+        self.queued.extend_from_slice(data);
         self.queued.resize(offset + STRIDE, 0);
         u32::try_from(offset).unwrap_or(0)
     }
@@ -113,7 +158,7 @@ impl Passes {
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: &buffer,
                         offset: 0,
-                        size: NonZeroU64::new(size_of::<Pass>() as u64),
+                        size: NonZeroU64::new(STRIDE as u64),
                     }),
                 },
                 wgpu::BindGroupEntry {
@@ -129,6 +174,7 @@ impl Passes {
         match spot {
             Spot::Full(side) => &self.full[side],
             Spot::Small { level, side } => &self.small[level - 1][side],
+            Spot::Curves(mark) => self.curves.get(&mark).unwrap_or(&self.full[1]),
         }
     }
 
@@ -137,7 +183,11 @@ impl Passes {
             let offset = first + index * u32::try_from(STRIDE).unwrap_or(0);
             let pictures = [self.picture(step.from), self.picture(step.soft)];
             let to = self.picture(step.to);
-            self.draw(encoder, Work::Effect, pictures, to, offset);
+            let work = match step.data {
+                StepData::Effect(_) => Work::Effect,
+                StepData::Grade(_) => Work::Graded,
+            };
+            self.draw(encoder, work, pictures, to, offset);
         }
     }
 
@@ -167,6 +217,7 @@ impl Passes {
             });
         let (pipeline, load) = match work {
             Work::Effect => (&self.effect, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)),
+            Work::Graded => (&self.graded, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)),
             Work::Between => (&self.between, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)),
             Work::Placed => (&self.placed, wgpu::LoadOp::Load),
             Work::Blended => (&self.blended, wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)),
@@ -209,7 +260,7 @@ fn data_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: NonZeroU64::new(size_of::<Pass>() as u64),
+                    min_binding_size: NonZeroU64::new(STRIDE as u64),
                 },
                 count: None,
             },

@@ -16,6 +16,7 @@ pub enum Settings {
     Speed,
     Transition,
     Effects,
+    Design,
 }
 
 impl From<Settings> for AttributeGroup {
@@ -28,6 +29,7 @@ impl From<Settings> for AttributeGroup {
             Settings::Speed => Self::Speed,
             Settings::Transition => Self::Transition,
             Settings::Effects => Self::Effects,
+            Settings::Design => Self::Design,
         }
     }
 }

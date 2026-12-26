@@ -115,10 +115,11 @@ pub enum AttributeGroup {
     Speed,
     Transition,
     Effects,
+    Design,
 }
 
 impl AttributeGroup {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Picture,
         Self::Color,
         Self::Mask,
@@ -126,6 +127,7 @@ impl AttributeGroup {
         Self::Speed,
         Self::Transition,
         Self::Effects,
+        Self::Design,
     ];
 }
 

@@ -132,6 +132,13 @@ fn clock(ticks: i64) -> String {
 }
 
 impl Delivery {
+    pub(crate) fn between(marks: Option<(i64, i64)>) -> Self {
+        Self {
+            range: marks.unzip(),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn update(&mut self, message: Message, playhead: i64) {
         let settings = &mut self.settings;
         match message {
@@ -362,7 +369,9 @@ mod tests {
                 .filter(|(_, _, files)| files.contains(&file));
             assert_eq!(families.count(), 1, "{file:?}");
         }
-        let mut delivery = Delivery::default();
+        let marked = Delivery::between(Some((20, 60)));
+        assert_eq!(marked.settings(10, 100).range_ticks, Some((20, 60)));
+        let mut delivery = Delivery::between(None);
         delivery.update(Message::StartHere, 50);
         delivery.update(Message::EndHere, 80);
         assert_eq!(delivery.settings(10, 100).range_ticks, Some((50, 80)));

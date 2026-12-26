@@ -18,7 +18,7 @@ impl SubtitleService for FakeServices {
         })
     }
 
-    async fn export_subtitles(&self, project: Uuid, _: String) -> Result<()> {
-        self.snapshot(project).await.map(|_| ())
+    async fn export_subtitles(&self, project: Uuid, path: String, _: bool) -> Result<String> {
+        self.snapshot(project).await.map(|_| path)
     }
 }

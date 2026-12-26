@@ -1,5 +1,6 @@
 mod animated;
 mod brand;
+mod color;
 mod cube;
 mod edit;
 mod effects;
@@ -30,6 +31,10 @@ pub use animated::{Animated, Easing, Handles, Keyframe};
 pub use brand::{
     BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandPart, BrandTemplate, Corner,
 };
+pub use color::{
+    CameraLog, ColorCurves, ColorLook, ColorMeasure, ColorStep, LookBase, MAX_COLOR_STEPS, Tone,
+    curve_value, hue_saturation_light, ready_looks,
+};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use effects::{
@@ -47,8 +52,8 @@ pub use graphics::{
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{
-    AssetId, ClipId, EffectId, ExampleId, GroupId, LinkId, MarkerId, ProjectId, SequenceId,
-    StyleId, TrackId, VersionId,
+    AssetId, ClipId, ColorStepId, EffectId, ExampleId, GroupId, LinkId, MarkerId, ProjectId,
+    SequenceId, StyleId, TrackId, VersionId,
 };
 pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,
@@ -56,10 +61,10 @@ pub use media::{
 pub use pace::{Direction, Pace, RatePoint};
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
-    Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, FontReader, LightCopies,
-    MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine, PlaybackState,
-    ProjectRepository, SettingsRepository, SoundMatcher, StorageError, Thumbnail, ToolCall,
-    ToolResult, ToolSpec, Usage, VideoExporter,
+    Compared, Comparison, Dictation, ExampleRepository, ExportRequest, Face, FaceFinder,
+    FontReader, LightCopies, MediaAnalyzer, MediaError, MediaPreview, MediaProbe, PlaybackEngine,
+    PlaybackState, ProjectRepository, SettingsRepository, SoundMatcher, Still, StorageError,
+    Thumbnail, ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,

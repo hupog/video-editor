@@ -131,6 +131,8 @@ pub(crate) mod tests {
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
             details: contracts::ClipDetailsDto::default(),
+            color_steps: Vec::new(),
+            camera: contracts::CameraLogDto::None,
             graphic: contracts::GraphicDto::default(),
         }
     }

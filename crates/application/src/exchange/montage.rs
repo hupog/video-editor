@@ -1,8 +1,8 @@
 use super::{Losses, file_name};
 use contracts::LossKindDto;
 use domain::{
-    Animated, Asset, AssetId, BlendMode, Canvas, Clip, ColorAdjust, Content, Direction, Fit,
-    FrameRate, Speed, TimeCode, Timeline, Track, TrackKind, Transform,
+    Animated, Asset, AssetId, BlendMode, CameraLog, Canvas, Clip, ColorAdjust, Content, Direction,
+    Fit, FrameRate, Speed, TimeCode, Timeline, Track, TrackKind, Transform,
 };
 use std::path::PathBuf;
 
@@ -74,6 +74,8 @@ fn moves_or_differs(clip: &Clip) -> bool {
     clip.transform != plain
         || clip.color != ColorAdjust::default()
         || clip.lut.is_some()
+        || !clip.color_steps.is_empty()
+        || clip.camera != CameraLog::None
         || clip.mask.is_some()
         || !clip.effects.is_empty()
         || !clip.graphic.is_plain()
@@ -126,6 +128,9 @@ impl Taking<'_> {
             return Some((start.min(last).max(TimeCode::ZERO), Speed::NORMAL));
         }
         let constant = clip.speed()?;
+        if clip.pace.keep_pitch && !clip.is_plain() {
+            self.losses.add(LossKindDto::KeptPitch);
+        }
         if clip.pace.is_steady() {
             return Some((start, constant));
         }

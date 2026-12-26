@@ -1,8 +1,8 @@
 use crate::effects::ActiveEffect;
 use domain::{
-    Animated, AssetId, BlendMode, Clip, ClipId, ColorAdjust, Content, EffectKind, Fit, Lut, Mask,
-    MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode, Timeline, Track, TrackKind,
-    Transform, TransitionKind, Word,
+    Animated, AssetId, BlendMode, CameraLog, Clip, ClipId, ColorAdjust, ColorStepId, Content,
+    EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode,
+    Timeline, Track, TrackKind, Transform, TransitionKind, Word,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -56,7 +56,7 @@ pub struct MaskArea {
 }
 
 impl MaskArea {
-    fn at(mask: &Mask, elapsed: TimeCode) -> Self {
+    pub(crate) fn at(mask: &Mask, elapsed: TimeCode) -> Self {
         Self {
             shape: mask.shape,
             x: mask.x.sample(elapsed),
@@ -84,6 +84,7 @@ pub struct Layer<'a> {
     pub mask: Option<MaskArea>,
     pub effects: Vec<ActiveEffect>,
     pub blend: BlendMode,
+    pub camera: CameraLog,
 }
 
 impl Layer<'_> {
@@ -102,6 +103,21 @@ impl Layer<'_> {
             && self.mask.is_none()
             && self.effects.is_empty()
             && self.blend == BlendMode::Normal
+    }
+
+    pub fn reveal(&mut self, step: ColorStepId) {
+        let found = self.effects.iter_mut().position(|own| own.reveal(step));
+        if let Some(place) = found {
+            self.effects.truncate(place + 1);
+        }
+        match &mut self.source {
+            LayerSource::Nested(inner) => inner.iter_mut().for_each(|own| own.reveal(step)),
+            LayerSource::Swap(swap) => {
+                let sides = swap.before.iter_mut().chain(&mut swap.after);
+                sides.for_each(|own| own.reveal(step));
+            }
+            _ => {}
+        }
     }
 
     pub fn with_nested(&self) -> Vec<&Self> {
@@ -323,10 +339,15 @@ impl<'a> Scope<'a> {
             color: clip.color,
             lut: clip.lut.as_ref(),
             mask: clip.mask.as_ref().map(|mask| MaskArea::at(mask, elapsed)),
-            effects: shown()
-                .map(|effect| ActiveEffect::at(effect, elapsed))
+            effects: clip
+                .color_steps
+                .iter()
+                .filter(|step| step.enabled)
+                .map(|step| ActiveEffect::graded(step, elapsed))
+                .chain(shown().map(|effect| ActiveEffect::at(effect, elapsed)))
                 .collect(),
             blend: clip.blend,
+            camera: clip.camera,
         }
     }
 }
@@ -370,6 +391,7 @@ fn swapped<'a>(
         mask: None,
         effects: Vec::new(),
         blend: blend?,
+        camera: CameraLog::None,
     })
 }
 

@@ -33,9 +33,10 @@ impl Tone {
     }
 }
 
-struct Wheel {
-    tone: Tone,
-    color: ColorDto,
+struct Wheel<F> {
+    tint: [f32; 3],
+    changed: F,
+    settled: Message,
 }
 
 struct Curve {
@@ -43,17 +44,33 @@ struct Curve {
 }
 
 pub(crate) fn wheel<'a>(tone: Tone, color: ColorDto) -> Element<'a, Message> {
-    let nudge = move |by: Vector| {
+    let changed = move |tint, is_final: bool| {
         let mut color = color;
-        let part = tone.of(&mut color);
-        *part = tint(position(*part) + by * 0.02);
-        Message::ColorMoved(color)
+        *tone.of(&mut color) = tint;
+        if is_final {
+            Message::ColorChosen(color)
+        } else {
+            Message::ColorMoved(color)
+        }
     };
-    let wheel = canvas::Canvas::new(Wheel { tone, color })
-        .width(WHEEL)
-        .height(WHEEL);
-    control(wheel)
-        .adjust(nudge, Some(Message::ColorAccepted))
+    let mut current = color;
+    tint_wheel(*tone.of(&mut current), changed, Message::ColorAccepted)
+}
+
+pub(crate) fn tint_wheel<'a>(
+    current: [f32; 3],
+    changed: impl Fn([f32; 3], bool) -> Message + Clone + 'a,
+    settled: Message,
+) -> Element<'a, Message> {
+    let nudged = changed.clone();
+    let nudge = move |by: Vector| nudged(tint(position(current) + by * 0.02), false);
+    let wheel = canvas::Canvas::new(Wheel {
+        tint: current,
+        changed,
+        settled: settled.clone(),
+    });
+    control(wheel.width(WHEEL).height(WHEEL))
+        .adjust(nudge, Some(settled))
         .into()
 }
 
@@ -109,11 +126,11 @@ fn offset_at(curve: &[f32; 5], level: f32) -> f32 {
 fn drag<T>(
     held: &mut Option<T>,
     event: &Event,
-    cursor: mouse::Cursor,
-    bounds: Rectangle,
+    (cursor, bounds): (mouse::Cursor, Rectangle),
     grab: impl FnOnce(Point) -> T,
-    change: impl FnOnce(&T, Point) -> ColorDto,
-    reset: impl FnOnce(Point) -> ColorDto,
+    change: impl FnOnce(&T, Point) -> Message,
+    reset: impl FnOnce(Point) -> Message,
+    settled: Message,
 ) -> Option<Action<Message>> {
     let Event::Mouse(event) = event else {
         return None;
@@ -122,7 +139,7 @@ fn drag<T>(
     let moved = |held: &T| {
         let at = cursor.position()?;
         let at = Point::new(at.x - bounds.x, at.y - bounds.y);
-        Some(Action::publish(Message::ColorMoved(change(held, at))).and_capture())
+        Some(Action::publish(change(held, at)).and_capture())
     };
     match event {
         mouse::Event::ButtonPressed(mouse::Button::Left) => {
@@ -130,13 +147,12 @@ fn drag<T>(
             moved(held.as_ref()?)
         }
         mouse::Event::ButtonPressed(mouse::Button::Right) => {
-            let color = reset(inside?);
-            Some(Action::publish(Message::ColorChosen(color)).and_capture())
+            Some(Action::publish(reset(inside?)).and_capture())
         }
         mouse::Event::CursorMoved { .. } => moved(held.as_ref()?),
         mouse::Event::ButtonReleased(mouse::Button::Left) => {
             held.take()?;
-            Some(Action::publish(Message::ColorAccepted).and_capture())
+            Some(Action::publish(settled).and_capture())
         }
         _ => None,
     }
@@ -149,7 +165,7 @@ fn knob(frame: &mut Frame, at: Point, colors: &Colors) {
     frame.stroke(&shape, edge.with_width(1.5));
 }
 
-impl canvas::Program<Message> for Wheel {
+impl<F: Fn([f32; 3], bool) -> Message> canvas::Program<Message> for Wheel<F> {
     type State = Option<()>;
 
     fn update(
@@ -159,22 +175,17 @@ impl canvas::Program<Message> for Wheel {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
-        let with = |value| {
-            let mut color = self.color;
-            *self.tone.of(&mut color) = value;
-            color
-        };
         let radius = WHEEL / 2.0 - KNOB;
         let from_center =
             |at: Point| Vector::new(at.x - WHEEL / 2.0, WHEEL / 2.0 - at.y) * (1.0 / radius);
         drag(
             held,
             event,
-            cursor,
-            bounds,
+            (cursor, bounds),
             |_| (),
-            |(), at| with(tint(from_center(at))),
-            |_| with([0.0; 3]),
+            |(), at| (self.changed)(tint(from_center(at)), false),
+            |_| (self.changed)([0.0; 3], true),
+            self.settled.clone(),
         )
     }
 
@@ -210,8 +221,7 @@ impl canvas::Program<Message> for Wheel {
             frame.fill(&slice, Color::from_rgb(red, green, blue));
         }
         frame.fill(&Path::circle(center, radius - 5.0), colors.raised);
-        let mut color = self.color;
-        let at = position(*self.tone.of(&mut color)) * radius;
+        let at = position(self.tint) * radius;
         knob(
             &mut frame,
             Point::new(center.x + at.x, center.y - at.y),
@@ -259,15 +269,15 @@ impl canvas::Program<Message> for Curve {
         drag(
             held,
             event,
-            cursor,
-            bounds,
+            (cursor, bounds),
             |at| nearest(at.x, bounds.width),
             |index, at| {
                 let shown = 1.0 - (at.y - KNOB) / (bounds.height - 2.0 * KNOB);
                 let offset = shown.clamp(0.0, 1.0) - LEVELS[*index];
-                with(*index, offset.clamp(-LIFT, LIFT))
+                Message::ColorMoved(with(*index, offset.clamp(-LIFT, LIFT)))
             },
-            |at| with(nearest(at.x, bounds.width), 0.0),
+            |at| Message::ColorChosen(with(nearest(at.x, bounds.width), 0.0)),
+            Message::ColorAccepted,
         )
     }
 

@@ -2,7 +2,7 @@ use super::*;
 use crate::drafting::options::Following;
 use contracts::options;
 
-const BUDGET: usize = 16_000;
+const BUDGET: usize = 15_800;
 
 const BY_HAND: &[(&str, &str)] = &[
     ("clip.cut", "removing and moving clips do the same"),
@@ -52,6 +52,7 @@ const BY_HAND: &[(&str, &str)] = &[
     ("title.import-subtitles", "a person chooses the file"),
     ("export.subtitles", "a person chooses the file"),
     ("color.scopes", "it only measures the picture on screen"),
+    ("color.compare", "it only changes what the viewer shows"),
 ];
 
 const USED_WITH: &[(&str, &[&str])] = &[
@@ -75,6 +76,14 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "color.wheels",
             "color.curve",
             "color.lut",
+            "color.steps",
+            "color.curves",
+            "color.hue-curves",
+            "color.tone",
+            "color.balance",
+            "color.match",
+            "color.looks",
+            "color.camera",
             "sound.gain",
             "sound.fades",
             "sound.duck",

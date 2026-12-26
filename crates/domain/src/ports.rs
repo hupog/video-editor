@@ -1,10 +1,11 @@
 use crate::brand::BrandKit;
+use crate::color::ColorLook;
 use crate::effects::EffectPreset;
 use crate::encoding::{Encoding, VideoCodec};
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
-use crate::ids::{AssetId, ExampleId, ProjectId, VersionId};
+use crate::ids::{AssetId, ColorStepId, ExampleId, ProjectId, VersionId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
@@ -16,6 +17,7 @@ use crate::timeline::Timeline;
 use crate::toolbox::{ToolDefaults, ToolView};
 use crate::web::Credit;
 use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -86,6 +88,10 @@ pub trait SettingsRepository: Send + Sync {
     fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<(), StorageError>;
     fn effect_presets(&self) -> Result<Vec<EffectPreset>, StorageError>;
     fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<(), StorageError>;
+    fn color_looks(&self) -> Result<Vec<ColorLook>, StorageError>;
+    fn save_color_looks(&self, looks: &[ColorLook]) -> Result<(), StorageError>;
+    fn stills(&self, project: ProjectId) -> Result<Vec<Still>, StorageError>;
+    fn save_stills(&self, project: ProjectId, stills: &[Still]) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
@@ -212,6 +218,12 @@ pub trait MediaPreview: Send + Sync {
     fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError>;
     fn close_thumbnails(&self) {}
     fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError>;
+    fn frame(
+        &self,
+        timeline: &Timeline,
+        assets: &HashMap<AssetId, Asset>,
+        at: TimeCode,
+    ) -> Result<Thumbnail, MediaError>;
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -228,12 +240,33 @@ pub trait Dictation: Send + Sync {
 
 pub type LightCopies = HashMap<AssetId, PathBuf>;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Still {
+    pub name: String,
+    pub at: TimeCode,
+    pub timeline: Timeline,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Compared {
+    WithoutColor,
+    Still(Arc<Still>, HashMap<AssetId, Asset>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Comparison {
+    pub with: Compared,
+    pub split: f32,
+}
+
 pub trait PlaybackEngine: Send + Sync {
     fn show(&self, timeline: Arc<Timeline>, assets: HashMap<AssetId, Asset>, light: LightCopies);
     fn play(&self);
     fn pause(&self);
     fn seek(&self, to: TimeCode);
     fn state(&self) -> PlaybackState;
+    fn compare(&self, comparison: Option<Comparison>);
+    fn reveal(&self, step: Option<ColorStepId>);
 }
 
 #[derive(Clone, Debug, PartialEq)]

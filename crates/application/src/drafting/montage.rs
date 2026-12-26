@@ -56,6 +56,7 @@ enum Settings {
     Speed,
     Transition,
     Effects,
+    Design,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -108,6 +109,7 @@ const fn group_of(settings: Settings) -> AttributeGroup {
         Settings::Speed => AttributeGroup::Speed,
         Settings::Transition => AttributeGroup::Transition,
         Settings::Effects => AttributeGroup::Effects,
+        Settings::Design => AttributeGroup::Design,
     }
 }
 

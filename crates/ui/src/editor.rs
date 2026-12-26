@@ -1,9 +1,11 @@
 mod assembly;
+mod coloring;
 
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::brand;
 use crate::captions::{self, Captions};
+use crate::coloring as coloring_panel;
 use crate::delivery::{self, Delivery, Sections};
 use crate::examples::{self, Examples};
 use crate::exchange::{self, Exchange};
@@ -32,10 +34,10 @@ use crate::watch::Watch;
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
-    CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState, JobStatusDto,
-    LutDto, MontageDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result, ServiceError,
-    SubtitleOutputDto, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto, TimelineDto, TrackDto,
-    TrackType, TrimStyle,
+    ColorSourceDto, CreditDto, Curve, ExportDto, FormatDto, JobId, JobKind, JobOutcome, JobState,
+    JobStatusDto, LutDto, MontageDto, PausesDto, PlaceMode, PlatformDto, ProjectSummary, Result,
+    ServiceError, SubtitleOutputDto, TICKS_PER_SECOND, ThumbnailDto, TimelineCommandDto,
+    TimelineDto, TrackDto, TrackType, TrimStyle,
 };
 use iced::widget::canvas::{self, Cache};
 use iced::widget::image::Handle;
@@ -79,6 +81,7 @@ pub(crate) enum Message {
     CurveAccepted(Group),
     Unfolded(Section),
     Presets(PresetMessage),
+    Coloring(coloring_panel::Message),
     FollowFace(Uuid),
     MaskFace(Uuid),
     SaveBrand,
@@ -129,6 +132,7 @@ pub(crate) enum Message {
     Canvas(project_canvas::Message),
     Exchange(exchange::Message),
     ExportChosen(Option<PathBuf>),
+    ReplaceAnswered(Option<bool>),
     JobStarted(Result<JobId>),
     PreviewStarted(Result<Option<JobId>>),
     JobChanged(JobStatusDto),
@@ -179,6 +183,38 @@ struct Exporting {
     social_loudness: bool,
     platform: Option<PlatformDto>,
     subtitles: SubtitleOutputDto,
+    unconfirmed: Option<ExportDto>,
+}
+
+fn replace_question(export: &ExportDto, language: Language) -> Element<'_, Message> {
+    let path = export.replaceable_subtitles().unwrap_or_default();
+    let name = file_name(&path.to_string_lossy());
+    let question = match language {
+        Language::Spanish => {
+            format!("«{name}» ya existe junto al vídeo. ¿Quieres reemplazarlo?")
+        }
+        Language::English => {
+            format!("“{name}” already exists next to the video. Do you want to replace it?")
+        }
+    };
+    row![
+        text(question).size(12).width(Fill),
+        action(
+            language.pick("Reemplazar", "Replace"),
+            Some(Message::ReplaceAnswered(Some(true))),
+        ),
+        action(
+            language.pick("Guardar con un número", "Save with a number"),
+            Some(Message::ReplaceAnswered(Some(false))),
+        ),
+        action(
+            language.pick("Cancelar", "Cancel"),
+            Some(Message::ReplaceAnswered(None)),
+        ),
+    ]
+    .spacing(8)
+    .align_y(Center)
+    .into()
 }
 
 impl Exporting {
@@ -313,6 +349,9 @@ enum Change {
     Apply(Vec<TimelineCommandDto>),
     FollowFace(Uuid),
     MaskFace(Uuid),
+    BalanceColor(Uuid, i64),
+    MatchColor(Vec<Uuid>, ColorSourceDto),
+    FollowWithStep(Uuid, Uuid),
     CutOnBeat(Vec<Uuid>),
     RemovePauses(u64, Vec<Uuid>, PausesDto),
     Branded(bool),
@@ -388,6 +427,7 @@ pub(crate) struct Editor {
     kit: Arc<BrandKitDto>,
     presets: Presets,
     montage: Montage,
+    coloring: coloring_panel::Coloring,
     captions: Captions,
 }
 
@@ -529,6 +569,7 @@ impl Editor {
             kit: Arc::default(),
             presets: Presets::default(),
             montage: Montage::default(),
+            coloring: coloring_panel::Coloring::default(),
             captions: Captions::default(),
         };
         let services = Arc::clone(&editor.services);
@@ -546,6 +587,7 @@ impl Editor {
             examples,
             editor.load_kit(),
             editor.load_presets(),
+            editor.load_colors(),
             tools,
         ]);
         (editor, task)
@@ -639,6 +681,13 @@ impl Editor {
                     Change::Apply(commands) => services.apply(id, revision, commands).await,
                     Change::FollowFace(clip) => services.follow_face(id, clip).await,
                     Change::MaskFace(clip) => services.mask_face(id, clip).await,
+                    Change::BalanceColor(clip, at) => services.balance_color(id, clip, at).await,
+                    Change::MatchColor(clips, source) => {
+                        services.match_color(id, clips, source).await
+                    }
+                    Change::FollowWithStep(clip, step) => {
+                        services.follow_with_step(id, clip, step).await
+                    }
                     Change::CutOnBeat(clips) => services.cut_on_beat(id, clips).await,
                     Change::RemovePauses(revision, clips, pauses) => {
                         services.remove_pauses(id, revision, clips, pauses).await
@@ -1058,6 +1107,7 @@ impl Editor {
             }
             Err(_) => None,
         };
+        self.settle_colors();
     }
 
     fn load_pictures(&mut self) -> Task<Message> {
@@ -1164,7 +1214,7 @@ impl Editor {
             Message::ScopesToggled => {
                 let watching = self.scopes.is_none();
                 self.scopes = watching.then(Scopes::default);
-                self.surface.watch_colors(watching);
+                self.watch_scopes();
             }
             Message::CurveMoved(handles, group) => {
                 if let Some(inspected) = &mut self.inspected {
@@ -1471,10 +1521,7 @@ impl Editor {
             captions::Message::SavedAs(Some(path)) => {
                 let path = path.to_string_lossy().into_owned();
                 return Task::perform(
-                    async move {
-                        services.export_subtitles(id, path.clone()).await?;
-                        Ok(path)
-                    },
+                    async move { services.export_subtitles(id, path, true).await },
                     |saved| Message::Captions(captions::Message::Exported(saved)),
                 );
             }
@@ -1533,7 +1580,7 @@ impl Editor {
             .posts
             .flush(&self.services, self.project.id)
             .map(Message::Posts);
-        let saved = Task::batch([saved, posts]);
+        let saved = Task::batch([saved, posts, self.stop_comparing()]);
         if self.dictating.take().is_none() {
             return saved;
         }
@@ -1663,6 +1710,7 @@ impl Editor {
                 if let Some(asset) = found {
                     self.source = Some(Source::new(asset, STILL_SECONDS * TICKS_PER_SECOND));
                     self.watch_source(true, language);
+                    return self.stop_comparing();
                 }
             }
             Message::ViewChosen(source) => self.watch_source(*source, language),
@@ -1706,6 +1754,31 @@ impl Editor {
         })
     }
 
+    fn answer_replace(&mut self, answer: Option<bool>) -> Task<Message> {
+        let exporting = self.exporting.as_mut();
+        let asked = exporting.and_then(|exporting| exporting.unconfirmed.take());
+        let Some((mut options, replaces)) = asked.zip(answer) else {
+            return Task::none();
+        };
+        options.settings.replaces_subtitles = replaces;
+        self.send_export(options)
+    }
+
+    fn send_export(&mut self, options: ExportDto) -> Task<Message> {
+        if let Some(platform) = options.platform {
+            self.posts.choose(platform);
+        }
+        let exporting = self.exporting.take();
+        self.exporting = exporting.filter(|exporting| exporting.delivery.stays_open);
+        let name = file_name(&options.output);
+        let services = Arc::clone(&self.services);
+        let id = self.project.id;
+        Task::perform(
+            async move { services.export(id, options).await },
+            move |started| Message::ExportStarted(name.clone(), started),
+        )
+    }
+
     fn export(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ShowExport(shown) => {
@@ -1718,11 +1791,16 @@ impl Editor {
                 });
                 self.exporting = shown.then(|| Exporting {
                     is_own_shape: current.is_none(),
-                    delivery: Delivery::default(),
+                    delivery: Delivery::between(
+                        self.montage
+                            .range()
+                            .filter(|_| self.toolbox.shows("export.range")),
+                    ),
                     formats: current.into_iter().collect(),
                     social_loudness: true,
                     platform: None,
                     subtitles: SubtitleOutputDto::default(),
+                    unconfirmed: None,
                 });
                 if shown {
                     return self.ask_formats();
@@ -1770,10 +1848,9 @@ impl Editor {
                 return Task::perform(choose_output(name, extension), Message::ExportChosen);
             }
             Message::ExportChosen(Some(path)) => {
-                let services = Arc::clone(&self.services);
-                let id = self.project.id;
                 let duration = self.duration();
-                let Some(exporting) = &self.exporting else {
+                let has_captions = self.timeline.as_deref().is_some_and(captions::has_any);
+                let Some(exporting) = &mut self.exporting else {
                     return Task::none();
                 };
                 let options = ExportDto {
@@ -1784,19 +1861,14 @@ impl Editor {
                     platform: exporting.platform,
                     subtitles: exporting.subtitles,
                 };
-                if let Some(platform) = exporting.platform {
-                    self.posts.choose(platform);
+                let beside = options.replaceable_subtitles();
+                if beside.is_some_and(|path| has_captions && path.exists()) {
+                    exporting.unconfirmed = Some(options);
+                    return Task::none();
                 }
-                if !exporting.delivery.stays_open {
-                    self.exporting = None;
-                }
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let name = name.into_owned();
-                return Task::perform(
-                    async move { services.export(id, options).await },
-                    move |started| Message::ExportStarted(name.clone(), started),
-                );
+                return self.send_export(options);
             }
+            Message::ReplaceAnswered(answer) => return self.answer_replace(answer),
             Message::ExportStarted(name, started) => {
                 if let Ok(job) = &started {
                     self.outputs.insert(*job, name);
@@ -1810,6 +1882,7 @@ impl Editor {
 
     fn work(&mut self, message: Message, language: Language) -> Task<Message> {
         match message {
+            Message::Coloring(message) => return self.coloring_changed(message, language),
             Message::ChooseFiles => {
                 return Task::perform(choose_files(), Message::FilesChosen);
             }
@@ -1881,6 +1954,7 @@ impl Editor {
             | Message::ChooseExport
             | Message::ExportStarted(..)
             | Message::Delivery(_)
+            | Message::ReplaceAnswered(_)
             | Message::ExportChosen(Some(_)) => return self.export(message),
             Message::JobStarted(Ok(job)) | Message::PreviewStarted(Ok(Some(job))) => {
                 return self.watch(job);
@@ -2582,7 +2656,10 @@ impl Editor {
                     range: shows("export.range"),
                     edit: shows("export.edit"),
                 };
-                let options = exporting.view(self.duration(), (offers, asks), sections, language);
+                let options = match &exporting.unconfirmed {
+                    Some(export) => replace_question(export, language),
+                    None => exporting.view(self.duration(), (offers, asks), sections, language),
+                };
                 let options = container(options).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }
@@ -2787,11 +2864,18 @@ impl Editor {
         ]
         .spacing(6)
         .align_y(Center);
+        let picture = shader(Monitor(Arc::clone(&self.surface)))
+            .width(Fill)
+            .height(Fill);
+        let target = shown.filter(|_| self.coloring.picking.is_some());
+        let target = target.map(|timeline| {
+            let size = (timeline.width, timeline.height);
+            coloring_panel::eyedropper(size, self.coloring.aim)
+        });
         let mut content = column![
             views,
-            shader(Monitor(Arc::clone(&self.surface)))
-                .width(Fill)
-                .height(Fill),
+            self.coloring.divider(language),
+            stack![picture].extend(target),
         ]
         .spacing(8)
         .padding(8);
@@ -2814,20 +2898,22 @@ impl Editor {
     }
 
     fn side(&self, language: Language, assistants: &Assistants) -> Element<'_, Message> {
-        let content = match (self.montage.panel, &self.inspected) {
-            (Some(panel), _) => self
+        let content = if let Some(panel) = self.montage.panel {
+            let timeline = self.timeline.as_deref();
+            let shown = self
                 .montage
-                .view(
-                    panel,
-                    self.timeline.as_deref(),
-                    self.selection.len(),
-                    language,
-                )
-                .map(Message::Montage),
-            (None, Some(inspected)) => {
-                inspected.view(language, self.playhead, self.scopes.as_ref(), &self.montage)
-            }
-            (None, None) => self.assistant(language, assistants),
+                .view(panel, timeline, self.selection.len(), language);
+            shown.map(Message::Montage)
+        } else if let Some(inspected) = &self.inspected {
+            inspected.view(language, self.playhead, self.scopes.as_ref(), &self.montage)
+        } else {
+            let clips = self.colored().len();
+            let has = |option: &str| self.toolbox.shows(option);
+            let colors = (clips > 1).then(|| self.coloring.together(clips, &has, language));
+            Column::new()
+                .push(colors.flatten())
+                .push(self.assistant(language, assistants))
+                .into()
         };
         container(content)
             .width(Fill)

@@ -69,6 +69,7 @@ impl Drafting {
             self.outer.clone(),
         );
         let (style, followed) = (self.style.clone(), self.followed.len());
+        let recolored = self.palette.asked.len();
         let result = self
             .call_tool(name, input)
             .and_then(|answer| self.respects_limits().map(|()| answer));
@@ -83,6 +84,7 @@ impl Drafting {
             self.clips = clips;
             self.style = style;
             self.followed.truncate(followed);
+            self.palette.asked.truncate(recolored);
             self.look();
         }
         result

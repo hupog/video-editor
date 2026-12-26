@@ -9,6 +9,7 @@ publish.workspace = true
 clap = { version = "4", features = ["derive"] }
 contracts.workspace = true
 futures-util.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 uuid.workspace = true

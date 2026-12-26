@@ -971,6 +971,7 @@ dependencies = [
  "contract-tests",
  "contracts",
  "futures-util",
+ "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "uuid",

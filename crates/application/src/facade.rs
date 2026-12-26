@@ -1,4 +1,5 @@
 mod brand;
+mod colors;
 mod effects;
 mod examples;
 mod exchange;
@@ -542,11 +543,14 @@ impl Shared {
             transcripts: self.transcripts(&assets)?,
             assets: assets.clone(),
         };
+        let stills = self.stills(id)?.into_iter().map(|still| still.name);
+        let stills = stills.collect();
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
             .and_then(|drafting| drafting.with_brand(kit))
             .map_err(mapping::invalid)?
             .with_library(library)
             .with_presets(self.effect_presets()?)
+            .with_colors(self.color_looks()?, stills)
             .with_sounds(sounds);
         Ok((drafting, revision))
     }
@@ -603,7 +607,7 @@ impl Shared {
     }
 
     async fn generate(
-        &self,
+        self: &Arc<Self>,
         id: ProjectId,
         brief: Brief,
         choice: ExampleChoiceDto,
@@ -637,11 +641,13 @@ impl Shared {
         ));
         let followed = self.follow_asked(id, &drafting, extra, &job.cancel).await?;
         let mut commands = followed.commands.clone();
+        let (colored, note) = self.color_asked(id, &drafting, &commands).await?;
+        commands.extend(colored);
         let branded = drafting.brand_choice().unwrap_or(before.is_branded());
         let brand = self.brand_after(id, &drafting, &commands, Some(branded));
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = followed.told(summary);
+        let summary = with_note(&followed.told(summary), note);
         let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         self.ports
             .settings
@@ -665,7 +671,7 @@ impl Shared {
     }
 
     async fn refine(
-        &self,
+        self: &Arc<Self>,
         id: ProjectId,
         request: &str,
         limit: Option<&Limit>,
@@ -689,10 +695,12 @@ impl Shared {
             .follow_asked(id, &drafting, framing, &job.cancel)
             .await?;
         let mut commands = followed.commands.clone();
+        let (colored, note) = self.color_asked(id, &drafting, &commands).await?;
+        commands.extend(colored);
         let brand = self.brand_after(id, &drafting, &commands, drafting.brand_choice());
         commands.extend(brand);
         let (revision, summary) = self.accept(id, base, drafting, commands)?;
-        let summary = followed.told(summary);
+        let summary = with_note(&followed.told(summary), note);
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -892,6 +900,11 @@ impl Shared {
 fn file_name(asset: &Asset) -> String {
     let name = asset.path.file_name().unwrap_or_default();
     name.to_string_lossy().into_owned()
+}
+
+fn with_note(summary: &str, note: Option<&str>) -> String {
+    let parts: Vec<_> = std::iter::once(summary).chain(note).collect();
+    parts.join("\n")
 }
 
 fn view(history: &History, scope: Option<SequenceId>) -> Arc<Timeline> {

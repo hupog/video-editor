@@ -1,5 +1,5 @@
 use std::sync::Arc;
-pub use wgpu::DeviceLostReason;
+pub use wgpu::{DeviceLostReason, TextureView as Picture};
 
 #[derive(Clone, Debug)]
 pub struct GpuHandle {

@@ -3,8 +3,9 @@ use crate::manual::{Copied, Transcripts, captions_under, find, main_track};
 use crate::mapping::{edit, invalid};
 use contracts::{AttributeGroup, ClipDetailsDto, MontageDto, RatePointDto, Result, TintDto};
 use domain::{
-    Asset, AssetFacts, AssetId, Clip, ClipId, Content, Direction, EditCommand, EditError, GroupId,
-    Marker, MarkerId, Pace, RatePoint, Speed, TimeCode, Timeline, Tint, TrackId, TrackKind,
+    Asset, AssetFacts, AssetId, Clip, ClipId, ColorStep, ColorStepId, Content, Direction,
+    EditCommand, EditError, Graphic, GroupId, Marker, MarkerId, Pace, RatePoint, Speed, TimeCode,
+    Timeline, Tint, TrackId, TrackKind,
 };
 use uuid::Uuid;
 
@@ -379,7 +380,7 @@ fn targets<'a>(timeline: &'a Timeline, clips: &[Uuid]) -> Result<Vec<(TrackKind,
 
 const fn applies(group: AttributeGroup, kind: TrackKind) -> bool {
     match group {
-        AttributeGroup::Picture | AttributeGroup::Transition => {
+        AttributeGroup::Picture | AttributeGroup::Transition | AttributeGroup::Design => {
             matches!(kind, TrackKind::Video | TrackKind::Caption)
         }
         AttributeGroup::Color | AttributeGroup::Mask | AttributeGroup::Effects => {
@@ -388,6 +389,37 @@ const fn applies(group: AttributeGroup, kind: TrackKind) -> bool {
         AttributeGroup::Sound => matches!(kind, TrackKind::Audio),
         AttributeGroup::Speed => matches!(kind, TrackKind::Video | TrackKind::Audio),
     }
+}
+
+fn fresh_steps(clip: &Clip) -> Vec<ColorStep> {
+    let steps = clip.color_steps.iter().cloned();
+    let fresh = steps.map(|step| ColorStep {
+        id: ColorStepId::generate(),
+        ..step
+    });
+    fresh.collect()
+}
+
+const fn is_drawn(clip: &Clip) -> bool {
+    matches!(
+        clip.content,
+        Content::Title { .. } | Content::Caption { .. } | Content::Shape { .. }
+    )
+}
+
+fn designed(from: &Clip, to: &Clip) -> Vec<EditCommand> {
+    if !is_drawn(to) || !is_drawn(from) && !from.graphic.is_plain() {
+        return Vec::new();
+    }
+    vec![EditCommand::SetGraphic {
+        clip: to.id,
+        graphic: Graphic {
+            design: from.graphic.design.clone(),
+            entrance: from.graphic.entrance,
+            exit: from.graphic.exit,
+            ..to.graphic.clone()
+        },
+    }]
 }
 
 fn copied(from: &Clip, to: &Clip, group: AttributeGroup) -> Vec<EditCommand> {
@@ -406,7 +438,16 @@ fn copied(from: &Clip, to: &Clip, group: AttributeGroup) -> Vec<EditCommand> {
                 clip,
                 lut: from.lut.clone(),
             },
+            EditCommand::SetColorSteps {
+                clip,
+                steps: fresh_steps(from),
+            },
+            EditCommand::SetCamera {
+                clip,
+                camera: from.camera,
+            },
         ],
+        AttributeGroup::Design => designed(from, to),
         AttributeGroup::Mask => vec![EditCommand::SetMask {
             clip,
             mask: from.mask.clone(),
