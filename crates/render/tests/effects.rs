@@ -574,3 +574,39 @@ fn effects_work_on_the_limited_device_of_the_interface() {
     let frame = compositor.render(&[drawing]).unwrap();
     assert!(close(luma(&frame, 1, MIDDLE), 235) && close(luma(&frame, 64, MIDDLE), 150));
 }
+
+#[test]
+fn every_effect_is_accepted_by_the_limited_device_of_the_interface() {
+    let mut compositor = Compositor::new(interface_gpu(), CANVAS);
+    let picture = Picture::flat(150);
+    for kind in [
+        EffectKind::BackgroundFill,
+        EffectKind::GaussianBlur,
+        EffectKind::DirectionalBlur,
+        EffectKind::ZoomBlur,
+        EffectKind::Sharpen,
+        EffectKind::Glow,
+        EffectKind::Vignette,
+        EffectKind::Grain,
+        EffectKind::ChromaticAberration,
+        EffectKind::Glitch,
+        EffectKind::Mirror,
+        EffectKind::Tile,
+        EffectKind::Crop,
+        EffectKind::RoundedCorners,
+        EffectKind::Border,
+        EffectKind::DropShadow,
+        EffectKind::Shake,
+        EffectKind::LightLeak,
+        EffectKind::Flash,
+        EffectKind::Duotone,
+        EffectKind::Outline,
+    ] {
+        let effects = active(kind, &[], 0);
+        let drawing = Drawing {
+            effects: &effects,
+            ..picture.drawing()
+        };
+        assert!(compositor.render(&[drawing]).is_ok(), "{kind:?}");
+    }
+}
