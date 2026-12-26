@@ -2,7 +2,7 @@
 
 Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, secuencias anidadas, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K, huellas de estilo con vídeos de ejemplo y compilación para macOS.
 
-Pendiente: ritmo de la música y muletillas, kit de marca, sonido de vídeos largos, publicación y mantenimiento (en curso), y la iteración 5.
+Pendiente: sonido de vídeos largos y los bloques de la iteración 5. Hecho el 26-12-2026: pantalla a medida, ritmo de la música y muletillas, kit de marca, publicación y mantenimiento.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -78,9 +78,9 @@ Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición
 
 **Pantalla a medida.** Cada opción de edición tiene un identificador en un catálogo único. El clic derecho y el inspector enseñan solo las elegidas para el proyecto, por la persona o por la IA a partir de la petición, y siempre se pueden añadir más. La IA dispone de todas, se vean o no.
 
-- [ ] En un proyecto nuevo, el clic derecho y el inspector enseñan solo las opciones elegidas, y **Más opciones** da acceso al resto.
-- [ ] La IA preselecciona opciones según la petición y la persona puede cambiarlas.
-- [ ] Una opción oculta que un clip ya usa sigue a la vista en ese clip.
+- [x] En un proyecto nuevo, el clic derecho y el inspector enseñan solo las opciones elegidas, y **Más opciones** da acceso al resto.
+- [x] La IA preselecciona opciones según la petición y la persona puede cambiarlas.
+- [x] Una opción oculta que un clip ya usa sigue a la vista en ese clip.
 
 | Bloque | Contenido |
 |---|---|
