@@ -198,10 +198,7 @@ pub fn habitual_edits(
                         .filter(|clip| clip.transition_in.is_none() && clip.duration > TRANSITION)
                         .map(|clip| EditCommand::SetTransition {
                             clip: clip.id,
-                            transition: Some(Transition {
-                                kind: *kind,
-                                duration: TRANSITION,
-                            }),
+                            transition: Some(Transition::new(*kind, TRANSITION)),
                         }),
                 );
             }

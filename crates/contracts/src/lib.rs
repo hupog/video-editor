@@ -1,4 +1,5 @@
 mod angles;
+mod effects;
 mod error;
 mod events;
 mod examples;
@@ -10,6 +11,10 @@ mod voice;
 mod web;
 
 pub use angles::AngleDto;
+pub use effects::{
+    BlendDto, EffectChangeDto, EffectDto, EffectKindDto, EffectParameterDto, EffectPresetDto,
+    EffectPresetService, EffectValueDto, MoveDto,
+};
 pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService};

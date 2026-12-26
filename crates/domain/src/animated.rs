@@ -10,6 +10,96 @@ pub enum Easing {
     Linear,
     Hold,
     Smooth,
+    EaseIn,
+    EaseOut,
+    Custom(Handles),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Handles {
+    pub x1: i16,
+    pub y1: i16,
+    pub x2: i16,
+    pub y2: i16,
+}
+
+impl Handles {
+    const EASE_IN: Self = Self {
+        x1: 42,
+        y1: 0,
+        x2: 100,
+        y2: 100,
+    };
+    const EASE_OUT: Self = Self {
+        x1: 0,
+        y1: 0,
+        x2: 58,
+        y2: 100,
+    };
+
+    fn is_valid(self) -> bool {
+        [self.x1, self.x2]
+            .iter()
+            .all(|place| (0..=100).contains(place))
+            && [self.y1, self.y2]
+                .iter()
+                .all(|height| (-100..=200).contains(height))
+    }
+
+    fn ease(self, progress: f32) -> f32 {
+        let along = |first: i16, second: i16, step: f32| {
+            let (first, second) = (f32::from(first) / 100.0, f32::from(second) / 100.0);
+            let rest = 1.0 - step;
+            3.0 * rest * rest * step * first
+                + 3.0 * rest * step * step * second
+                + step * step * step
+        };
+        let (mut low, mut high) = (0.0_f32, 1.0_f32);
+        for _ in 0..20 {
+            let middle = f32::midpoint(low, high);
+            if along(self.x1, self.x2, middle) < progress {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        along(self.y1, self.y2, f32::midpoint(low, high))
+    }
+}
+
+impl Easing {
+    pub fn ease(self, progress: f32) -> f32 {
+        match self {
+            Self::Linear => progress,
+            Self::Hold => 0.0,
+            Self::Smooth => progress * progress * (3.0 - 2.0 * progress),
+            Self::EaseIn => Handles::EASE_IN.ease(progress),
+            Self::EaseOut => Handles::EASE_OUT.ease(progress),
+            Self::Custom(handles) => handles.ease(progress),
+        }
+    }
+
+    #[must_use]
+    pub const fn mirrored(self) -> Self {
+        match self {
+            Self::EaseIn => Self::EaseOut,
+            Self::EaseOut => Self::EaseIn,
+            Self::Custom(Handles { x1, y1, x2, y2 }) => Self::Custom(Handles {
+                x1: 100 - x2,
+                y1: 100 - y2,
+                x2: 100 - x1,
+                y2: 100 - y1,
+            }),
+            same => same,
+        }
+    }
+
+    pub(crate) fn is_valid(self) -> bool {
+        match self {
+            Self::Custom(handles) => handles.is_valid(),
+            _ => true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -45,12 +135,7 @@ impl Animated {
             reason = "interpolation needs no more than f32 precision"
         )]
         let progress = ((at - from.at).as_seconds() / (to.at - from.at).as_seconds()) as f32;
-        let eased = match from.easing {
-            Easing::Linear => progress,
-            Easing::Hold => 0.0,
-            Easing::Smooth => progress * progress * (3.0 - 2.0 * progress),
-        };
-        from.value + (to.value - from.value) * eased
+        from.value + (to.value - from.value) * from.easing.ease(progress)
     }
 
     #[must_use]
@@ -87,7 +172,9 @@ impl Animated {
             Self::Fixed(value) => value.is_finite(),
             Self::Keyframes(frames) => {
                 !frames.is_empty()
-                    && frames.iter().all(|frame| frame.value.is_finite())
+                    && frames
+                        .iter()
+                        .all(|frame| frame.value.is_finite() && frame.easing.is_valid())
                     && frames.windows(2).all(|pair| pair[0].at < pair[1].at)
             }
         }
@@ -144,6 +231,46 @@ mod tests {
     fn hold_keeps_the_value_until_the_next_keyframe() {
         let value = ramp(Easing::Hold).sample(TimeCode::from_millis(1999));
         assert!(value.abs() < 1e-4);
+    }
+
+    #[test]
+    fn eased_curves_start_and_end_on_the_values_and_mirror_each_other() {
+        let at = |easing, millis| ramp(easing).sample(TimeCode::from_millis(millis));
+        let back = Easing::Custom(Handles {
+            x1: 30,
+            y1: -60,
+            x2: 70,
+            y2: 160,
+        });
+        for easing in [Easing::EaseIn, Easing::EaseOut, back] {
+            assert!(at(easing, 1000).abs() < 1e-3 && (at(easing, 2000) - 10.0).abs() < 1e-3);
+            for step in [0.1, 0.35, 0.8] {
+                let mirrored = 1.0 - easing.mirrored().ease(1.0 - step);
+                assert!((easing.ease(step) - mirrored).abs() < 1e-3);
+            }
+        }
+        assert!(at(Easing::EaseIn, 1300) < 2.5 && at(Easing::EaseOut, 1300) > 3.5);
+        assert!(at(back, 1150) < 0.0 && at(back, 1850) > 10.0);
+        let smooth = Easing::Custom(Handles {
+            x1: 33,
+            y1: 0,
+            x2: 67,
+            y2: 100,
+        });
+        assert!((at(smooth, 1300) - at(Easing::Smooth, 1300)).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_handle_outside_the_time_between_keyframes_is_invalid() {
+        let with = |x1| {
+            ramp(Easing::Custom(Handles {
+                x1,
+                y1: 0,
+                x2: 50,
+                y2: 100,
+            }))
+        };
+        assert!(with(0).is_valid() && !with(-1).is_valid() && !with(101).is_valid());
     }
 
     #[test]

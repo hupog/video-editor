@@ -1,12 +1,12 @@
+mod effects;
 mod nesting;
 
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
-    Analysis, Animated, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
-    EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId, TimeCode,
-    TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
-    TransitionKind, TrimMode, apply,
+    Analysis, Animated, Asset, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
+    EditCommand, EffectPreset, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId,
+    TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, TrimMode, apply,
 };
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
@@ -111,22 +111,6 @@ struct SetTextDesign {
     #[schemars(description = "Height of the captions: 5 is the bottom and 95 is the top.")]
     #[serde(default)]
     caption_height_percent: Option<u16>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum ClipTransition {
-    None,
-    Dissolve,
-    ThroughBlack,
-    Slide,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct SetTransition {
-    r#ref: String,
-    style: ClipTransition,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -237,6 +221,12 @@ fn remove_number_formats(schema: &mut Value) {
 }
 
 pub(crate) fn tools() -> Vec<ToolSpec> {
+    let mut tools = effects::tools();
+    tools.extend(editing_tools());
+    tools
+}
+
+fn editing_tools() -> Vec<ToolSpec> {
     vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
@@ -262,7 +252,7 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "set_text_design",
             "Changes the color, size and height of every title and caption.",
         ),
-        spec::<SetTransition>(
+        spec::<effects::SetTransition>(
             "set_transition",
             "Sets how a clip appears after the previous one.",
         ),
@@ -330,6 +320,8 @@ pub(crate) struct Drafting {
     limits: Option<TimeRange>,
     read_back: bool,
     summary: Option<String>,
+    presets: Vec<EffectPreset>,
+    media: Vec<Asset>,
 }
 
 impl Drafting {
@@ -364,6 +356,8 @@ impl Drafting {
             limits: brief.map(|brief| brief.duration),
             read_back: false,
             summary: None,
+            presets: Vec::new(),
+            media: Vec::new(),
         };
         if brief.is_some() {
             draft.clear()?;
@@ -480,6 +474,7 @@ impl Drafting {
                 (&clip.content, clip.source_range())
             else {
                 text.push_str(&self.describe_nested(clip));
+                text.push_str(&Self::describe_look(clip));
                 continue;
             };
             let asset = self
@@ -496,6 +491,7 @@ impl Drafting {
                 clip.end().as_millis(),
                 self.spoken(clip)
             );
+            text.push_str(&Self::describe_look(clip));
             for id in self.titles_over(clip) {
                 if let Some((_, title)) = self.timeline.clip(id)
                     && let Content::Title { title } = &title.content
@@ -507,6 +503,9 @@ impl Drafting {
         let captions = self.describe_captions();
         if !captions.is_empty() {
             let _ = write!(text, "Captions on screen:\n{captions}");
+        }
+        if !self.presets.is_empty() {
+            let _ = writeln!(text, "{}", self.describe_presets());
         }
         text
     }
@@ -587,7 +586,7 @@ impl Drafting {
                 self.close_nested()
             }
             "finish_draft" => self.finish(parse(input)?),
-            _ => Err(format!("unknown tool {name}")),
+            _ => self.call_effects(name, input),
         }
     }
 
@@ -606,22 +605,6 @@ impl Drafting {
             style.caption_height = 1.0 - f32::from(height) / 100.0;
         }
         self.edit(vec![EditCommand::SetTextStyle { style }])?;
-        Ok("ok".into())
-    }
-
-    fn set_transition(&mut self, request: &SetTransition) -> Result<String, String> {
-        let clip = self.find(&request.r#ref)?;
-        let kind = match request.style {
-            ClipTransition::None => None,
-            ClipTransition::Dissolve => Some(TransitionKind::Dissolve),
-            ClipTransition::ThroughBlack => Some(TransitionKind::FadeThroughBlack),
-            ClipTransition::Slide => Some(TransitionKind::SlideLeft),
-        };
-        let duration = TimeCode::from_ticks(clip.duration.ticks() / 2).min(TRANSITION);
-        self.edit(vec![EditCommand::SetTransition {
-            clip: clip.id,
-            transition: kind.map(|kind| Transition { kind, duration }),
-        }])?;
         Ok("ok".into())
     }
 

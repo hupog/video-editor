@@ -21,6 +21,8 @@ fn clip(start: i64, length: i64) -> ClipDto {
         lut: None,
         mask: None,
         keyframes: Vec::new(),
+        effects: Vec::new(),
+        blend: contracts::BlendDto::Normal,
     }
 }
 

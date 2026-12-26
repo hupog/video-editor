@@ -5,10 +5,10 @@ mod web;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
-    EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
-    JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, VoiceService, WebMediaService,
+    EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService, ExportDto,
+    ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
+    MediaLibraryService, ProjectService, ServiceError, SettingsService, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
@@ -29,6 +29,7 @@ pub trait Services:
     + WebMediaService
     + VoiceService
     + ExampleService
+    + EffectPresetService
 {
 }
 
@@ -44,6 +45,7 @@ impl<T> Services for T where
         + WebMediaService
         + VoiceService
         + ExampleService
+        + EffectPresetService
 {
 }
 

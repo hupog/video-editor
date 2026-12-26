@@ -1,8 +1,8 @@
 use domain::{
     AiChoices, Analysis, Asset, AssetId, Brief, Credit, Delta, DraftRecord, EditorialProfile,
-    Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject, TextStyle,
-    Timeline, VoiceScript,
+    EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference,
+    Project, ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError,
+    StoredProject, TextStyle, Timeline, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -213,6 +213,14 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_voice_script(&self, project: ProjectId, script: &VoiceScript) -> Result<()> {
         self.write_setting(&format!("voice_script/{project}"), script)
+    }
+
+    fn effect_presets(&self) -> Result<Vec<EffectPreset>> {
+        Ok(self.read_setting("effect_presets")?.unwrap_or_default())
+    }
+
+    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<()> {
+        self.write_setting("effect_presets", &presets)
     }
 }
 

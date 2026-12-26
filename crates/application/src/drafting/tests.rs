@@ -490,3 +490,73 @@ fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
     );
     assert_eq!(draft.scope(), None);
 }
+
+#[test]
+fn the_assistant_uses_every_effect_and_can_change_animate_and_remove_it() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 4000);
+    let kinds = serde_json::to_value(schema_for!(domain::EffectKind)).unwrap();
+    let guide = &tools()[0].description;
+    for kind in kinds["enum"].as_array().unwrap() {
+        let name = kind.as_str().unwrap();
+        assert!(
+            guide.contains(&format!(" {name}:")),
+            "{name} is not explained"
+        );
+        for call in ["set_effect", "remove_effects"] {
+            let input = if call == "set_effect" {
+                json!({"ref": "c1", "effect": name})
+            } else {
+                json!({"ref": "c1", "effects": [name]})
+            };
+            draft.call(call, &input).unwrap();
+        }
+    }
+    let glow = |values| json!({"ref": "c1", "effect": "glow", "values": values});
+    let border = json!({"ref": "c1", "effect": "border", "colors": ["#FF0000"], "position": 0});
+    draft.call("set_effect", &glow(json!([]))).unwrap();
+    draft.call("set_effect", &border).unwrap();
+    let size = json!([{"name": "size", "value": 90}]);
+    draft.call("set_effect", &glow(size)).unwrap();
+    let points = json!({"ref": "c1", "effect": "glow", "name": "amount", "curve": "ease_in",
+        "points": [{"at_ms": 0, "value": 0}, {"at_ms": 1000, "value": 100}]});
+    draft.call("animate_effect", &points).unwrap();
+    let clip = draft.find("c1").unwrap();
+    assert_eq!(clip.effects.len(), 2);
+    assert_eq!(clip.effects[0].colors, [[255, 0, 0]]);
+    let shown = |parameter, at| clip.effects[1].sample(parameter, ms(at));
+    assert!((shown(domain::EffectParameter::Size, 0) - 90.0).abs() < 1e-4);
+    assert!(shown(domain::EffectParameter::Amount, 500) < 40.0);
+    assert!(draft.describe_timeline().contains("effect: glow"));
+    let wrong = glow(json!([{"name": "size", "value": 500}]));
+    assert!(draft.call("set_effect", &wrong).is_err());
+}
+
+#[test]
+fn the_assistant_reaches_every_transition_blend_mode_and_movement() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 4000);
+    let schemas = [
+        ("set_transition", "style", "TransitionStyles"),
+        ("set_blend", "mode", "BlendMode"),
+        ("move_picture", "movement", "Movement"),
+    ];
+    for (tool, field, definition) in schemas {
+        let spec = tools().into_iter().find(|spec| spec.name == tool).unwrap();
+        let written = spec.input_schema["$defs"][definition].clone();
+        let names = written["enum"].as_array().unwrap_or_else(|| {
+            panic!("{tool} has no plain list of names: {written}");
+        });
+        assert!(names.len() >= 9);
+        for name in names {
+            let mut input = json!({"ref": "c1"});
+            input[field] = name.clone();
+            draft.call(tool, &input).unwrap();
+        }
+    }
+    let slow = json!({"ref": "c1", "style": "iris", "duration_ms": 1500, "curve": "smooth"});
+    draft.call("set_transition", &slow).unwrap();
+    let transition = draft.find("c1").unwrap().transition_in.unwrap();
+    assert_eq!(transition.duration, ms(1500));
+    assert_eq!(transition.easing, Easing::Smooth);
+}

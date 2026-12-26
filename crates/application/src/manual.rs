@@ -1,19 +1,21 @@
 use crate::captions;
+use crate::effects::{self, easing, transition_kind};
 use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
-use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
+use crate::mapping::{self, edit, internal, invalid, media};
 use crate::masking;
+use crate::moves;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use contracts::{
-    ClipEdge, ColorDto, Curve, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode,
-    Result, ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
+    ClipEdge, ColorDto, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode, Result,
+    ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
-    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
-    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
+    Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker, MarkerId,
+    Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track, TrackId,
+    TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -154,9 +156,40 @@ pub(crate) fn commands(
         TimelineCommandDto::SwitchAngle { track, at_ticks } => {
             return multicam::switch(timeline, assets, track, time(at_ticks));
         }
+        request @ (TimelineCommandDto::ChangeEffects { .. }
+        | TimelineCommandDto::SetBlend { .. }
+        | TimelineCommandDto::ApplyMove { .. }) => picture(request, timeline, assets)?,
         other => simple(other),
     };
     Ok(vec![single])
+}
+
+fn picture(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+) -> Result<EditCommand> {
+    match request {
+        TimelineCommandDto::ChangeEffects { clip, change } => {
+            effects::changed(find(timeline, clip)?.1, change)
+        }
+        TimelineCommandDto::SetBlend { clip, blend } => Ok(effects::blended(clip, blend)),
+        TimelineCommandDto::ApplyMove {
+            clip,
+            style,
+            at_ticks,
+        } => {
+            let (_, found) = find(timeline, clip)?;
+            Ok(moves::applied(
+                timeline,
+                found,
+                assets,
+                style,
+                time(at_ticks),
+            ))
+        }
+        _ => Err(edit(&EditError::NotApplicable)),
+    }
 }
 
 fn inside(
@@ -829,14 +862,6 @@ pub(crate) fn frame_new_clips(
     Ok(commands)
 }
 
-const fn easing(curve: Curve) -> Easing {
-    match curve {
-        Curve::Linear => Easing::Linear,
-        Curve::Smooth => Easing::Smooth,
-        Curve::Hold => Easing::Hold,
-    }
-}
-
 fn set_keyframe(clip: &Clip, keyframe: KeyframeDto) -> Result<EditCommand> {
     let at = time(keyframe.at_ticks);
     if at < TimeCode::ZERO || at > clip.duration {
@@ -863,6 +888,9 @@ fn animate(
         | LookProperty::MaskY
         | LookProperty::MaskWidth
         | LookProperty::MaskHeight => return masking::animated(clip, property, change),
+        LookProperty::Effect(effect, parameter) => {
+            return effects::animated(clip, effect, parameter, change);
+        }
         LookProperty::X => &mut transform.x,
         LookProperty::Y => &mut transform.y,
         LookProperty::Scale => &mut transform.scale,
@@ -913,6 +941,7 @@ fn transition_of(transition: TransitionDto) -> Transition {
     Transition {
         kind: transition_kind(transition.style),
         duration: time(transition.duration_ticks),
+        easing: easing(transition.curve),
     }
 }
 

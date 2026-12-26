@@ -1,6 +1,7 @@
 mod animated;
 mod cube;
 mod edit;
+mod effects;
 mod examples;
 mod fingerprint;
 mod habits;
@@ -14,15 +15,18 @@ mod time;
 mod timeline;
 mod web;
 
-pub use animated::{Animated, Easing, Keyframe};
+pub use animated::{Animated, Easing, Handles, Keyframe};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
+pub use effects::{
+    BlendMode, Effect, EffectKind, EffectParameter, EffectPreset, MAX_EFFECTS, Setting,
+};
 pub use examples::{Example, closest, resembling};
 pub use fingerprint::{Analyses, CaptionUse, Fingerprint, spoken};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{
-    AssetId, ClipId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
+    AssetId, ClipId, EffectId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
 };
 pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,

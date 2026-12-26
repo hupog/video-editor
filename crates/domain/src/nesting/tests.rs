@@ -268,10 +268,7 @@ fn an_edit_inside_may_leave_the_outer_clip_longer_than_its_content() {
 
 #[test]
 fn a_transition_from_an_outer_clip_moves_to_the_nested_one_and_back() {
-    let transition = Transition {
-        kind: TransitionKind::Dissolve,
-        duration: seconds(1),
-    };
+    let transition = Transition::new(TransitionKind::Dissolve, seconds(1));
     let before = edited(
         &sample(),
         EditCommand::SetTransition {

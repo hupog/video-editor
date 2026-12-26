@@ -1,3 +1,4 @@
+use crate::effects::{BlendMode, Effect};
 use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
@@ -119,6 +120,14 @@ pub enum EditCommand {
     SetTransition {
         clip: ClipId,
         transition: Option<Transition>,
+    },
+    SetEffects {
+        clip: ClipId,
+        effects: Vec<Effect>,
+    },
+    SetBlend {
+        clip: ClipId,
+        blend: BlendMode,
     },
     SetTitle {
         clip: ClipId,
@@ -308,6 +317,10 @@ impl Timeline {
             EditCommand::SetTransition { clip, transition } => {
                 self.clip_mut(*clip)?.transition_in = *transition;
             }
+            EditCommand::SetEffects { clip, effects } => {
+                self.clip_mut(*clip)?.effects.clone_from(effects);
+            }
+            EditCommand::SetBlend { clip, blend } => self.clip_mut(*clip)?.blend = *blend,
             EditCommand::SetTitle { clip, title } => match &mut self.clip_mut(*clip)?.content {
                 Content::Title { title: current, .. } => *current = title.clone(),
                 _ => return Err(EditError::NotApplicable),

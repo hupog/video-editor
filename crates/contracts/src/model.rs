@@ -1,3 +1,4 @@
+use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
 use crate::nesting::NestedDto;
@@ -212,6 +213,10 @@ pub struct ClipDto {
     pub volume: VolumeDto,
     pub transition: Option<TransitionDto>,
     pub keyframes: Vec<KeyframeDto>,
+    #[serde(default)]
+    pub effects: Vec<EffectDto>,
+    #[serde(default)]
+    pub blend: BlendDto,
 }
 
 impl ClipDto {
@@ -246,12 +251,7 @@ impl ClipDto {
                 )]
                 let progress = ((at_ticks - from.at_ticks) as f64
                     / (to.at_ticks - from.at_ticks) as f64) as f32;
-                let eased = match from.curve {
-                    Curve::Linear => progress,
-                    Curve::Hold => 0.0,
-                    Curve::Smooth => progress * progress * (3.0 - 2.0 * progress),
-                };
-                from.value + (to.value - from.value) * eased
+                from.value + (to.value - from.value) * from.curve.ease(progress)
             }
             (Some(only), None) | (None, Some(only)) => only.value,
             (None, None) => match property {
@@ -264,6 +264,12 @@ impl ClipDto {
                 LookProperty::MaskY => self.mask.map_or(0.0, |mask| mask.y),
                 LookProperty::MaskWidth => self.mask.map_or(0.0, |mask| mask.width),
                 LookProperty::MaskHeight => self.mask.map_or(0.0, |mask| mask.height),
+                LookProperty::Effect(effect, parameter) => self
+                    .effects
+                    .iter()
+                    .find(|found| found.id == effect)
+                    .and_then(|found| found.value(parameter))
+                    .map_or(0.0, |found| found.value),
             },
         }
     }
@@ -322,6 +328,7 @@ pub enum LookProperty {
     MaskY,
     MaskWidth,
     MaskHeight,
+    Effect(Uuid, EffectParameterDto),
 }
 
 impl LookProperty {
@@ -333,11 +340,54 @@ impl LookProperty {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Curve {
+    #[default]
     Linear,
     Smooth,
     Hold,
+    EaseIn,
+    EaseOut,
+    Custom([i16; 4]),
+}
+
+impl Curve {
+    pub const fn handles(self) -> [i16; 4] {
+        match self {
+            Self::Linear => [33, 33, 67, 67],
+            Self::Hold => [100, 0, 100, 0],
+            Self::Smooth => [33, 0, 67, 100],
+            Self::EaseIn => [42, 0, 100, 100],
+            Self::EaseOut => [0, 0, 58, 100],
+            Self::Custom(handles) => handles,
+        }
+    }
+
+    pub fn ease(self, progress: f32) -> f32 {
+        match self {
+            Self::Linear => return progress,
+            Self::Hold => return 0.0,
+            Self::Smooth => return progress * progress * (3.0 - 2.0 * progress),
+            Self::EaseIn | Self::EaseOut | Self::Custom(_) => {}
+        }
+        let [x1, y1, x2, y2] = self.handles().map(|part| f32::from(part) / 100.0);
+        let along = |first: f32, second: f32, step: f32| {
+            let rest = 1.0 - step;
+            3.0 * rest * rest * step * first
+                + 3.0 * rest * step * step * second
+                + step * step * step
+        };
+        let (mut low, mut high) = (0.0_f32, 1.0_f32);
+        for _ in 0..20 {
+            let middle = f32::midpoint(low, high);
+            if along(x1, x2, middle) < progress {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        along(y1, y2, f32::midpoint(low, high))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -431,12 +481,33 @@ pub enum TransitionStyle {
     Dissolve,
     FadeThroughBlack,
     SlideLeft,
+    SlideRight,
+    SlideUp,
+    SlideDown,
+    CoverLeft,
+    CoverRight,
+    CoverUp,
+    CoverDown,
+    WipeLeft,
+    WipeRight,
+    WipeUp,
+    WipeDown,
+    Iris,
+    Zoom,
+    Spin,
+    WhipPan,
+    Glitch,
+    FlashWhite,
+    DissolveBlur,
+    DissolveLight,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransitionDto {
     pub style: TransitionStyle,
     pub duration_ticks: i64,
+    #[serde(default)]
+    pub curve: Curve,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -712,6 +783,19 @@ pub enum TimelineCommandDto {
     },
     Unnest {
         clip: Uuid,
+    },
+    ChangeEffects {
+        clip: Uuid,
+        change: EffectChangeDto,
+    },
+    SetBlend {
+        clip: Uuid,
+        blend: BlendDto,
+    },
+    ApplyMove {
+        clip: Uuid,
+        style: MoveDto,
+        at_ticks: i64,
     },
     InNested {
         sequence: Uuid,

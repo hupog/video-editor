@@ -1,3 +1,4 @@
+use crate::effects::EffectPreset;
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
@@ -64,6 +65,8 @@ pub trait SettingsRepository: Send + Sync {
         project: ProjectId,
         script: &VoiceScript,
     ) -> Result<(), StorageError>;
+    fn effect_presets(&self) -> Result<Vec<EffectPreset>, StorageError>;
+    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {

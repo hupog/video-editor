@@ -1053,6 +1053,8 @@ mod tests {
             lut: None,
             mask: None,
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
+            effects: Vec::new(),
+            blend: contracts::BlendDto::Normal,
         };
         let timeline = TimelineDto {
             project_id: Uuid::now_v7(),

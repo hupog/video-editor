@@ -153,10 +153,7 @@ fn captions_titles_and_transitions_are_measured_in_a_project() {
         },
     };
     let mut joined = shot(asset, 5000, 5000, 0);
-    joined.transition_in = Some(Transition {
-        kind: TransitionKind::Dissolve,
-        duration: ms(500),
-    });
+    joined.transition_in = Some(Transition::new(TransitionKind::Dissolve, ms(500)));
     let found = Fingerprint::of_timeline(
         &timeline(vec![
             track(TrackKind::Video, vec![shot(asset, 0, 5000, 0), joined]),

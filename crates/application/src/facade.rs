@@ -1,3 +1,4 @@
+mod effects;
 mod examples;
 mod voice;
 mod web;
@@ -456,7 +457,8 @@ impl Shared {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
-            .map_err(mapping::invalid)?;
+            .map_err(mapping::invalid)?
+            .with_effects(self.effect_presets()?, assets);
         Ok((drafting, revision))
     }
 

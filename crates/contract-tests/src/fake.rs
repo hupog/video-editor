@@ -2,11 +2,11 @@ use crate::studio::Studio;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
-    ColorDto, EditorialProfileDto, EventEnvelope, EventStream, ExampleDto, ExampleService,
-    HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    LookDto, PreferenceDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto,
-    TrackType, VolumeDto,
+    ColorDto, EditorialProfileDto, EffectPresetDto, EffectPresetService, EventEnvelope,
+    EventStream, ExampleDto, ExampleService, HabitDto, IntegrationEvent, JobId, JobKind,
+    JobOutcome, JobService, JobState, JobStatusDto, LookDto, PreferenceDto, ProjectService,
+    ProjectSummary, Result, ServiceError, SettingsService, TICKS_PER_SECOND, TextStyleDto,
+    TimelineCommandDto, TimelineDto, TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -55,6 +55,8 @@ impl Default for FakeServices {
             lut: None,
             mask: None,
             keyframes: Vec::new(),
+            effects: Vec::new(),
+            blend: contracts::BlendDto::Normal,
         };
         let timeline = TimelineDto {
             project_id: project,
@@ -307,6 +309,21 @@ impl ExampleService for FakeServices {
 
     async fn forget_example(&self, _: Uuid) -> Result<()> {
         Err(missing("example"))
+    }
+}
+
+#[async_trait]
+impl EffectPresetService for FakeServices {
+    async fn effect_presets(&self) -> Result<Vec<EffectPresetDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn save_effect_preset(&self, _: Uuid, _: Uuid, _: String) -> Result<()> {
+        Ok(())
+    }
+
+    async fn forget_effect_preset(&self, _: String) -> Result<()> {
+        Err(missing("effects"))
     }
 }
 

@@ -1,5 +1,6 @@
 use super::*;
 use crate::animated::{Animated, Easing, Keyframe};
+use crate::effects::{EffectKind, EffectParameter};
 use crate::history::{History, Revision};
 use crate::ids::{AssetId, SequenceId};
 use crate::timeline::{AssetFacts, MaskShape};
@@ -740,4 +741,58 @@ fn a_moving_mask_stays_on_its_picture_when_the_speed_or_the_source_changes() {
             assert!((expected - shown).abs() < 1e-4, "{shown} {commands:?}");
         }
     }
+}
+
+#[test]
+fn effects_keep_their_values_when_the_clip_is_cut_and_are_never_repeated() {
+    let clip = clip_id(0);
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let mut blur = Effect::new(EffectKind::GaussianBlur);
+    let moving = Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 80.0)]);
+    blur.values.insert(EffectParameter::Amount, moving);
+    let add = EditCommand::SetEffects {
+        clip,
+        effects: vec![blur.clone()],
+    };
+    let blend = EditCommand::SetBlend {
+        clip,
+        blend: BlendMode::Screen,
+    };
+    let before = apply(&sample(), &[add, blend], &assets()).unwrap();
+    let split = EditCommand::Split {
+        clip,
+        at: seconds(1),
+    };
+    let after = apply(&before, &[split], &assets()).unwrap();
+    let shown = |timeline: &Timeline, at: TimeCode| {
+        let clip = timeline.tracks()[0].clip_at(at).unwrap();
+        assert_eq!(clip.blend, BlendMode::Screen);
+        clip.effects[0].sample(EffectParameter::Amount, at - clip.start)
+    };
+    for millis in [500, 1500, 2500] {
+        let at = TimeCode::from_millis(millis);
+        assert!((shown(&before, at) - shown(&after, at)).abs() < 1e-3);
+    }
+    let repeated = EditCommand::SetEffects {
+        clip,
+        effects: vec![blur.clone(), blur],
+    };
+    assert!(apply(&sample(), &[repeated], &assets()).is_err());
+}
+
+#[test]
+fn a_clip_saved_before_the_effects_existed_still_loads() {
+    let mut saved = serde_json::to_value(sample()).unwrap();
+    let clip = &mut saved["tracks"][0]["clips"][0];
+    assert!(clip.get("effects").is_none());
+    clip.as_object_mut().unwrap().remove("blend");
+    clip["transition_in"] = serde_json::json!({"kind": "slide_left", "duration": 1000});
+    let read: Timeline = serde_json::from_value(saved).unwrap();
+    let clip = &read.tracks()[0].clips[0];
+    assert!(clip.effects.is_empty() && clip.blend == BlendMode::Normal);
+    assert_eq!(clip.transition_in.unwrap().easing, Easing::Linear);
 }

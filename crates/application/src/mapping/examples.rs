@@ -1,4 +1,5 @@
-use super::{caption_look, transition_style};
+use super::caption_look;
+use crate::effects::transition_style;
 use contracts::{CaptionUseDto, ExampleDto};
 use domain::Example;
 
