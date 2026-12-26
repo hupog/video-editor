@@ -5,8 +5,9 @@ mod common;
 
 use common::{ms, request};
 use domain::{
-    CameraMeter, CameraMove, CancelFlag, Canvas, ClipId, EditCommand, Encoding, ExportRequest,
-    FrameRate, MediaError, SequenceId, Steady, TimeCode, TimeRange, VideoExporter, apply,
+    Animated, CameraMeter, CameraMove, CancelFlag, Canvas, ClipId, Easing, EditCommand, Encoding,
+    ExportRequest, FrameRate, Keyframe, MediaError, SequenceId, Steady, TimeCode, TimeRange,
+    Transform, VideoExporter, apply,
 };
 use media_analysis::CameraTracker;
 use media_io::{Mp4Writer, Nv12, VideoFormat, VideoReader};
@@ -222,6 +223,44 @@ fn a_light_copy_with_fewer_frames_is_as_steady_as_the_original() {
     let [raw, original, copied] = [&light, &original, &copied].map(|path| shake(&moves(path)));
     println!("raw {raw}, original {original}, light copy {copied}");
     assert!(original < raw * 0.15 && copied < raw * 0.15);
+}
+
+#[test]
+fn a_dark_painting_with_few_details_is_steadied_too() {
+    let folder = TempDir::new().unwrap();
+    let painting =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/girl-with-a-pearl-earring.jpg");
+    let still = shot(&painting, 3000, (640, 360));
+    let shaking = |part: usize| {
+        let frames = (0..90_u8).map(|frame| Keyframe {
+            at: TimeCode::from_ticks(domain::TICKS_PER_SECOND / 30 * i64::from(frame)),
+            value: shaken(f32::from(frame))[part],
+            easing: Easing::Hold,
+        });
+        Animated::Keyframes(frames.collect())
+    };
+    let transform = Transform {
+        x: shaking(0),
+        y: shaking(1),
+        scale: Animated::Fixed(1.1),
+        ..Transform::default()
+    };
+    let shake_it = EditCommand::SetTransform {
+        clip: still.clip,
+        transform,
+    };
+    let filmed = exported(&still, folder.path(), "filmed.mp4", &[shake_it]);
+    let shot = shot(&filmed, 3000, (640, 360));
+    let steady = steadying(&shot, 3000);
+    let before = shake(&moves(&filmed));
+    let after = shake(&moves(&exported(
+        &shot,
+        folder.path(),
+        "steady.mp4",
+        &[steady],
+    )));
+    println!("painting {before} -> {after}");
+    assert!(after < before * 0.15, "{after} of {before}");
 }
 
 #[test]
