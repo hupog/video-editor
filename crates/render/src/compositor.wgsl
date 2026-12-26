@@ -30,7 +30,7 @@ struct Layer {
 @group(1) @binding(1) var second: texture_2d<f32>;
 @group(1) @binding(2) var third: texture_2d<f32>;
 @group(1) @binding(3) var transparency: texture_2d<f32>;
-@group(2) @binding(0) var cube: texture_3d<f32>;
+@group(0) @binding(2) var cube: texture_3d<f32>;
 
 struct Varying {
     @builtin(position) position: vec4<f32>,
