@@ -141,7 +141,7 @@ fn one_call_changes_the_look_color_speed_and_sound_of_a_clip() {
         {"property": "shadow_tint", "value": [0, 0, 20]},
         {"property": "curve", "value": [0, 5, 0, 0, -5]},
         {"property": "speed", "value": [200]},
-        {"property": "fade_out_ms", "value": [500]},
+        {"property": "sound_fade_out_ms", "value": [500]},
         {"property": "lower_under_speech_db", "value": [12]},
     ]});
     let status = call(&mut draft, "adjust_clips", &input);

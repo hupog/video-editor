@@ -219,7 +219,7 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
             .entry("properties")
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
     }
-    remove_number_formats(&mut input_schema);
+    shorten(&mut input_schema);
     ToolSpec {
         name: name.into(),
         description: description.into(),
@@ -227,15 +227,25 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     }
 }
 
-fn remove_number_formats(schema: &mut Value) {
+fn shorten(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
-            if fields.get("type").is_some_and(|kind| kind == "integer") {
+            if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
             }
-            fields.values_mut().for_each(remove_number_formats);
+            if fields.get("default").is_some_and(Value::is_null) {
+                fields.remove("default");
+            }
+            if let Some(Value::Array(kinds)) = fields.get("type")
+                && let [kind, Value::String(null)] = &kinds[..]
+                && null == "null"
+            {
+                let kind = kind.clone();
+                fields.insert("type".into(), kind);
+            }
+            fields.values_mut().for_each(shorten);
         }
-        Value::Array(items) => items.iter_mut().for_each(remove_number_formats),
+        Value::Array(items) => items.iter_mut().for_each(shorten),
         _ => {}
     }
 }

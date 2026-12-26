@@ -14,7 +14,7 @@ const LONGEST_REASON: usize = 160;
 const TIME_LIMIT: Duration = Duration::from_secs(45);
 
 const SYSTEM: &str = "\
-You prepare the screen of a video editor for one project. Choose the smallest set of editing options that fits the video, and add only the extra options that this request clearly needs. \
+You prepare the screen of a video editor for one project. Choose the smallest set of editing options that fits: basic for a simple or family video, social for videos for the internet, cinema for films. Then add only the few extra options outside that set that this request clearly needs; usually none. \
 Every other option stays one click away. Answer only by calling the tool.";
 
 const CINEMA: &[&str] = &[
@@ -73,7 +73,9 @@ struct ChooseOptions {
     #[schemars(description = "Ids of options outside the set that this video needs.")]
     #[serde(default)]
     extra: Vec<String>,
-    #[schemars(description = "Why, in one short sentence in the language of the request.")]
+    #[schemars(
+        description = "Why, for the person: at most 12 plain words in the language of the request, without ids."
+    )]
     reason: String,
 }
 

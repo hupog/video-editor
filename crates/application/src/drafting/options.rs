@@ -46,8 +46,8 @@ enum Property {
     Opacity,
     Speed,
     VolumeDb,
-    FadeInMs,
-    FadeOutMs,
+    SoundFadeInMs,
+    SoundFadeOutMs,
     LowerUnderSpeechDb,
     Exposure,
     Contrast,
@@ -176,11 +176,11 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     [
         spec::<AdjustClips>(
             "adjust_clips",
-            "Changes the look, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation.",
+            "Changes the look, speed or sound of clips. Ranges: position -100..100, scale 10..400, rotation -180..180, opacity 0..100, speed 10..400, volume_db -40..12, sound fades 0..5000, lower_under_speech_db 0..30, exposure -3..3, contrast and saturation 0..200, temperature -50..50, shadows and highlights -200..200, tints -25..25, curve -50..50, the rest 0..100. Untouched is 0, or 100 for scale, opacity, speed, contrast and saturation.",
         ),
         spec::<SetMask>(
             "set_mask",
-            "Shows a clip, or applies an adjustment layer, only inside an area. It can follow the face of the person.",
+            "Shows a clip, or applies an adjustment layer, only inside an area. On a video the rest disappears: to hide or brighten a face, add an adjustment layer over it, change its pixelate or exposure and mask that layer with follow_face.",
         ),
         spec::<Arrange>(
             "arrange",
@@ -239,7 +239,7 @@ impl Property {
     const fn is_heard(self) -> bool {
         matches!(
             self,
-            Self::VolumeDb | Self::FadeInMs | Self::FadeOutMs | Self::LowerUnderSpeechDb
+            Self::VolumeDb | Self::SoundFadeInMs | Self::SoundFadeOutMs | Self::LowerUnderSpeechDb
         )
     }
 
@@ -509,6 +509,9 @@ impl Drafting {
     fn set_mask(&mut self, request: &SetMask) -> Result<(), String> {
         let clip = self.target(&request.r#ref)?;
         let shape = match request.shape {
+            Shape::None if request.follow_face => {
+                return Err("choose ellipse or rectangle to follow a face".into());
+            }
             Shape::None => {
                 return self.edit(vec![EditCommand::SetMask {
                     clip: clip.id,
@@ -782,8 +785,8 @@ fn heard(clip: &Clip, property: Property, value: &[f32]) -> Result<EditCommand, 
     let millis = || one(value, 0.0..=5000.0).map(|value| TimeCode::from_millis(value as i64));
     match property {
         Property::VolumeDb => sound.gain_db = Animated::Fixed(one(value, -40.0..=12.0)?),
-        Property::FadeInMs => sound.fade_in = millis()?,
-        Property::FadeOutMs => sound.fade_out = millis()?,
+        Property::SoundFadeInMs => sound.fade_in = millis()?,
+        Property::SoundFadeOutMs => sound.fade_out = millis()?,
         _ => sound.duck_db = one(value, 0.0..=30.0)?,
     }
     Ok(EditCommand::SetSound {
