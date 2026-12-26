@@ -2,7 +2,8 @@ use super::ClipType;
 use crate::color::{CameraLogDto, ColorLineDto, ColorStepDto};
 use crate::effects::BlendDto;
 use crate::model::{
-    CaptionLook, ClipDto, ClipKind, ColorDto, KeyDto, LookDto, LookProperty, TrackType, VolumeDto,
+    CaptionLook, ClipDto, ClipKind, ColorDto, KeyDto, LookDto, LookProperty, TextStyleDto,
+    TrackType, VolumeDto,
 };
 
 impl ClipType {
@@ -14,6 +15,7 @@ impl ClipType {
             (_, TrackType::Audio) => Self::Sound,
             (ClipKind::Asset { .. }, _) => Self::Video,
             (ClipKind::Nested { .. }, _) => Self::Nested,
+            (ClipKind::Shape { .. }, _) => Self::Shape,
         }
     }
 }
@@ -31,6 +33,7 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
     );
     let stepped = |has: fn(&ColorStepDto) -> bool| clip.color_steps.iter().any(has);
     let animated = |property| clip.is_animated(property);
+    let (own, usual) = (clip.graphic.design.as_deref(), TextStyleDto::default());
     match id {
         "clip.disable" => clip.disabled,
         "clip.open-nested" | "clip.unnest" => matches!(clip.kind, ClipKind::Nested { .. }),
@@ -76,6 +79,21 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
         "sound.duck" => volume.duck_db != quiet.duck_db,
         "sound.clean-voice" => volume.clean_voice,
         "title.text" => matches!(clip.kind, ClipKind::Title { .. } | ClipKind::Caption { .. }),
+        "title.own-design" => clip.graphic.design.is_some(),
+        "title.outline" => own.is_some_and(|own| {
+            (own.outline, own.outline_width) != (usual.outline, usual.outline_width)
+        }),
+        "title.shadow" => own.is_some_and(|own| own.shadow.is_some()),
+        "title.background" => own.is_some_and(|own| own.background.is_some()),
+        "title.layout" => own.is_some_and(|own| {
+            own.align != usual.align
+                || [own.letter_spacing, own.line_spacing, own.rest_size]
+                    != [usual.letter_spacing, usual.line_spacing, usual.rest_size]
+        }),
+        "title.motion" => clip.graphic.entrance.or(clip.graphic.exit).is_some(),
+        "title.shape" => matches!(clip.kind, ClipKind::Shape { .. }),
+        "title.credits" => clip.graphic.rolls,
+        "title.counter" => clip.graphic.count.is_some(),
         "title.caption-style" => {
             matches!(&clip.kind, ClipKind::Caption { style, .. } if *style != CaptionLook::Block)
         }
@@ -124,6 +142,7 @@ mod tests {
             blend: BlendDto::Normal,
             color_steps: Vec::new(),
             camera: CameraLogDto::None,
+            graphic: crate::GraphicDto::default(),
         }
     }
 

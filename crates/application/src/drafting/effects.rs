@@ -211,7 +211,8 @@ fn guide() -> String {
         }
         text.pop();
         if !kind.usual_colors().is_empty() {
-            let _ = write!(text, ", {} color(s)", kind.usual_colors().len());
+            let count = kind.usual_colors().len();
+            let _ = write!(text, ", {count} color{}", if count > 1 { "s" } else { "" });
         }
         text.push('.');
     }

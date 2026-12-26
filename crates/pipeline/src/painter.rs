@@ -198,24 +198,11 @@ impl Painter {
         }
         let texts: HashMap<ClipId, Arc<TextImage>> = every
             .iter()
-            .filter_map(|layer| match layer.source {
-                LayerSource::Media { .. }
-                | LayerSource::Adjustment
-                | LayerSource::Nested(_)
-                | LayerSource::Swap(_) => None,
-                LayerSource::Title(title) => {
-                    let image = self.text.title(title, timeline.text_style(), self.size);
-                    Some((layer.clip, image))
-                }
-                LayerSource::Caption {
-                    words,
-                    style,
-                    elapsed,
-                } => {
-                    let design = (style, timeline.text_style());
-                    let image = self.text.caption(words, design, elapsed, self.size);
-                    Some((layer.clip, image))
-                }
+            .filter_map(|layer| {
+                let image = self
+                    .text
+                    .layer(&layer.source, timeline.text_style(), self.size)?;
+                Some((layer.clip, image))
             })
             .collect();
         let ready = Ready {
@@ -285,7 +272,7 @@ impl<'a> Ready<'a> {
                     ..planes
                 })
             }
-            LayerSource::Title(_) | LayerSource::Caption { .. } => {
+            LayerSource::Title { .. } | LayerSource::Caption { .. } | LayerSource::Shape { .. } => {
                 Pixels::Text(self.texts.get(&layer.clip)?)
             }
             LayerSource::Adjustment => Pixels::Below,

@@ -25,6 +25,7 @@ fn clip(start: i64, length: i64) -> ClipDto {
         blend: contracts::BlendDto::Normal,
         color_steps: Vec::new(),
         camera: contracts::CameraLogDto::None,
+        graphic: contracts::GraphicDto::default(),
     }
 }
 

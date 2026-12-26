@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 71] = [
+const REASONS: [(&str, &str, &str); 82] = [
     (
         "up to 8 color steps",
         "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
@@ -48,6 +48,61 @@ const REASONS: [(&str, &str, &str); 71] = [
         "does not have this color step",
         "Ese paso de color ya no está en el clip.",
         "That color step is no longer on the clip.",
+    ),
+    (
+        "the subtitle file cannot be read",
+        "No se puede leer ese archivo de subtítulos.",
+        "That subtitle file cannot be read.",
+    ),
+    (
+        "is larger than 5 MB",
+        "Ese archivo pesa más de 5 MB; no parece un archivo de subtítulos.",
+        "That file is larger than 5 MB; it does not look like a subtitle file.",
+    ),
+    (
+        "no subtitles that can be read",
+        "En ese archivo no hay subtítulos que se puedan leer. Usa un archivo SRT o VTT.",
+        "That file has no subtitles that can be read. Use an SRT or VTT file.",
+    ),
+    (
+        "more than 5000 subtitles",
+        "Ese archivo tiene más de 5000 subtítulos. Divídelo en varios.",
+        "That file has more than 5000 subtitles. Divide it into several.",
+    ),
+    (
+        "every subtitle starts after",
+        "Todos los subtítulos de ese archivo empiezan después del final del vídeo.",
+        "Every subtitle of that file starts after the end of the video.",
+    ),
+    (
+        "caption has only one word",
+        "Ese subtítulo tiene una sola palabra y no se puede dividir.",
+        "That caption has only one word and cannot be split.",
+    ),
+    (
+        "no caption after this one",
+        "No hay ningún subtítulo después de este.",
+        "There is no caption after this one.",
+    ),
+    (
+        "caption must end after it starts",
+        "El subtítulo tiene que acabar después de empezar.",
+        "The caption must end after it starts.",
+    ),
+    (
+        "must end in .srt or .vtt",
+        "El nombre del archivo tiene que acabar en .srt o .vtt.",
+        "The file name must end in .srt or .vtt.",
+    ),
+    (
+        "the video has no captions",
+        "Este vídeo no tiene subtítulos.",
+        "This video has no captions.",
+    ),
+    (
+        "subtitle file cannot be written",
+        "No se puede guardar el archivo de subtítulos en esa carpeta.",
+        "The subtitle file cannot be saved in that folder.",
     ),
     (
         "nothing to write about",

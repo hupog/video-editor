@@ -143,6 +143,7 @@ pub(crate) mod tests {
             blend: contracts::BlendDto::Normal,
             color_steps: Vec::new(),
             camera: contracts::CameraLogDto::None,
+            graphic: contracts::GraphicDto::default(),
         }
     }
 

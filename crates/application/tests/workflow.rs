@@ -18,6 +18,8 @@ mod publishing;
 mod rhythm;
 #[path = "workflow/support.rs"]
 mod support;
+#[path = "workflow/titles.rs"]
+mod titles;
 #[path = "workflow/toolbox.rs"]
 mod toolbox;
 #[path = "workflow/voice.rs"]
@@ -416,6 +418,7 @@ fn options(output: String) -> ExportDto {
         formats: Vec::new(),
         social_loudness: true,
         platform: None,
+        subtitles: contracts::SubtitleOutputDto::InVideo,
     }
 }
 

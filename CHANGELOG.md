@@ -18,6 +18,10 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Estilos de color:** seis preparados y los que guardes, para poner en varios clips a la vez.
 - **Vídeos en S-Log3, Canon Log 3, V-Log y D-Log**, y medidores nuevos: rojo, verde y azul, vectorscopio e histograma.
 - **Uso completo con teclado.**
+- **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
+- **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
+- **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.
+- **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
 
 ### Corregido
 - La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.
@@ -25,6 +29,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Dos exportaciones a la vez podían quedarse bloqueadas.
 - Un archivo de sonido manipulado cerraba el programa.
 - Exportar a varios formatos podía sustituir vídeos anteriores.
+- Los colores elegidos para los textos salían más claros en la imagen.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.

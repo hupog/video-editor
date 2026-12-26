@@ -64,6 +64,7 @@ impl Default for FakeServices {
             blend: contracts::BlendDto::Normal,
             color_steps: Vec::new(),
             camera: contracts::CameraLogDto::None,
+            graphic: contracts::GraphicDto::default(),
         };
         let timeline = TimelineDto {
             project_id: project,

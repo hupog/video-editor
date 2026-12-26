@@ -4,6 +4,7 @@ mod effects;
 mod nesting;
 pub(crate) mod options;
 mod rhythm;
+mod titles;
 
 use crate::branding::is_logo_track;
 use crate::captions;
@@ -21,6 +22,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
+use titles::SetTextDesign;
 
 const TITLE_DURATION: TimeCode = TimeCode::from_millis(3000);
 const CHECK_CHANGE: &str = "\
@@ -45,7 +47,7 @@ struct SetPlan {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AddClip {
-    #[schemars(description = "New short unique name for this clip, such as c1.")]
+    #[schemars(description = "New unique name, such as c1.")]
     r#ref: String,
     asset_ref: String,
     source_in_ms: i64,
@@ -105,35 +107,11 @@ struct SetCaptionStyle {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct SetTextDesign {
-    #[schemars(
-        description = "Color of titles and captions as #RRGGBB or the name of a brand color. Omit to keep it."
-    )]
-    #[serde(default)]
-    text_color: Option<String>,
-    #[schemars(
-        description = "Color of the spoken word in karaoke captions as #RRGGBB or the name of a brand color."
-    )]
-    #[serde(default)]
-    highlight_color: Option<String>,
-    #[schemars(description = "100 is the normal size. From 40 to 250.")]
-    #[serde(default)]
-    size_percent: Option<u16>,
-    #[schemars(description = "Height of the captions: 5 is the bottom and 95 is the top.")]
-    #[serde(default)]
-    caption_height_percent: Option<u16>,
-    #[schemars(description = "Name of a brand font, or default.")]
-    #[serde(default)]
-    font: Option<String>,
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 struct SetZoom {
     r#ref: String,
-    #[schemars(description = "Size when the clip starts. 100 fills the picture. From 100 to 300.")]
+    #[schemars(description = "100 fills the picture. From 100 to 300.")]
     start_percent: u16,
-    #[schemars(description = "Size when the clip ends. The same as the start for no movement.")]
+    #[schemars(description = "The same as the start for no movement.")]
     end_percent: u16,
 }
 
@@ -144,7 +122,6 @@ struct SetSound {
     #[schemars(description = "0 keeps the recorded volume. From -40 to 12.")]
     #[serde(default)]
     volume_db: Option<i8>,
-    #[schemars(description = "True removes background noise from the voice.")]
     #[serde(default)]
     clean_voice: Option<bool>,
 }
@@ -152,9 +129,9 @@ struct SetSound {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct NewCaption {
-    #[schemars(description = "The caption to change, such as s1.")]
+    #[schemars(description = "Such as s1.")]
     r#ref: String,
-    #[schemars(description = "Its new text. Use an empty string to hide the caption.")]
+    #[schemars(description = "An empty string hides the caption.")]
     text: String,
 }
 
@@ -180,7 +157,7 @@ struct FinishDraft {
 struct NestClips {
     #[schemars(description = "Clips of the main track that follow each other.")]
     refs: Vec<String>,
-    #[schemars(description = "New short unique name for the resulting clip, such as n1.")]
+    #[schemars(description = "New unique name, such as n1.")]
     r#ref: String,
 }
 
@@ -237,6 +214,11 @@ fn shorten(schema: &mut Value) {
         Value::Object(fields) => {
             if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
+            }
+            for bound in ["minimum", "maximum"] {
+                if fields.get(bound).is_some_and(Value::is_number) {
+                    fields.remove(bound);
+                }
             }
             if fields.get("default").is_some_and(is_nothing) {
                 fields.remove("default");
@@ -300,7 +282,7 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<SetTextDesign>(
             "set_text_design",
-            "Changes the color, size and height of every title and caption.",
+            "Changes the look and the animation of the texts and shapes.",
         ),
         spec::<effects::SetTransition>(
             "set_transition",
@@ -664,27 +646,6 @@ impl Drafting {
         }
     }
 
-    fn set_text_design(&mut self, request: &SetTextDesign) -> Result<String, String> {
-        let mut style = self.timeline.text_style().clone();
-        if let Some(text) = &request.text_color {
-            style.fill = self.color(text)?;
-        }
-        if let Some(text) = &request.highlight_color {
-            style.accent = self.color(text)?;
-        }
-        if let Some(size) = request.size_percent {
-            style.size = f32::from(size) / 100.0;
-        }
-        if let Some(height) = request.caption_height_percent {
-            style.caption_height = 1.0 - f32::from(height) / 100.0;
-        }
-        if let Some(name) = &request.font {
-            style.font = self.font(name)?;
-        }
-        self.edit(vec![EditCommand::SetTextStyle { style }])?;
-        Ok("ok".into())
-    }
-
     fn set_zoom(&mut self, request: &SetZoom) -> Result<String, String> {
         let (start, end) = (request.start_percent, request.end_percent);
         if ![start, end].iter().all(|zoom| (100..=300).contains(zoom)) {
@@ -1013,7 +974,10 @@ impl Drafting {
         at: TimeCode,
     ) -> Vec<(TrackId, Clip)> {
         source.analysis.as_ref().map_or_else(Vec::new, |analysis| {
-            captions::for_segment(&analysis.transcript, range, at, &self.style)
+            let longest = captions::longest(self.timeline.text_style());
+            let design = (&self.style, longest);
+            let clips = captions::for_segment(&analysis.transcript, range, at, design);
+            captions::moving_like(self.timeline.track(self.captions), clips)
                 .into_iter()
                 .map(|clip| (self.captions, clip))
                 .collect()

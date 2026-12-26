@@ -5,9 +5,15 @@ const PICTURED: &[ClipType] = &[
     ClipType::Video,
     ClipType::Title,
     ClipType::Adjustment,
+    ClipType::Shape,
     ClipType::Nested,
 ];
-const MOVED: &[ClipType] = &[ClipType::Video, ClipType::Title, ClipType::Nested];
+const MOVED: &[ClipType] = &[
+    ClipType::Video,
+    ClipType::Title,
+    ClipType::Nested,
+    ClipType::Shape,
+];
 
 pub(super) const OPTIONS: &[ToolOption] = &[
     ToolOption::new(
