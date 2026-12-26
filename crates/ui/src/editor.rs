@@ -62,7 +62,7 @@ pub(crate) enum Message {
     LutChosen(Option<PathBuf>),
     ScopesToggled,
     CurveChosen(Curve, Group),
-    CurveMoved([i16; 4]),
+    CurveMoved([i16; 4], Group),
     CurveAccepted(Group),
     Unfolded(Section),
     Presets(PresetMessage),
@@ -854,13 +854,14 @@ impl Editor {
                 self.scopes = watching.then(Scopes::default);
                 self.surface.watch_colors(watching);
             }
-            Message::CurveMoved(handles) => {
+            Message::CurveMoved(handles, group) => {
                 if let Some(inspected) = &mut self.inspected {
-                    inspected.set_curve(*handles);
+                    inspected.set_curve(*handles, *group);
                 }
             }
             Message::CurveAccepted(group) => {
-                let curve = self.inspected.as_ref().and_then(Inspected::drawn_curve);
+                let inspected = self.inspected.as_ref();
+                let curve = inspected.and_then(|inspected| inspected.drawn_curve(*group));
                 let chosen = curve.map(|curve| Message::CurveChosen(curve, *group));
                 return chosen.map_or_else(Task::none, |chosen| self.inspecting(&chosen, language));
             }
@@ -958,7 +959,7 @@ impl Editor {
             | Message::LutChosen(_)
             | Message::ScopesToggled
             | Message::CurveChosen(..)
-            | Message::CurveMoved(_)
+            | Message::CurveMoved(..)
             | Message::CurveAccepted(_)
             | Message::Unfolded(_)
             | Message::FollowFace(_)

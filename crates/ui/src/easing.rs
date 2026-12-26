@@ -82,7 +82,7 @@ impl canvas::Program<Message> for Bezier {
                 let x = (at.x - bounds.x - KNOB) / wide;
                 let y = HIGHEST - (at.y - bounds.y - KNOB) / high * (HIGHEST - LOWEST);
                 let moved = with(handles, second, limited([x * 100.0, y * 100.0]));
-                Some(Action::publish(Message::CurveMoved(moved)).and_capture())
+                Some(Action::publish(Message::CurveMoved(moved, self.group)).and_capture())
             }
             mouse::Event::ButtonReleased(mouse::Button::Left) => {
                 held.take()?;
@@ -152,7 +152,7 @@ pub(crate) fn editor<'a>(curve: Curve, group: Group, language: Language) -> Elem
         let [x, y] = point(handles, second);
         let nudge = move |by: Vector| {
             let moved = limited([x + by.x * STEP, y + by.y * STEP]);
-            Message::CurveMoved(with(handles, second, moved))
+            Message::CurveMoved(with(handles, second, moved), group)
         };
         let shown = text(format!("{label}: {x:.0}, {y:.0}")).size(12);
         control(container(shown).padding([4, 8]).style(style::panel))
@@ -215,7 +215,7 @@ mod tests {
         assert!(matches!(
             messages[..],
             [
-                Message::CurveMoved([50, 0, 67, 67]),
+                Message::CurveMoved([50, 0, 67, 67], Group::Picture),
                 Message::CurveAccepted(Group::Picture)
             ]
         ));

@@ -91,7 +91,7 @@ pub(crate) struct Inspected {
     mask: Option<MaskDto>,
     presets: Presets,
     unfolded: Option<Section>,
-    handles: Option<[i16; 4]>,
+    handles: Option<([i16; 4], Group)>,
 }
 
 fn seconds(ticks: i64) -> f32 {
@@ -716,11 +716,9 @@ impl Inspected {
         .align_y(Center);
         let mut content = column![content].spacing(6);
         if let Some(keyframe) = current {
-            content = content.push(effects::curve_choices(keyframe.curve, language, |curve| {
-                Message::CurveChosen(curve, group)
-            }));
+            content = content.push(effects::curve_choices(keyframe.curve, group, language));
             if matches!(keyframe.curve, Curve::Custom(_)) {
-                let curve = self.drawn_or(keyframe.curve);
+                let curve = self.drawn_curve(group).unwrap_or(keyframe.curve);
                 content = content.push(easing::editor(curve, group, language));
             }
         }

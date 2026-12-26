@@ -54,8 +54,8 @@ fn list<'a>(buttons: impl Iterator<Item = Element<'a, Message>>) -> Element<'a, 
 
 pub(super) fn curve_choices<'a>(
     current: Curve,
+    group: Group,
     language: Language,
-    chosen: impl Fn(Curve) -> Message,
 ) -> Element<'a, Message> {
     let custom = Curve::Custom(current.handles());
     let options = [
@@ -66,9 +66,14 @@ pub(super) fn curve_choices<'a>(
         (language.pick("Fija", "Hold"), Curve::Hold),
         (language.pick("A medida", "Custom"), custom),
     ];
+    let is_useful = |curve| curve != Curve::Hold || group != Group::Transition;
     let buttons = options
         .into_iter()
-        .map(|(label, curve)| small(label, current == curve, Some(chosen(curve))));
+        .filter(|(_, curve)| is_useful(*curve))
+        .map(|(label, curve)| {
+            let chosen = Message::CurveChosen(curve, group);
+            small(label, current == curve, Some(chosen))
+        });
     choices(list(buttons)).into()
 }
 
@@ -81,19 +86,13 @@ impl Inspected {
         self.unfolded = (self.unfolded != Some(section)).then_some(section);
     }
 
-    pub(crate) const fn set_curve(&mut self, handles: [i16; 4]) {
-        self.handles = Some(handles);
+    pub(crate) const fn set_curve(&mut self, handles: [i16; 4], group: Group) {
+        self.handles = Some((handles, group));
     }
 
-    pub(crate) const fn drawn_curve(&self) -> Option<Curve> {
-        match self.handles {
-            Some(handles) => Some(Curve::Custom(handles)),
-            None => None,
-        }
-    }
-
-    pub(super) fn drawn_or(&self, curve: Curve) -> Curve {
-        self.drawn_curve().unwrap_or(curve)
+    pub(crate) fn drawn_curve(&self, group: Group) -> Option<Curve> {
+        let (handles, _) = self.handles.filter(|(_, own)| *own == group)?;
+        Some(Curve::Custom(handles))
     }
 
     pub(super) fn worked(&self, language: Language, playhead: i64) -> Option<Element<'_, Message>> {
@@ -387,7 +386,9 @@ impl Inspected {
         let Some(transition) = self.transition else {
             return content.into();
         };
-        let curve = self.drawn_or(transition.curve);
+        let curve = self
+            .drawn_curve(Group::Transition)
+            .unwrap_or(transition.curve);
         content = content
             .push(control(
                 language.pick("Segundos", "Seconds"),
@@ -396,9 +397,7 @@ impl Inspected {
                 super::seconds(transition.duration_ticks),
                 0.05,
             ))
-            .push(curve_choices(transition.curve, language, |curve| {
-                Message::CurveChosen(curve, Group::Transition)
-            }));
+            .push(curve_choices(transition.curve, Group::Transition, language));
         if matches!(transition.curve, Curve::Custom(_)) {
             content = content.push(easing::editor(curve, Group::Transition, language));
         }
@@ -506,8 +505,9 @@ mod tests {
                 ..
             })]
         ));
-        inspected.set_curve([20, 0, 80, 100]);
-        let curve = inspected.drawn_curve().unwrap();
+        inspected.set_curve([20, 0, 80, 100], Group::Transition);
+        assert_eq!(inspected.drawn_curve(Group::Picture), None);
+        let curve = inspected.drawn_curve(Group::Transition).unwrap();
         let changed = inspected.curves(curve, Group::Transition, 0);
         assert!(matches!(
             changed[..],
