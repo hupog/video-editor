@@ -275,6 +275,10 @@ const LEAKING: f32 = 17.0;
 const FLASHED: f32 = 18.0;
 const TONED: f32 = 19.0;
 const FILLED: f32 = 20.0;
+const OUTLINED: f32 = 21.0;
+const EDGE_REACH: f32 = 2.0;
+const EDGE_LEVEL: f32 = 0.022_75;
+const EDGE_SLOPE: f32 = 0.054;
 
 pub(crate) struct Plan {
     canvas: [f32; 2],
@@ -519,6 +523,7 @@ impl Plan {
                 };
                 self.put(data, Some(soft));
             }
+            EffectKind::Outline => self.outline(effect),
             EffectKind::Shake => self.shake(effect),
             EffectKind::LightLeak => {
                 let time = effect.seconds * (0.2 + effect.share(P::Speed) * 2.0);
@@ -528,6 +533,21 @@ impl Plan {
             EffectKind::Duotone => self.paint(TONED, [amount, 0.0, 0.0, 0.0], effect),
             _ => {}
         }
+    }
+
+    fn outline(&mut self, effect: &DrawnEffect) {
+        let width = effect.share(EffectParameter::Size) * 0.1 * self.unit;
+        if width < 0.5 {
+            return;
+        }
+        let sigma = width / EDGE_REACH;
+        let copy = self.data(COPY, [0.0; 4]);
+        let soft = self.blurred_small(sigma, copy);
+        let data = Pass {
+            tint: effect.tint(0),
+            ..self.data(OUTLINED, [EDGE_LEVEL, sigma / EDGE_SLOPE, 0.0, 0.0])
+        };
+        self.put(data, Some(soft));
     }
 
     fn shake(&mut self, effect: &DrawnEffect) {
@@ -604,6 +624,7 @@ mod tests {
             EffectKind::GaussianBlur,
             EffectKind::Glow,
             EffectKind::DropShadow,
+            EffectKind::Outline,
             EffectKind::BackgroundFill,
             EffectKind::ZoomBlur,
         ];

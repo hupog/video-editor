@@ -933,6 +933,11 @@ pub enum TimelineCommandDto {
         clip: Uuid,
         shape: ShapeDto,
     },
+    PlaceSticker {
+        asset: Uuid,
+        at_ticks: i64,
+        duration_ticks: i64,
+    },
     PlaceShape {
         shape: ShapeDto,
         at_ticks: i64,

@@ -140,6 +140,8 @@ pub enum MediaError {
     NoSpeechModel,
     #[error("this file is not supported: {0}")]
     Unsupported(String),
+    #[error("the picture has too many pixels")]
+    TooLarge,
     #[error("no shared sound: {0}")]
     NoSharedSound(String),
     #[error("{context}")]

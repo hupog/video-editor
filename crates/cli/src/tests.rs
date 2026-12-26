@@ -34,9 +34,8 @@ async fn unnesting_a_changed_clip_asks_for_a_confirmation() {
     typed(format!("ve unnest {project} {clip} --drop-changes"))
         .await
         .unwrap();
-    assert!(
-        services.snapshot(project).await.unwrap().tracks[0]
-            .clips
-            .is_empty()
+    assert_eq!(
+        services.snapshot(project).await.unwrap().tracks[0].clips,
+        []
     );
 }

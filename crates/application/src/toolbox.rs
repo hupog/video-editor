@@ -99,6 +99,11 @@ const NEEDS: &[(&[&str], &[&str])] = &[
     (&["espejo", "mirror"], &["effect.mirror"]),
     (&["sombra", "shadow"], &["effect.shadow"]),
     (&["borde"], &["effect.border", "effect.rounded-corners"]),
+    (
+        &["pegatin", "sticker"],
+        &["title.sticker", "effect.outline", "effect.shadow"],
+    ),
+    (&["contorn", "outlin"], &["effect.outline", "title.outline"]),
     (&["fusión", "fusion", "blend"], &["effect.blend"]),
     (
         &[

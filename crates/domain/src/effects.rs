@@ -46,6 +46,7 @@ pub enum EffectKind {
     LightLeak,
     Flash,
     Duotone,
+    Outline,
 }
 
 #[derive(
@@ -149,7 +150,7 @@ impl EffectKind {
                 }
             }
             Self::RoundedCorners => &const { [percent(P::Size, 15.0)] },
-            Self::Border => &const { [percent(P::Size, 10.0)] },
+            Self::Border | Self::Outline => &const { [percent(P::Size, 10.0)] },
             Self::DropShadow => {
                 &const {
                     [
@@ -168,7 +169,7 @@ impl EffectKind {
 
     pub const fn usual_colors(self) -> &'static [[u8; 3]] {
         match self {
-            Self::Border | Self::Flash => &[[255, 255, 255]],
+            Self::Border | Self::Flash | Self::Outline => &[[255, 255, 255]],
             Self::DropShadow => &[[0, 0, 0]],
             Self::LightLeak => &[[255, 140, 50]],
             Self::Duotone => &[[36, 22, 92], [255, 214, 140]],

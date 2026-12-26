@@ -4,12 +4,13 @@ use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
     DictationService, ExampleDto, ExportDto, ExportService, FileFormatDto, ImportEditDto, JobId,
-    JobOutcome, JobState, LanguageDto, LimitDto, MediaLibraryService, MomentDto, MontageDto,
-    MontageService, PausesDto, PlatformDto, PlaybackService, PlaybackStateDto, PostDto,
+    JobKind, JobOutcome, JobState, LanguageDto, LimitDto, MediaLibraryService, MomentDto,
+    MontageDto, MontageService, PausesDto, PlatformDto, PlaybackService, PlaybackStateDto, PostDto,
     PostService, ProjectSummary, Result, TICKS_PER_SECOND, ThumbnailDto, TimelineDto,
     TimelineService, VersionDto, VoiceScriptDto, VoiceService, WebItemDto, WebMediaService,
     WebPageDto, WebQueryDto,
 };
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
@@ -46,14 +47,20 @@ impl MediaLibraryService for FakeServices {
     async fn import(&self, _: Uuid, paths: Vec<String>) -> Result<JobId> {
         let imported: Vec<_> = paths
             .into_iter()
-            .map(|path| AssetDto {
+            .map(|path| {
+                (
+                    Path::new(&path).extension().is_some_and(|own| own == "png"),
+                    path,
+                )
+            })
+            .map(|(is_picture, path)| AssetDto {
                 id: Uuid::now_v7(),
                 path,
-                duration_ticks: Some(10 * TICKS_PER_SECOND),
+                duration_ticks: (!is_picture).then_some(10 * TICKS_PER_SECOND),
                 width: 1920,
                 height: 1080,
                 has_video: true,
-                has_audio: true,
+                has_audio: !is_picture,
                 analyzed: true,
                 available: true,
                 credit: None,
@@ -61,6 +68,7 @@ impl MediaLibraryService for FakeServices {
             .collect();
         let assets = imported.iter().map(|asset| asset.id).collect();
         self.studio.assets.lock().unwrap().extend(imported);
+        self.state().job.kind = JobKind::Import;
         Ok(self.finish(JobOutcome::AssetsImported { assets }))
     }
 

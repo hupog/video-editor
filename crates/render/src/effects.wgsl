@@ -177,6 +177,12 @@ fn shadowed(uv: vec2<f32>) -> vec4<f32> {
     return color + vec4<f32>(work.tint.rgb, 1.0) * shade;
 }
 
+fn outlined(uv: vec2<f32>) -> vec4<f32> {
+    let color = taken(uv);
+    let near = (softened(uv).a - work.first_values.x) * work.first_values.y + 0.5;
+    return color + vec4<f32>(work.tint.rgb, 1.0) * clamp(near, 0.0, 1.0) * (1.0 - color.a);
+}
+
 fn moved(uv: vec2<f32>) -> vec4<f32> {
     let center = work.size.xy * 0.5;
     let away = (uv * work.size.xy - center - work.first_values.xy) / work.first_values.w;
@@ -245,6 +251,7 @@ fn effect(in: Varying) -> @location(0) vec4<f32> {
         }
         case 19: { return toned(uv); }
         case 20: { return filled(uv); }
+        case 21: { return outlined(uv); }
         default: { return taken(uv); }
     }
 }

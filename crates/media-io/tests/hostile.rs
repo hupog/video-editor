@@ -278,3 +278,19 @@ fn a_sound_with_impossible_values_only_gives_values_that_can_be_mixed() {
     assert!(heard.iter().all(|sample| sample.abs() <= 1000.0));
     assert!(heard.iter().any(|sample| (sample - 0.5).abs() < 1e-3));
 }
+
+#[test]
+fn a_small_file_that_opens_as_a_huge_picture_is_refused_before_decoding() {
+    let folder = TempDir::new().unwrap();
+    let path = folder.path().join("bomb.png");
+    let side = 40_000_u32.to_be_bytes();
+    let header = [&b"IHDR"[..], &side, &side, &[8, 6, 0, 0, 0]].concat();
+    let start = b"\x89PNG\r\n\x1a\n";
+    let picture = [&start[..], &13_u32.to_be_bytes(), &header, &[0; 4]].concat();
+    std::fs::write(&path, picture).unwrap();
+    assert!(matches!(Probe.probe(&path), Err(MediaError::TooLarge)));
+    assert!(matches!(
+        VideoReader::open(&path),
+        Err(MediaError::TooLarge)
+    ));
+}

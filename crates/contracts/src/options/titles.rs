@@ -163,4 +163,14 @@ pub(super) const OPTIONS: &[ToolOption] = &[
             "Saves the captions in an SRT or VTT file.",
         ),
     ),
+    ToolOption::new(
+        "title.sticker",
+        Level::Creator,
+        ClipType::NONE,
+        ("Pegatina", "Sticker"),
+        (
+            "Pone una imagen sin fondo encima del vídeo.",
+            "Puts a picture without a background over the video.",
+        ),
+    ),
 ];

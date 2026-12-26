@@ -1,4 +1,5 @@
 mod encoders;
+mod measure;
 mod pictures;
 mod pixels;
 mod probe;
@@ -46,6 +47,7 @@ fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
 
 fn open(path: &Path) -> Result<ffmpeg::format::context::Input, MediaError> {
     ffmpeg::init().map_err(failed("start the media library"))?;
+    measure::check(path)?;
     let mut options = ffmpeg::Dictionary::new();
     options.set("format_whitelist", SELF_CONTAINED);
     ffmpeg::format::input_with_dictionary(path, options).map_err(|error| match error {

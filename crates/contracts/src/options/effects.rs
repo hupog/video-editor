@@ -244,6 +244,16 @@ pub(super) const OPTIONS: &[ToolOption] = &[
         ),
     ),
     ToolOption::new(
+        "effect.outline",
+        Level::Shared,
+        PICTURED,
+        ("Contorno", "Outline"),
+        (
+            "Dibuja una línea que sigue la forma de una imagen sin fondo.",
+            "Draws a line that follows the shape of a picture without a background.",
+        ),
+    ),
+    ToolOption::new(
         "effect.move-zoom-in",
         Level::Shared,
         MOVED,

@@ -1,8 +1,9 @@
-use crate::{CliError, Services, edit};
+use crate::{CliError, Services, edit, finish};
 use clap::{Args, Subcommand, ValueEnum};
 use contracts::{
-    ImportedSubtitlesDto, MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto,
-    SubtitleFormatDto, SubtitleOutputDto, TICKS_PER_SECOND, TimelineCommandDto,
+    ImportedSubtitlesDto, JobOutcome, MotionDto, MotionKindDto, ReadyGraphicDto, ServiceError,
+    ShapeDto, ShapeKindDto, SubtitleFormatDto, SubtitleOutputDto, TICKS_PER_SECOND,
+    TimelineCommandDto,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -36,6 +37,22 @@ pub enum Figure {
     Ellipse,
     Line,
     Arrow,
+}
+
+impl Figure {
+    fn placed(self, moment: Moment, length: i64) -> TimelineCommandDto {
+        let shape = ShapeDto::new(match self {
+            Self::Rectangle => ShapeKindDto::Rectangle,
+            Self::Ellipse => ShapeKindDto::Ellipse,
+            Self::Line => ShapeKindDto::Line,
+            Self::Arrow => ShapeKindDto::Arrow,
+        });
+        TimelineCommandDto::PlaceShape {
+            shape,
+            at_ticks: moment.at * PER_MILLI,
+            duration_ticks: length * PER_MILLI,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -142,6 +159,15 @@ pub enum TitleAction {
         )]
         replace: bool,
     },
+    #[command(about = "Pone una imagen (PNG o WebP) encima del vídeo como pegatina")]
+    Sticker {
+        project: Uuid,
+        file: String,
+        #[command(flatten)]
+        moment: Moment,
+        #[arg(long, default_value_t = 5000, help = "Duración en milisegundos")]
+        length: i64,
+    },
     #[command(about = "Limita las letras por línea y las líneas de los subtítulos")]
     Limit {
         project: Uuid,
@@ -158,6 +184,19 @@ fn imported(found: &ImportedSubtitlesDto, out: &mut (dyn Write + Send)) -> std::
         writeln!(out, "{} no se pudieron usar", found.ignored)?;
     }
     Ok(())
+}
+
+async fn picture<S: Services>(
+    services: &S,
+    project: Uuid,
+    file: String,
+    out: &mut (dyn Write + Send),
+) -> Result<Uuid, CliError> {
+    let job = services.import(project, vec![file]).await?;
+    match finish(services, job, "Importación", out).await? {
+        JobOutcome::AssetsImported { assets } if !assets.is_empty() => Ok(assets[0]),
+        _ => Err(ServiceError::Cancelled.into()),
+    }
 }
 
 pub(crate) async fn run<S: Services>(
@@ -205,20 +244,7 @@ pub(crate) async fn run<S: Services>(
             figure,
             moment,
             length,
-        } => {
-            let shape = ShapeDto::new(match figure {
-                Figure::Rectangle => ShapeKindDto::Rectangle,
-                Figure::Ellipse => ShapeKindDto::Ellipse,
-                Figure::Line => ShapeKindDto::Line,
-                Figure::Arrow => ShapeKindDto::Arrow,
-            });
-            let place = TimelineCommandDto::PlaceShape {
-                shape,
-                at_ticks: moment.at * PER_MILLI,
-                duration_ticks: length * PER_MILLI,
-            };
-            (project, place)
-        }
+        } => (project, figure.placed(moment, length)),
         TitleAction::Motion {
             project,
             clip,
@@ -245,6 +271,20 @@ pub(crate) async fn run<S: Services>(
             };
             (project, command)
         }
+        TitleAction::Sticker {
+            project,
+            file,
+            moment,
+            length,
+        } => {
+            let picture = picture(services, project, file, out).await?;
+            let place = TimelineCommandDto::PlaceSticker {
+                asset: picture,
+                at_ticks: moment.at * PER_MILLI,
+                duration_ticks: length * PER_MILLI,
+            };
+            (project, place)
+        }
         TitleAction::Import { project, file } => {
             let found = services.import_subtitles(project, file).await?;
             return Ok(imported(&found, out)?);
@@ -267,7 +307,7 @@ mod tests {
     use crate::{Cli, Command, run};
     use clap::Parser;
     use contract_tests::FakeServices;
-    use contracts::{SubtitleFormatDto, SubtitleOutputDto};
+    use contracts::{SubtitleFormatDto, SubtitleOutputDto, TICKS_PER_SECOND, TimelineService};
 
     async fn told(services: &FakeServices, arguments: &[&str]) -> String {
         let project = services.project.to_string();
@@ -297,6 +337,17 @@ mod tests {
         assert_eq!(sent[0].subtitles, wanted);
         assert!(!sent[0].settings.replaces_subtitles);
         assert!(sent[1].settings.replaces && sent[1].settings.replaces_subtitles);
+    }
+
+    #[tokio::test]
+    async fn a_picture_is_imported_and_placed_as_a_sticker() {
+        let services = FakeServices::default();
+        let line = ["title", "sticker", "PROJECT", "cat.png", "--at", "6000"];
+        told(&services, &line).await;
+        let timeline = services.snapshot(services.project).await.unwrap();
+        let sticker = timeline.tracks[0].clips.last().unwrap();
+        assert_eq!(sticker.start_ticks, 6 * TICKS_PER_SECOND);
+        assert_eq!(sticker.duration_ticks, 5 * TICKS_PER_SECOND);
     }
 
     #[test]

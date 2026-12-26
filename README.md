@@ -185,6 +185,8 @@ Por línea de comandos: `brand show`, `brand import <kit>`, `brand export <kit>`
 
 **Listos para usar.** Con el clic derecho en la línea de tiempo añades un rótulo con nombre y cargo, créditos que suben, una cuenta atrás, un contador, una barra de progreso o una forma (rectángulo, elipse, línea y flecha). Son clips normales: se mueven, se cortan y se editan como los demás. Una forma queda por encima o por debajo del vídeo según su pista, y admite máscara, fotogramas clave, efectos, modos de fusión, transiciones y movimientos listos.
 
+**Pegatinas.** Con el clic derecho en la línea de tiempo, **Añadir pegatina aquí…** pide una imagen (mejor PNG o WebP sin fondo) y la pone encima del vídeo, pequeña y arriba a la derecha, durante 5 segundos. Las imágenes ya importadas tienen el botón **Pegatina** en Medios, que la pone en el cursor. Después se mueve y se cambia como un clip: los movimientos preparados la hacen entrar o salir, **Contorno** dibuja una línea que sigue su forma y **Sombra** la separa del fondo. Con más de 200 megapíxeles, una imagen se rechaza sin abrirla. Por comandos: `title sticker <proyecto> <imagen> --at <ms> --length <ms>`. La IA puede usar las imágenes del proyecto, no buscarlas en tu equipo.
+
 **Subtítulos.** La pestaña **Subtítulos**, junto a Medios, los enseña en una lista para corregir textos y tiempos, dividir, unir y saltar a cada uno.
 - **Importar** trae un archivo SRT o VTT (hasta 5 MB y 5000 subtítulos) y sustituye los que haya. Avisa de los que no se pueden usar.
 - **Limitar las letras por línea** reparte en varios los subtítulos demasiado largos.
@@ -231,7 +233,7 @@ La IA puede usar todo menos **Comparar** y seguir una cara con un paso: por ejem
 ## Efectos, transiciones y movimiento
 Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido, el panel de la derecha tiene:
 
-- **Efectos:** **Añadir un efecto** ofrece fondo desenfocado (el vídeo horizontal entero en un formato vertical), desenfoques, enfocar, resplandor, viñeta, grano, aberración cromática, fallo digital, espejo, mosaico, recortar, esquinas redondeadas, borde, sombra, temblor, fuga de luz, destello y dos tintas. Se aplican de arriba abajo: ▲ y ▼ cambian el orden, el nombre los apaga sin borrarlos y ✕ los quita. En una capa de ajuste actúan sobre todo lo que hay debajo. Máximo, 12 por clip.
+- **Efectos:** **Añadir un efecto** ofrece fondo desenfocado (el vídeo horizontal entero en un formato vertical), desenfoques, enfocar, resplandor, viñeta, grano, aberración cromática, fallo digital, espejo, mosaico, recortar, esquinas redondeadas, borde, sombra, temblor, fuga de luz, destello, dos tintas y contorno. Se aplican de arriba abajo: ▲ y ▼ cambian el orden, el nombre los apaga sin borrarlos y ✕ los quita. En una capa de ajuste actúan sobre todo lo que hay debajo. Máximo, 12 por clip.
 - **Fotogramas clave:** el rombo ◇ de cada valor lo anima, igual que en la imagen y la máscara. Los colores no se animan.
 - **Curvas:** **Lineal**, **Suave**, **Acelera**, **Frena**, **Fija** y **A medida**, con dos puntos que se arrastran o se mueven con las flechas.
 - **Efectos guardados:** guarda con un nombre los efectos de un clip para ponerlos en otros, también de otros proyectos. Sustituyen a los que tenga.

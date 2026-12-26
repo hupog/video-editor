@@ -329,10 +329,7 @@ fn editing_tools() -> Vec<ToolSpec> {
             "trim_clip",
             "Changes which part of the source a clip shows. Later clips move to stay adjacent.",
         ),
-        spec::<MoveClip>(
-            "move_clip",
-            "Changes the position of a clip in the main track.",
-        ),
+        spec::<MoveClip>("move_clip", "Moves a clip in the main track."),
         spec::<RemoveClip>("remove_clip", "Removes a clip and closes the gap."),
         spec::<AddTitle>("add_title", "Shows a title over the start of a clip."),
         spec::<RemoveTitle>("remove_title", "Removes the titles shown over a clip."),
@@ -356,17 +353,14 @@ fn editing_tools() -> Vec<ToolSpec> {
             "set_sound",
             "Changes the volume of a clip or cleans its voice.",
         ),
-        spec::<ReadCaptions>(
-            "read_captions",
-            "Lists the captions on screen with their refs and texts.",
-        ),
+        spec::<ReadCaptions>("read_captions", "Lists the captions with their refs."),
         spec::<SetCaptions>(
             "set_captions",
             "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time. Send many in one call.",
         ),
         spec::<NestClips>(
             "nest_clips",
-            "Turns several clips, with their sound, titles and captions, into one clip.",
+            "Turns clips, with their sound, titles and captions, into one.",
         ),
         spec::<NestedClip>(
             "unnest_clip",
@@ -374,11 +368,11 @@ fn editing_tools() -> Vec<ToolSpec> {
         ),
         spec::<NestedClip>(
             "open_nested",
-            "Opens a nested clip to edit what is inside. The other tools then work inside, with the refs that this one returns.",
+            "Opens a nested clip. The other tools then work inside, with the refs this returns.",
         ),
         spec::<CloseNested>(
             "close_nested",
-            "Goes back from the open nested clip to the edit that contains it.",
+            "Goes back to the edit outside the nested clip.",
         ),
     ]
 }

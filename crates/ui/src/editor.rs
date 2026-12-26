@@ -1,5 +1,6 @@
 mod assembly;
 mod coloring;
+pub(crate) mod stickers;
 
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
@@ -135,6 +136,7 @@ pub(crate) enum Message {
     Delivery(delivery::Message),
     Canvas(project_canvas::Message),
     UnnestAnswered(nested::Answer),
+    Sticker(stickers::Event),
     Exchange(exchange::Message),
     ExportChosen(Option<PathBuf>),
     ReplaceAnswered(Option<bool>),
@@ -429,6 +431,7 @@ pub(crate) struct Editor {
     outputs: HashMap<JobId, String>,
     canvas: Option<ProjectCanvas>,
     unnesting: Option<Unnesting>,
+    stickers: HashMap<JobId, i64>,
     exchange: Exchange,
     kit: Arc<BrandKitDto>,
     presets: Presets,
@@ -573,6 +576,7 @@ impl Editor {
             outputs: HashMap::new(),
             canvas: None,
             unnesting: None,
+            stickers: HashMap::new(),
             exchange: Exchange::default(),
             kit: Arc::default(),
             presets: Presets::default(),
@@ -838,6 +842,7 @@ impl Editor {
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::TrackEffects(track) => self.open_track_effects(track, language),
             Choice::Captions => self.captions_changed(captions::Message::Shown(true), language),
+            Choice::Sticker(at) => self.sticker_changed(stickers::Event::Asked(at), language),
             Choice::ImportSubtitles => self.captions_changed(captions::Message::Import, language),
             Choice::Export => self.export(Message::ShowExport(true)),
             Choice::ExportMore => {
@@ -1409,6 +1414,7 @@ impl Editor {
             Message::Tools(message) => return self.tools_changed(message, language),
             Message::Rhythm(message) => return self.rhythm_changed(message, language),
             Message::Canvas(message) => return self.canvas_changed(message),
+            Message::Sticker(event) => return self.sticker_changed(event, language),
             Message::UnnestAnswered(answer) => return self.unnest_answered(&answer),
             Message::Exchange(message) => return self.exchanged(message, language),
             Message::Posts(message) => return self.posts_changed(message, language),
@@ -2128,7 +2134,8 @@ impl Editor {
             let done = self.job_finished(status, language);
             return Task::batch([done, suggested.map(Message::Tools)]);
         }
-        self.job_finished(status, language)
+        let placed = self.sticker_imported(&status);
+        Task::batch([self.job_finished(status, language), placed])
     }
 
     fn job_finished(&mut self, status: JobStatusDto, language: Language) -> Task<Message> {
@@ -2814,6 +2821,12 @@ impl Editor {
                                 Message::Place(asset.id, PlaceMode::Overwrite)
                             ),
                         ]
+                        .push(self.offers_sticker(asset).then(|| {
+                            small(
+                                language.pick("Pegatina", "Sticker"),
+                                Message::Sticker(stickers::Event::Placed(asset.id)),
+                            )
+                        }))
                         .push(asset.has_audio.then(|| {
                             multicam::choose(&self.recordings, &self.assets, asset, language)
                         }))

@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 110] = [
+const REASONS: [(&str, &str, &str); 112] = [
     (
         "up to 8 color steps",
         "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
@@ -558,6 +558,16 @@ const REASONS: [(&str, &str, &str); 110] = [
         "a variable speed can have at most",
         "Una velocidad variable admite hasta 200 puntos.",
         "A variable speed takes up to 200 points.",
+    ),
+    (
+        "picture has too many pixels",
+        "Esa imagen es demasiado grande: hasta 200 megapíxeles.",
+        "That picture is too large: up to 200 megapixels.",
+    ),
+    (
+        "a sticker must be a picture",
+        "Una pegatina tiene que ser una imagen, mejor PNG o WebP sin fondo.",
+        "A sticker must be a picture, best a PNG or WebP without a background.",
     ),
 ];
 

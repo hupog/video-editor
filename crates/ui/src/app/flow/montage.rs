@@ -166,3 +166,20 @@ fn unnesting_a_changed_clip_says_what_is_lost_before_doing_it() {
     assert!(!person.look().shows(question));
     assert_eq!(person.editor().clip_count(), 0);
 }
+
+#[test]
+fn a_chosen_picture_is_imported_and_placed_as_a_sticker_where_it_was_asked() {
+    use crate::editor::stickers::Event;
+    let mut person = editing();
+    let before = person.editor().clip_count();
+    let chosen = Event::Chosen(6 * contracts::TICKS_PER_SECOND, Some("cat.png".into()));
+    person.tell(Message::Editor(editor::Message::Sticker(chosen)));
+    assert_eq!(person.editor().clip_count(), before + 1);
+    assert!(!person.look().shows("No se puede hacer"));
+    person.tab_to("Pegatina");
+    person.press(ENTER);
+    assert_eq!(person.editor().clip_count(), before + 2);
+    let cancelled = Event::Chosen(0, None);
+    person.tell(Message::Editor(editor::Message::Sticker(cancelled)));
+    assert_eq!(person.editor().clip_count(), before + 2);
+}

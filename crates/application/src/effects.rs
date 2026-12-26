@@ -9,7 +9,7 @@ use domain::{
 };
 use uuid::Uuid;
 
-const KINDS: [(EffectKind, EffectKindDto); 20] = [
+const KINDS: [(EffectKind, EffectKindDto); 21] = [
     (EffectKind::BackgroundFill, EffectKindDto::BackgroundFill),
     (EffectKind::GaussianBlur, EffectKindDto::GaussianBlur),
     (EffectKind::DirectionalBlur, EffectKindDto::DirectionalBlur),
@@ -33,6 +33,7 @@ const KINDS: [(EffectKind, EffectKindDto); 20] = [
     (EffectKind::LightLeak, EffectKindDto::LightLeak),
     (EffectKind::Flash, EffectKindDto::Flash),
     (EffectKind::Duotone, EffectKindDto::Duotone),
+    (EffectKind::Outline, EffectKindDto::Outline),
 ];
 
 const PARAMETERS: [(EffectParameter, EffectParameterDto); 17] = [

@@ -31,7 +31,8 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
 - **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
 - **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.
-- **Efectos:** 20 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
+- **Pegatinas:** una imagen sin fondo encima del vídeo en un solo paso, con movimientos, contorno que sigue su forma y sombra. También para la IA.
+- **Efectos:** 21 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
 - **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
 
 ### Corregido
@@ -52,6 +53,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Los avisos al llevar o traer un montaje decían «1 transiciones»; ahora distinguen uno de varios.
 - Los textos y las velocidades variables tienen un máximo: un título admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo.
 - **Desanidar** quitaba los ajustes propios del clip sin decirlo. Ahora dice cuáles se pierden y pregunta antes.
+- Una imagen pequeña en disco pero enorme al abrirse podía agotar la memoria; ahora se rechaza por encima de 200 megapíxeles.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.

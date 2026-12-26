@@ -46,6 +46,7 @@ pub(crate) enum Choice {
     Exchange,
     Captions,
     ImportSubtitles,
+    Sticker(i64),
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -712,6 +713,7 @@ impl Context<'_> {
             .of("edit.split-all"),
         ];
         entries.extend(titles::ready(self, at));
+        entries.push(titles::sticker(self.language, at));
         entries.extend(titles::shapes(self.language, at));
         entries
     }
