@@ -21,6 +21,7 @@ use crate::timeline::{
 };
 use crate::toolbox::{self, Room, Toolbox};
 use crate::voice::{self, Voice};
+use crate::watch::Watch;
 use crate::web;
 use contracts::{
     AiRequestDto, AssetDto, BrandKitDto, BriefDto, ClipDto, ClipEdge, ClipKind, ColorDto,
@@ -36,7 +37,7 @@ use iced::widget::{
     Column, Row, Space, column, container, mouse_area, progress_bar, responsive, row, scrollable,
     shader, stack, text, text_input,
 };
-use iced::{Center, Element, Fill, Point, Rectangle, Size, Task};
+use iced::{Center, Element, Fill, Point, Rectangle, Size, Subscription, Task};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -268,6 +269,7 @@ pub(crate) enum Transport {
 pub(crate) struct Editor {
     services: SharedServices,
     surface: Arc<dyn VideoSurface>,
+    watch: Watch,
     project: ProjectSummary,
     timeline: Option<Arc<TimelineDto>>,
     nested: Nested,
@@ -401,6 +403,7 @@ impl Editor {
             .err()
             .map(|error| language.error(&error));
         let editor = Self {
+            watch: Watch::new(Arc::clone(&services), Arc::clone(&surface)),
             services,
             surface,
             project,
@@ -486,6 +489,10 @@ impl Editor {
 
     pub(crate) fn resized(&mut self, size: Size) {
         self.size = size;
+    }
+
+    pub(crate) fn frames(&self) -> Subscription<()> {
+        self.watch.frames(self.playing)
     }
 
     pub(crate) fn frame(&mut self) {
@@ -821,6 +828,11 @@ impl Editor {
     }
 
     #[cfg(test)]
+    pub(crate) fn needs_frame(&self) -> bool {
+        self.playing || self.watch.has_changed()
+    }
+
+    #[cfg(test)]
     pub(crate) fn clip_count(&self) -> usize {
         self.clips().count()
     }
@@ -1085,6 +1097,7 @@ impl Editor {
     }
 
     pub(crate) fn update(&mut self, message: Message, language: Language) -> Task<Message> {
+        self.watch.look_again();
         match message {
             Message::Loaded(Ok(timeline)) => return self.show(timeline),
             Message::Applied(result) => return self.applied(result, language),

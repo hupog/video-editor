@@ -304,7 +304,10 @@ impl<Message> Widget<Message, Theme, Renderer> for Scope<'_, Message> {
             Event::Window(window::Event::RedrawRequested(_)) => {
                 state.settle(&mut page);
             }
-            event if is_touch(event) => state.touched(&mut page),
+            event if is_touch(event) => {
+                state.touched(&mut page);
+                shell.request_redraw();
+            }
             _ => {}
         }
         let mut forward = |event: &Event, shell: &mut Shell<'_, Message>| {

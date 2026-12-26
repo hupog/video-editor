@@ -137,7 +137,10 @@ impl Person {
         if let Some(message) = listen(event, statuses[0], window::Id::unique()) {
             self.tell(message);
         }
-        self.tell(Message::Frame);
+        let editor = self.app.editor.as_ref();
+        if editor.is_some_and(Editor::needs_frame) {
+            self.tell(Message::Frame);
+        }
     }
 
     fn hold(&mut self, key: Key, modifiers: Modifiers) {
