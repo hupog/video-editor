@@ -157,8 +157,10 @@ pub(crate) mod common;
 mod tests {
     use super::common::{flashing_source, ms, request};
     use super::*;
+    use domain::{BlendMode, EditCommand, Effect, EffectKind, apply};
     use media_io::VideoReader;
     use render::software_gpu;
+    use std::sync::Arc;
 
     const STEP: usize = 24;
 
@@ -174,7 +176,23 @@ mod tests {
     fn a_lost_graphics_card_does_not_stop_the_export() {
         let folder = tempfile::TempDir::new().unwrap();
         let source = flashing_source(folder.path(), 2);
-        let request = request(&source, folder.path().join("out.mp4"), &[(0, 1000)]);
+        let mut request = request(&source, folder.path().join("out.mp4"), &[(0, 1000)]);
+        let clip = request.timeline.tracks()[0].clips[0].id;
+        let effects = [EffectKind::Glow, EffectKind::Mirror].map(Effect::new);
+        let commands = [
+            EditCommand::SetEffects {
+                clip,
+                effects: effects.into(),
+            },
+            EditCommand::SetBlend {
+                clip,
+                blend: BlendMode::Screen,
+            },
+        ];
+        let assets = request.assets.values();
+        let catalog = assets.map(|asset| (asset.id, asset.facts())).collect();
+        let changed = apply(&request.timeline, &commands, &catalog).unwrap();
+        request.timeline = Arc::new(changed);
         let canvas = *request.timeline.canvas();
         let gpu = headless_gpu().unwrap();
         let device = gpu.device.clone();

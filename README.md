@@ -177,7 +177,7 @@ Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido,
 - **Modo de fusión:** cómo se mezcla el clip con lo de debajo. No está en las capas de ajuste.
 - **Transición de entrada:** 22 estilos, con duración y curva. Entre una capa de ajuste y otro clip siempre es una disolvencia.
 
-La IA dispone de todo esto: por ejemplo, «pon el fondo desenfocado y un destello en cada cambio de plano». Por comandos, `effects kinds` lista los nombres y `effects --help`, las órdenes.
+El panel enseña solo las opciones elegidas para el proyecto y las que el clip ya usa; el resto se añade desde **Más opciones…**. La IA dispone siempre de todo: por ejemplo, «pon el fondo desenfocado y un destello en cada cambio de plano». Por comandos, `effects kinds` lista los nombres y `effects --help`, las órdenes.
 
 El blanco y negro se consigue con **Saturación** a 0. No hay estabilización de vídeo movido.
 
