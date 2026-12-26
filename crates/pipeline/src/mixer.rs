@@ -356,6 +356,13 @@ impl<'a> Voice<'a> {
 }
 
 impl Source<'_> {
+    fn settling(&self) -> usize {
+        match self {
+            Self::Recording(_) => 0,
+            Self::Nested(nested) => strip::whole_settling(nested.sequence.tracks()),
+        }
+    }
+
     fn read(&mut self, range: Range<usize>) -> Result<&[[f32; 2]], MediaError> {
         match self {
             Self::Recording(recording) => recording.read(range),

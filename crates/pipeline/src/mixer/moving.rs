@@ -1,12 +1,15 @@
 use super::tests::{Studio, asset, clip, talk, worst};
+use super::{Mixer, Scene, Unreadable};
 use crate::exporter::common::{flashing_source, ms};
 use crate::painter::Painter;
 use domain::{
-    Animated, Asset, Clip, Content, Direction, Easing, EditCommand, Pace, Placement, RatePoint,
-    Speed, TimeCode, TrackId, TrackKind, TrackState,
+    Animated, Asset, CancelFlag, Clip, Compressor, Content, Direction, Easing, EditCommand, Gate,
+    Pace, Placement, RatePoint, Reverb, Sound, SoundEffects, Speed, TimeCode, TrackId, TrackKind,
+    TrackState,
 };
 use render::headless_gpu;
 use std::path::Path;
+use std::time::Instant;
 
 const SECOND: usize = 48_000;
 
@@ -205,4 +208,90 @@ fn backwards_and_frozen_pictures_are_the_expected_frames() {
     assert!(frozen[15..45].iter().all(|level| *level == forwards[15]));
     assert_eq!(frozen[45..], forwards[15..]);
     assert!(matches!(own.content, Content::Asset { .. }));
+}
+
+fn slow_effects() -> SoundEffects {
+    SoundEffects {
+        gate: Some(Gate {
+            threshold_db: -60.0,
+            release_ms: 1000.0,
+        }),
+        compressor: Some(Compressor {
+            threshold_db: -20.0,
+            ratio: 2.0,
+            attack_ms: 200.0,
+            release_ms: 1000.0,
+            makeup_db: 0.0,
+        }),
+        reverb: Some(Reverb {
+            seconds: 5.0,
+            amount: 0.3,
+        }),
+        ..SoundEffects::default()
+    }
+}
+
+fn turned_inside(depth: usize) -> Studio {
+    let (mut studio, asset) = spoken();
+    let own = clip(&asset, 0, 28_000, 0, (1, 1));
+    let effects = slow_effects();
+    let state = TrackState {
+        effects,
+        ..TrackState::default()
+    };
+    studio.track(state, vec![own.clone()]);
+    let mut shown = own.id;
+    for level in 0..depth {
+        if level > 0 {
+            shown = studio.nest(&[shown]).id;
+        }
+        let own = studio.timeline.clip(shown).unwrap().1.clone();
+        let sound = Sound {
+            effects,
+            ..own.sound.clone()
+        };
+        studio.edit(&[
+            paced(&own, (1, 1), backward()),
+            EditCommand::SetSound { clip: shown, sound },
+        ]);
+    }
+    studio
+}
+
+#[test]
+fn clips_turned_inside_others_with_slow_effects_do_not_repeat_the_work() {
+    let took = |depth| {
+        let studio = turned_inside(depth);
+        let cancel = CancelFlag::default();
+        let scene = Scene {
+            timeline: &studio.timeline,
+            assets: &studio.assets,
+            unreadable: Unreadable::Fail,
+            cancel: &cancel,
+            metered: false,
+        };
+        let started = Instant::now();
+        Mixer::starting(scene, 60).next_block().unwrap();
+        started.elapsed()
+    };
+    let (one, three) = (took(1), took(3));
+    assert!(three < one * 15, "{one:?} {three:?}");
+}
+
+#[test]
+fn a_nested_clip_with_a_ramp_and_effects_sounds_the_same_from_any_block() {
+    let mut studio = turned_inside(1);
+    let inner = studio.timeline.clips().next().unwrap().1.id;
+    let nested = studio.nest(&[inner]);
+    let pace = Pace {
+        ramp: ramp(&nested),
+        ..backward()
+    };
+    studio.edit(&[paced(&nested, (3, 2), pace)]);
+    let whole = studio.windowed(0);
+    for block in [5, 21] {
+        let late = studio.windowed(block);
+        let from = whole.len() - late.len();
+        assert!(worst(&whole[from..], &late) < 1e-3, "{block}");
+    }
 }

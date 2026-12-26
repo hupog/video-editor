@@ -163,7 +163,10 @@ impl Paced<'_> {
             chunk.range.start <= wanted.start && wanted.end <= chunk.range.end
         });
         if !is_ready {
-            let start = wanted.end.saturating_sub(REVERSED).min(wanted.start);
+            let start = wanted
+                .end
+                .saturating_sub(REVERSED.max(source.settling()))
+                .min(wanted.start);
             source.close();
             let samples = source.read(start..wanted.end)?.to_vec();
             source.close();

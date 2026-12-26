@@ -14,6 +14,12 @@ pub(super) fn settling(tracks: &[Track]) -> usize {
     own.map(SoundRack::settling).max().unwrap_or_default()
 }
 
+pub(super) fn whole_settling(tracks: &[Track]) -> usize {
+    let clips = tracks.iter().flat_map(|track| &track.clips);
+    let own = clips.map(|clip| SoundRack::settling(&clip.sound.effects));
+    settling(tracks) + own.max().unwrap_or_default()
+}
+
 impl Strip {
     pub(super) fn of(
         tracks: &[Track],
