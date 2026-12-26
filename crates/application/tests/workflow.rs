@@ -6,6 +6,8 @@ mod brand;
 mod effects;
 #[path = "workflow/examples.rs"]
 mod examples;
+#[path = "workflow/formats.rs"]
+mod formats;
 #[path = "workflow/joined.rs"]
 mod joined;
 #[path = "workflow/nesting.rs"]
@@ -28,11 +30,11 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisService,
     BriefDto, CaptionLook, ClipDto, ClipEdge, ClipKind, Curve, DictationService, EventStream,
-    ExampleChoiceDto, ExportDto, ExportService, FormatDto, IntegrationEvent, JobId, JobOutcome,
-    JobService, JobState, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto,
-    MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError, SettingsService,
-    TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackType, TrimStyle,
-    VolumeDto,
+    ExampleChoiceDto, ExportDto, ExportService, ExportSettingsDto, FormatDto, IntegrationEvent,
+    JobId, JobOutcome, JobService, JobState, KeyframeDto, LookDto, LookProperty, LutDto, MaskDto,
+    MaskShapeDto, MediaLibraryService, PlaceMode, PlaybackService, ProjectService, ServiceError,
+    SettingsService, TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackType,
+    TrimStyle, VolumeDto,
 };
 use domain::{
     AiConnections, AiError, AiProvider, Analysis, Asset, AssetId, AssistantTurn, CancelFlag,
@@ -395,6 +397,7 @@ fn options(output: String) -> ExportDto {
         formats: Vec::new(),
         social_loudness: true,
         platform: None,
+        settings: ExportSettingsDto::default(),
     }
 }
 

@@ -1,7 +1,9 @@
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::brand;
+use crate::delivery::{self, Delivery, Sections};
 use crate::examples::{self, Examples};
+use crate::exchange::{self, Exchange};
 use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{Group, Inspected, PresetMessage, Presets, Property, Section, heading};
 use crate::keys::{Keys, Shortcut};
@@ -11,6 +13,7 @@ use crate::monitor::Monitor;
 use crate::multicam;
 use crate::nested::Nested;
 use crate::posts::{self, Posts};
+use crate::project_canvas::{self, ProjectCanvas};
 use crate::rhythm::{self, Rhythm};
 use crate::scopes::Scopes;
 use crate::source::{Mark, Source};
@@ -114,6 +117,10 @@ pub(crate) enum Message {
     FormatToggled(FormatDto),
     LoudnessToggled,
     ChooseExport,
+    ExportStarted(String, Result<JobId>),
+    Delivery(delivery::Message),
+    Canvas(project_canvas::Message),
+    Exchange(exchange::Message),
     ExportChosen(Option<PathBuf>),
     JobStarted(Result<JobId>),
     PreviewStarted(Result<Option<JobId>>),
@@ -158,12 +165,21 @@ pub(crate) enum Afterwards {
 }
 
 struct Exporting {
+    is_own_shape: bool,
+    delivery: Delivery,
     formats: Vec<FormatDto>,
     social_loudness: bool,
     platform: Option<PlatformDto>,
 }
 
 impl Exporting {
+    fn toggle_format(&mut self, format: FormatDto) {
+        match self.formats.iter().position(|chosen| *chosen == format) {
+            Some(index) => drop(self.formats.remove(index)),
+            None => self.formats.push(format),
+        }
+    }
+
     fn toggle(&mut self, platform: PlatformDto) {
         if self.platform == Some(platform) {
             self.platform = None;
@@ -174,7 +190,13 @@ impl Exporting {
         self.social_loudness = true;
     }
 
-    fn view(&self, duration: i64, offers: bool, language: Language) -> Element<'_, Message> {
+    fn view(
+        &self,
+        duration: i64,
+        offers: bool,
+        sections: Sections,
+        language: Language,
+    ) -> Element<'_, Message> {
         let platforms = (offers || self.platform.is_some()).then(|| {
             let platforms = posts::platforms(|platform| self.platform == Some(platform));
             row![
@@ -198,7 +220,23 @@ impl Exporting {
                     .style(text::warning),
             ]
         });
-        column![platforms, self.options(language), notice]
+        let delivery = self.delivery.view(sections, duration, language);
+        let delivery = delivery.map(Message::Delivery);
+        let sends = sections.edit || self.delivery.is_expanded;
+        let more = (!sections.is_whole()).then(|| {
+            let label = if self.delivery.is_expanded {
+                language.pick("Menos ajustes", "Fewer settings")
+            } else {
+                language.pick("Más ajustes", "More settings")
+            };
+            action(label, Some(Message::Delivery(delivery::Message::MoreShown)))
+        });
+        let send = sends.then(|| {
+            let label = language.pick("Llevar a otro editor…", "Send to another editor…");
+            action(label, Some(Message::Exchange(exchange::Message::Opened)))
+        });
+        let others = row![Space::new().width(Fill), more, send].spacing(8);
+        column![platforms, delivery, self.options(language), others, notice]
             .spacing(8)
             .into()
     }
@@ -224,6 +262,8 @@ impl Exporting {
                 ))
             },
         );
+        let is_shaped = self.is_own_shape || !self.formats.is_empty();
+        let ready = is_shaped && self.delivery.has_valid_quality();
         formats
             .push(toggle(
                 language.pick(
@@ -233,10 +273,15 @@ impl Exporting {
                 self.social_loudness,
                 Message::LoudnessToggled,
             ))
+            .push(toggle(
+                language.pick("Preparar otro después", "Prepare another after"),
+                self.delivery.stays_open,
+                Message::Delivery(delivery::Message::OpenKept),
+            ))
             .push(
                 button(text(language.pick("Guardar como…", "Save as…")).size(12))
                     .style(style::chosen)
-                    .on_press_maybe((!self.formats.is_empty()).then_some(Message::ChooseExport)),
+                    .on_press_maybe(ready.then_some(Message::ChooseExport)),
             )
             .push(action("✕", Some(Message::ShowExport(false))))
             .spacing(8)
@@ -317,6 +362,9 @@ pub(crate) struct Editor {
     examples: Examples,
     toolbox: Toolbox,
     rhythm: Rhythm,
+    outputs: HashMap<JobId, String>,
+    canvas: Option<ProjectCanvas>,
+    exchange: Exchange,
     kit: Arc<BrandKitDto>,
     presets: Presets,
 }
@@ -453,6 +501,9 @@ impl Editor {
             examples: Examples::default(),
             toolbox: Toolbox::default(),
             rhythm: Rhythm::default(),
+            outputs: HashMap::new(),
+            canvas: None,
+            exchange: Exchange::default(),
             kit: Arc::default(),
             presets: Presets::default(),
         };
@@ -698,6 +749,20 @@ impl Editor {
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::Export => self.export(Message::ShowExport(true)),
+            Choice::ExportMore => {
+                let opened = self.export(Message::ShowExport(true));
+                if let Some(exporting) = &mut self.exporting {
+                    exporting.delivery.is_expanded = true;
+                }
+                opened
+            }
+            Choice::Canvas => {
+                self.exporting = None;
+                self.exchange = Exchange::default();
+                self.canvas = self.timeline.as_deref().map(ProjectCanvas::of);
+                Task::none()
+            }
+            Choice::Exchange => self.exchanged(exchange::Message::Opened, language),
             Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
             Choice::FindPauses => {
                 self.exporting = None;
@@ -875,6 +940,38 @@ impl Editor {
         let project = self.project.id;
         let proposed = self.rhythm.propose(&self.services, project, clips, pauses);
         proposed.map(Message::Rhythm)
+    }
+
+    fn canvas_changed(&mut self, message: project_canvas::Message) -> Task<Message> {
+        let is_closing = matches!(message, project_canvas::Message::Closed);
+        let is_applied = matches!(message, project_canvas::Message::Applied);
+        let Some(canvas) = &mut self.canvas else {
+            return Task::none();
+        };
+        canvas.update(message);
+        let command = is_applied.then(|| canvas.command()).flatten();
+        if is_closing || command.is_some() {
+            self.canvas = None;
+        }
+        command.map_or_else(Task::none, |command| self.apply(vec![command]))
+    }
+
+    fn exchanged(&mut self, message: exchange::Message, language: Language) -> Task<Message> {
+        if matches!(message, exchange::Message::Opened) {
+            self.exporting = None;
+            self.canvas = None;
+        }
+        let project = (self.project.id, self.project.name.as_str());
+        let (task, after) = self.exchange.update(&self.services, project, message);
+        let task = task.map(Message::Exchange);
+        match after {
+            exchange::After::Nothing => task,
+            exchange::After::Reload => Task::batch([task, self.load_assets(), self.reload()]),
+            exchange::After::Failed(error) => {
+                self.fail(&error, language);
+                task
+            }
+        }
     }
 
     fn rhythm_changed(&mut self, message: rhythm::Message, language: Language) -> Task<Message> {
@@ -1184,6 +1281,8 @@ impl Editor {
             Message::Voice(message) => return self.voice_changed(message, language),
             Message::Tools(message) => return self.tools_changed(message, language),
             Message::Rhythm(message) => return self.rhythm_changed(message, language),
+            Message::Canvas(message) => return self.canvas_changed(message),
+            Message::Exchange(message) => return self.exchanged(message, language),
             Message::Posts(message) => return self.posts_changed(message, language),
             Message::Presets(message) => return self.preset_changed(message, language),
             other => return self.work(other, language),
@@ -1500,21 +1599,28 @@ impl Editor {
                         .find(|format| format.size() == size)
                 });
                 self.exporting = shown.then(|| Exporting {
+                    is_own_shape: current.is_none(),
+                    delivery: Delivery::default(),
                     formats: current.into_iter().collect(),
                     social_loudness: true,
                     platform: None,
                 });
+                if shown {
+                    let services = Arc::clone(&self.services);
+                    return Task::perform(
+                        async move { services.export_formats().await },
+                        |working| Message::Delivery(delivery::Message::Working(working)),
+                    );
+                }
+            }
+            Message::Delivery(message) => {
+                if let Some(exporting) = &mut self.exporting {
+                    exporting.delivery.update(message, self.playhead);
+                }
             }
             Message::FormatToggled(format) => {
                 if let Some(exporting) = &mut self.exporting {
-                    match exporting
-                        .formats
-                        .iter()
-                        .position(|chosen| *chosen == format)
-                    {
-                        Some(index) => drop(exporting.formats.remove(index)),
-                        None => exporting.formats.push(format),
-                    }
+                    exporting.toggle_format(format);
                 }
             }
             Message::PlatformToggled(platform) => {
@@ -1528,35 +1634,53 @@ impl Editor {
                 }
             }
             Message::ChooseExport => {
-                let platform = self
-                    .exporting
-                    .as_ref()
-                    .and_then(|exporting| exporting.platform);
+                let Some(exporting) = &self.exporting else {
+                    return Task::none();
+                };
+                let platform = exporting.platform;
+                let file = exporting.delivery.file();
                 let suffix = platform.map_or_else(String::new, |platform| {
                     format!("-{}", platform.preset().slug)
                 });
-                let name = format!("{}{suffix}.mp4", self.project.name);
-                return Task::perform(choose_output(name), Message::ExportChosen);
+                let extension = file.extension();
+                let mut name = format!("{}{suffix}", self.project.name);
+                if !extension.is_empty() {
+                    name = format!("{name}.{extension}");
+                }
+                return Task::perform(choose_output(name, extension), Message::ExportChosen);
             }
             Message::ExportChosen(Some(path)) => {
                 let services = Arc::clone(&self.services);
                 let id = self.project.id;
-                let Some(exporting) = self.exporting.take() else {
+                let duration = self.duration();
+                let Some(exporting) = &self.exporting else {
                     return Task::none();
                 };
                 let options = ExportDto {
                     output: path.to_string_lossy().into_owned(),
-                    formats: exporting.formats,
+                    formats: exporting.formats.clone(),
+                    settings: exporting.delivery.settings(self.playhead, duration),
                     social_loudness: exporting.social_loudness,
                     platform: exporting.platform,
                 };
                 if let Some(platform) = exporting.platform {
                     self.posts.choose(platform);
                 }
+                if !exporting.delivery.stays_open {
+                    self.exporting = None;
+                }
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let name = name.into_owned();
                 return Task::perform(
                     async move { services.export(id, options).await },
-                    Message::JobStarted,
+                    move |started| Message::ExportStarted(name.clone(), started),
                 );
+            }
+            Message::ExportStarted(name, started) => {
+                if let Ok(job) = &started {
+                    self.outputs.insert(*job, name);
+                }
+                return Task::done(Message::JobStarted(started));
             }
             _ => {}
         }
@@ -1630,6 +1754,8 @@ impl Editor {
             | Message::LoudnessToggled
             | Message::PlatformToggled(_)
             | Message::ChooseExport
+            | Message::ExportStarted(..)
+            | Message::Delivery(_)
             | Message::ExportChosen(Some(_)) => return self.export(message),
             Message::JobStarted(Ok(job)) | Message::PreviewStarted(Ok(Some(job))) => {
                 return self.watch(job);
@@ -2049,6 +2175,7 @@ impl Editor {
             Shortcut::Dismiss if self.toolbox.spot().is_some() => self.toolbox.close(),
             Shortcut::Dismiss if self.exporting.is_some() => self.exporting = None,
             Shortcut::Dismiss if self.rhythm.close() => {}
+            Shortcut::Dismiss if self.canvas.take().is_some() => {}
             Shortcut::Dismiss if self.outbound.is_some() => self.outbound = None,
             Shortcut::Dismiss => {
                 self.selection.clear();
@@ -2194,6 +2321,10 @@ impl Editor {
         page = page.push(self.bar(language));
         let proposal = self.rhythm.view(language);
         page = page.push(proposal.map(|bar| bar.map(Message::Rhythm)));
+        let canvas = self.canvas.as_ref().map(|canvas| canvas.view(language));
+        page = page.push(canvas.map(|bar| bar.map(Message::Canvas)));
+        let exchange = self.exchange.view(language);
+        page = page.push(exchange.map(|bar| bar.map(Message::Exchange)));
         if let Some(notice) = &self.notice {
             page = page.push(
                 container(
@@ -2274,8 +2405,16 @@ impl Editor {
                 JobState::Running { progress } => progress,
                 _ => 0.0,
             };
+            let doing = language.job(job.kind);
+            let doing = match (self.outputs.get(&job.id), &job.state) {
+                (Some(name), JobState::Queued) => {
+                    format!("{name} ({})", language.pick("en cola", "waiting"))
+                }
+                (Some(name), _) => format!("{doing} {name}"),
+                (None, _) => doing.to_owned(),
+            };
             bar = bar
-                .push(text(language.job(job.kind)).size(12))
+                .push(text(doing).size(12))
                 .push(container(progress_bar(0.0..=1.0, progress).girth(8)).width(120))
                 .push(action("✕", Some(Message::CancelJob(job.id))));
         }
@@ -2287,7 +2426,14 @@ impl Editor {
         match &self.exporting {
             Some(exporting) => {
                 let offers = self.toolbox.visible().shows("export.platform");
-                let options = exporting.view(self.duration(), offers, language);
+                let shows = |id| self.toolbox.visible().shows(id);
+                let sections = Sections {
+                    format: shows("export.format"),
+                    quality: shows("export.quality"),
+                    range: shows("export.range"),
+                    edit: shows("export.edit"),
+                };
+                let options = exporting.view(self.duration(), offers, sections, language);
                 let options = container(options).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }
@@ -2862,13 +3008,12 @@ async fn choose_lut() -> Option<PathBuf> {
     dialog.pick_file().await.map(|file| file.path().to_owned())
 }
 
-async fn choose_output(name: String) -> Option<PathBuf> {
-    rfd::AsyncFileDialog::new()
-        .set_file_name(name)
-        .add_filter("MP4", &["mp4"])
-        .save_file()
-        .await
-        .map(|file| file.path().to_owned())
+async fn choose_output(name: String, extension: &'static str) -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_file_name(name);
+    if !extension.is_empty() {
+        dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
+    }
+    dialog.save_file().await.map(|file| file.path().to_owned())
 }
 
 #[cfg(test)]

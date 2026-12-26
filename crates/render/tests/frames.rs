@@ -6,8 +6,8 @@ use domain::{
     Timeline, TrackId, TrackKind,
 };
 use render::{
-    Compositor, Drawing, Grading, MaskArea, Matrix, Nv12Frame, Pixels, Planes, SampleDepth,
-    TransferCurve, headless_gpu, layers_at,
+    Compositor, Drawing, Grading, MaskArea, Master, MasterKind, Matrix, Nv12Frame, Pixels, Planes,
+    SampleDepth, TransferCurve, headless_gpu, layers_at,
 };
 use video_surface::GpuHandle;
 
@@ -406,10 +406,46 @@ fn the_picture_is_drawn_on_the_limited_device_of_the_interface() {
         ..wgpu::DeviceDescriptor::default()
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).unwrap();
-    let mut compositor = Compositor::new(GpuHandle { device, queue }, CANVAS);
+    let gpu = GpuHandle { device, queue };
+    let mut compositor = Compositor::new(gpu.clone(), CANVAS);
     let plain = Source::eight(|_, _| 120, 128, 128);
     let frame = compositor
         .render(&[plain.drawing(TransferCurve::Sdr, 0)])
         .unwrap();
     assert!(close(luma(&frame, 32, 64), 120));
+    let master = Master::new(gpu, CANVAS, MasterKind::TenBitSignal).unwrap();
+    let pixels = master.read(compositor.composed()).unwrap().pixels;
+    let [level, blue, red, _] = pixels[64 * 64 + 32];
+    assert!(level.abs_diff(480) <= 2, "{level}");
+    assert!(blue.abs_diff(512) <= 1 && red.abs_diff(512) <= 1);
+}
+
+#[test]
+fn a_master_keeps_the_ten_bits_of_the_source() {
+    let gpu = headless_gpu().unwrap();
+    let mut compositor = Compositor::new(gpu.clone(), CANVAS);
+    let master = Master::new(gpu.clone(), CANVAS, MasterKind::TenBitSignal).unwrap();
+    let colors = Master::new(gpu.clone(), CANVAS, MasterKind::Colors).unwrap();
+    let mut found = Vec::new();
+    for level in 500..516 {
+        let source = Source::ten(level);
+        compositor.compose(&[source.drawing(TransferCurve::Sdr, 0)]);
+        found.push(master.read(compositor.composed()).unwrap().pixels[64 * 64 + 32][0]);
+    }
+    let expected: Vec<u16> = (500..516).collect();
+    assert!(
+        found
+            .iter()
+            .zip(&expected)
+            .all(|(a, b)| a.abs_diff(*b) <= 1),
+        "{found:?}"
+    );
+    found.dedup();
+    assert!(found.len() >= 14, "{found:?}");
+    let [red, green, blue, _] = colors.read(compositor.composed()).unwrap().pixels[64 * 64 + 32];
+    assert!(
+        red.abs_diff(131) <= 1 && red == green && green == blue,
+        "{red}"
+    );
+    assert!(Master::new(gpu, (8192, 8192), MasterKind::Colors).is_err());
 }

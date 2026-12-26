@@ -2,6 +2,7 @@ mod compositor;
 mod effects;
 mod fonts;
 mod gpu;
+mod master;
 mod passes;
 mod scene;
 mod text;
@@ -13,5 +14,6 @@ pub use compositor::{
 pub use effects::ActiveEffect;
 pub use fonts::KitFontReader;
 pub use gpu::{RenderError, graphics, headless_gpu, software_gpu};
+pub use master::{Master, MasterFrame, MasterKind};
 pub use scene::{Layer, LayerSource, MaskArea, Swap, clips_near, layers_at};
 pub use text::{TextEngine, TextImage};
