@@ -2,7 +2,7 @@ use domain::{
     AiChoices, Analysis, Asset, AssetId, Brief, Credit, Delta, DraftRecord, EditorialProfile,
     Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference, Project, ProjectId,
     ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject, TextStyle,
-    Timeline, VoiceScript,
+    Timeline, ToolDefaults, ToolView, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -213,6 +213,22 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_voice_script(&self, project: ProjectId, script: &VoiceScript) -> Result<()> {
         self.write_setting(&format!("voice_script/{project}"), script)
+    }
+
+    fn tool_view(&self, project: ProjectId) -> Result<Option<ToolView>> {
+        self.read_setting(&format!("tool_view/{project}"))
+    }
+
+    fn save_tool_view(&self, project: ProjectId, view: &ToolView) -> Result<()> {
+        self.write_setting(&format!("tool_view/{project}"), view)
+    }
+
+    fn tool_defaults(&self) -> Result<Option<ToolDefaults>> {
+        self.read_setting("tool_defaults")
+    }
+
+    fn save_tool_defaults(&self, defaults: &ToolDefaults) -> Result<()> {
+        self.write_setting("tool_defaults", defaults)
     }
 }
 

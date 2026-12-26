@@ -4,6 +4,8 @@
 mod examples;
 #[path = "workflow/nesting.rs"]
 mod nesting;
+#[path = "workflow/toolbox.rs"]
+mod toolbox;
 #[path = "workflow/voice.rs"]
 mod voice;
 #[path = "workflow/web.rs"]
@@ -196,6 +198,7 @@ struct Script {
     remote: bool,
     turns: Mutex<Vec<Vec<(&'static str, Value)>>>,
     seen: Mutex<Vec<ChatRequest>>,
+    options: Mutex<Option<Value>>,
     wake: Notify,
 }
 
@@ -206,6 +209,7 @@ impl Script {
             remote,
             turns: Mutex::new(turns),
             seen: Mutex::default(),
+            options: Mutex::default(),
             wake: Notify::new(),
         })
     }
@@ -222,6 +226,9 @@ impl AiProvider for Script {
     }
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
+        if request.tools.iter().any(|tool| tool.name == toolbox::TOOL) {
+            return self.choice_of_options();
+        }
         self.seen.lock().unwrap().push(request.clone());
         let read_back = matches!(
             request.messages.last(),

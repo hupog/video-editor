@@ -1,3 +1,5 @@
+mod options;
+
 use super::*;
 use domain::{AssetFacts, Canvas, SequenceId, Transcript, TranscriptSegment, TranscriptWord};
 use serde_json::json;

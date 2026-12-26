@@ -11,6 +11,7 @@ mod masking;
 mod multicam;
 mod narration;
 mod script;
+mod toolbox;
 mod tracking;
 
 pub use facade::{Core, Ports};

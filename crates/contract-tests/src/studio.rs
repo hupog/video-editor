@@ -1,4 +1,5 @@
 use crate::fake::{FakeServices, missing};
+use crate::toolbox::Tools;
 use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
@@ -15,6 +16,7 @@ pub struct Studio {
     pub briefs: Mutex<Vec<String>>,
     pub exports: Mutex<Vec<ExportDto>>,
     pub playback: Mutex<PlaybackStateDto>,
+    pub tools: Mutex<Tools>,
 }
 
 impl FakeServices {

@@ -1,0 +1,226 @@
+use crate::assistant::{limited, profile_text};
+use crate::drafting::spec;
+use crate::mapping;
+use contracts::{
+    Level, PickedByDto, ServiceError, StartSetDto, ToolOption, ToolViewDto, option, options,
+};
+use domain::{AiProvider, CancelFlag, ChatMessage, ChatRequest, EditorialProfile};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::time::Duration;
+
+const TOOL: &str = "choose_options";
+const LONGEST_REASON: usize = 160;
+const TIME_LIMIT: Duration = Duration::from_secs(45);
+
+const SYSTEM: &str = "\
+You prepare the screen of a video editor for one project. Choose the smallest set of editing options that fits: basic for a simple or family video, social for videos for the internet, cinema for films. Then add only the few extra options outside that set that this request clearly needs; usually none. \
+Every other option stays one click away. Answer only by calling the tool.";
+
+const CINEMA: &[&str] = &[
+    "cine",
+    "cortometraje",
+    "pelicula",
+    "película",
+    "documental",
+    "documentary",
+    "trailer",
+    "tráiler",
+    "videoclip",
+    "movie",
+];
+
+const SOCIAL: &[&str] = &[
+    "tiktok",
+    "youtube",
+    "youtuber",
+    "reel",
+    "instagram",
+    "short",
+    "vlog",
+    "podcast",
+    "stories",
+    "redes",
+    "social",
+    "viral",
+];
+
+const NEEDS: &[(&[&str], &[&str])] = &[
+    (&["croma", "chroma", "greenscreen"], &["effect.chroma"]),
+    (&["subtit", "subtít", "caption"], &["title.caption-style"]),
+    (
+        &["pixel", "anonim", "anonym"],
+        &["effect.pixelate", "effect.mask-face"],
+    ),
+    (&["ruido", "noise"], &["sound.clean-voice"]),
+    (&["música", "musica", "music"], &["sound.duck"]),
+    (&["etalon", "grading"], &["color.wheels", "color.lut"]),
+];
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Set {
+    Basic,
+    Social,
+    Cinema,
+    All,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChooseOptions {
+    set: Set,
+    #[schemars(description = "Ids of options outside the set that this video needs.")]
+    #[serde(default)]
+    extra: Vec<String>,
+    #[schemars(
+        description = "Why, for the person: at most 12 plain words in the language of the request, without ids."
+    )]
+    reason: String,
+}
+
+fn mentions(text: &str, stems: &[&str]) -> bool {
+    text.to_lowercase()
+        .split(|letter: char| !letter.is_alphanumeric())
+        .any(|word| stems.iter().any(|stem| word.starts_with(stem)))
+}
+
+fn start_for(text: &str) -> Option<StartSetDto> {
+    if mentions(text, CINEMA) {
+        Some(StartSetDto::Cinema)
+    } else if mentions(text, SOCIAL) {
+        Some(StartSetDto::Social)
+    } else {
+        None
+    }
+}
+
+fn add<'a>(view: &mut ToolViewDto, ids: impl IntoIterator<Item = &'a str>) {
+    let missing = ids
+        .into_iter()
+        .filter_map(option)
+        .filter(|option| !view.start.includes(option))
+        .map(|option| option.id.to_owned());
+    view.shown = missing.collect();
+}
+
+pub(crate) fn by_rule(request: &str, profile: Option<&EditorialProfile>) -> ToolViewDto {
+    let start = start_for(request)
+        .or_else(|| start_for(&profile_text(profile)))
+        .unwrap_or_default();
+    let mut view = ToolViewDto::of(start, PickedByDto::Rule);
+    let needed = NEEDS
+        .iter()
+        .filter(|(stems, _)| mentions(request, stems))
+        .flat_map(|(_, ids)| ids.iter().copied());
+    add(&mut view, needed);
+    view
+}
+
+fn listed(level: Level) -> String {
+    let name = |option: &ToolOption| format!("{} ({})", option.id, option.name.english);
+    let own = options().filter(|option| option.level == level);
+    own.map(name).collect::<Vec<_>>().join(", ")
+}
+
+fn message(request: &str, profile: Option<&EditorialProfile>) -> String {
+    format!(
+        "{}<request>\n{}\n</request>\n\nEvery set has the basic options: cut, move, delete, captions, titles, volume, light and speed.\nIn social and cinema: {}.\nOnly in social: {}.\nOnly in cinema: {}.",
+        profile_text(profile),
+        request.trim(),
+        listed(Level::Shared),
+        listed(Level::Creator),
+        listed(Level::Cinema),
+    )
+}
+
+fn chosen(answer: &ChooseOptions) -> ToolViewDto {
+    let start = match answer.set {
+        Set::Basic => StartSetDto::Basic,
+        Set::Social => StartSetDto::Social,
+        Set::Cinema => StartSetDto::Cinema,
+        Set::All => StartSetDto::All,
+    };
+    let mut view = ToolViewDto::of(start, PickedByDto::Assistant);
+    add(&mut view, answer.extra.iter().map(String::as_str));
+    let reason: Vec<_> = answer.reason.split_whitespace().collect();
+    view.reason = reason.join(" ").chars().take(LONGEST_REASON).collect();
+    view
+}
+
+pub(crate) async fn by_assistant(
+    provider: &dyn AiProvider,
+    request: &str,
+    profile: Option<&EditorialProfile>,
+    cancel: &CancelFlag,
+) -> Result<ToolViewDto, ServiceError> {
+    let description = "Chooses the editing options that the person sees for this video.";
+    let asked = ChatRequest {
+        system: SYSTEM.into(),
+        tools: vec![spec::<ChooseOptions>(TOOL, description)],
+        messages: vec![ChatMessage::User(message(request, profile))],
+    };
+    let answer = limited(cancel, async {
+        tokio::time::timeout(TIME_LIMIT, provider.converse(&asked))
+            .await
+            .map_err(|_| ServiceError::Timeout)?
+            .map_err(|error| mapping::provider(&error))
+    })
+    .await?;
+    answer
+        .calls
+        .into_iter()
+        .find(|call| call.name == TOOL)
+        .and_then(|call| serde_json::from_value(call.input).ok())
+        .map(|answer| chosen(&answer))
+        .ok_or_else(|| ServiceError::AssistantFailed {
+            reason: "no options were chosen".into(),
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(context: &str) -> EditorialProfile {
+        EditorialProfile {
+            contexts: vec![context.into()],
+            ..EditorialProfile::default()
+        }
+    }
+
+    #[test]
+    fn the_rule_follows_the_request_and_then_the_profile() {
+        let start = |request, context| by_rule(request, Some(&profile(context))).start;
+        assert_eq!(start("Un tráiler de cine", "TikTok"), StartSetDto::Cinema);
+        assert_eq!(start("Un anuncio", "Instagram"), StartSetDto::Social);
+        assert_eq!(start("Un vídeo corto", "Web"), StartSetDto::Basic);
+        assert_eq!(start("A medicine leaflet", "Web"), StartSetDto::Basic);
+        assert_eq!(by_rule("", None).start, StartSetDto::Basic);
+    }
+
+    #[test]
+    fn the_rule_adds_what_the_request_names() {
+        let view = by_rule("Saludo sobre croma, sin ruido", None);
+        assert!(view.shows("effect.chroma") && view.shows("sound.clean-voice"));
+        assert!(!view.shows("effect.mask"));
+        let named = NEEDS.iter().flat_map(|(_, ids)| *ids);
+        for id in named {
+            assert!(option(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn unknown_or_repeated_options_and_long_reasons_are_dropped() {
+        let view = chosen(&ChooseOptions {
+            set: Set::Social,
+            extra: ["color.lut", "clip.disable", "edit.split", "made.up"]
+                .map(String::from)
+                .into(),
+            reason: format!("Porque\nsí {}", "a".repeat(500)),
+        });
+        assert_eq!(view.shown, ["color.lut".to_owned()].into());
+        assert!(view.reason.starts_with("Porque sí a"));
+        assert_eq!(view.reason.chars().count(), LONGEST_REASON);
+    }
+}

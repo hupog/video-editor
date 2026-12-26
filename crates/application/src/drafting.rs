@@ -1,4 +1,5 @@
 mod nesting;
+pub(crate) mod options;
 
 use crate::captions;
 use crate::manual::retimed;
@@ -218,7 +219,7 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
             .entry("properties")
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
     }
-    remove_number_formats(&mut input_schema);
+    shorten(&mut input_schema);
     ToolSpec {
         name: name.into(),
         description: description.into(),
@@ -226,20 +227,37 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     }
 }
 
-fn remove_number_formats(schema: &mut Value) {
+fn shorten(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
-            if fields.get("type").is_some_and(|kind| kind == "integer") {
+            if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
             }
-            fields.values_mut().for_each(remove_number_formats);
+            if fields.get("default").is_some_and(Value::is_null) {
+                fields.remove("default");
+            }
+            if let Some(Value::Array(kinds)) = fields.get("type")
+                && let [kind, Value::String(null)] = &kinds[..]
+                && null == "null"
+            {
+                let kind = kind.clone();
+                fields.insert("type".into(), kind);
+            }
+            fields.values_mut().for_each(shorten);
         }
-        Value::Array(items) => items.iter_mut().for_each(remove_number_formats),
+        Value::Array(items) => items.iter_mut().for_each(shorten),
         _ => {}
     }
 }
 
 pub(crate) fn tools() -> Vec<ToolSpec> {
+    let mut tools = editing_tools();
+    let last = tools.len() - 1;
+    tools.splice(last..last, options::tools());
+    tools
+}
+
+fn editing_tools() -> Vec<ToolSpec> {
     vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
@@ -324,6 +342,9 @@ pub(crate) struct Drafting {
     sources: HashMap<String, (AssetId, Source)>,
     clips: HashMap<String, ClipId>,
     caption_refs: Vec<ClipId>,
+    other_refs: Vec<ClipId>,
+    library: options::Library,
+    followed: Vec<options::Followed>,
     commands: Vec<EditCommand>,
     main: TrackId,
     sound: TrackId,
@@ -358,6 +379,9 @@ impl Drafting {
             sources,
             clips: HashMap::new(),
             caption_refs: Vec::new(),
+            other_refs: Vec::new(),
+            library: options::Library::default(),
+            followed: Vec::new(),
             commands: Vec::new(),
             main: missing(),
             sound: missing(),
@@ -511,6 +535,7 @@ impl Drafting {
         if !captions.is_empty() {
             let _ = write!(text, "Captions on screen:\n{captions}");
         }
+        text.push_str(&self.describe_others());
         text
     }
 
@@ -590,7 +615,7 @@ impl Drafting {
                 self.close_nested()
             }
             "finish_draft" => self.finish(parse(input)?),
-            _ => Err(format!("unknown tool {name}")),
+            _ => self.option_call(name, input),
         }
     }
 
@@ -613,7 +638,7 @@ impl Drafting {
     }
 
     fn set_transition(&mut self, request: &SetTransition) -> Result<String, String> {
-        let clip = self.find(&request.r#ref)?;
+        let clip = self.target(&request.r#ref)?;
         let kind = match request.style {
             ClipTransition::None => None,
             ClipTransition::Dissolve => Some(TransitionKind::Dissolve),
@@ -633,7 +658,7 @@ impl Drafting {
         if ![start, end].iter().all(|zoom| (100..=300).contains(zoom)) {
             return Err("a zoom goes from 100 to 300".into());
         }
-        let clip = self.find(&request.r#ref)?;
+        let clip = self.target(&request.r#ref)?;
         let keyframe = |at, zoom| Keyframe {
             at,
             value: f32::from(zoom) / 100.0,
@@ -658,13 +683,7 @@ impl Drafting {
     }
 
     fn set_sound(&mut self, request: &SetSound) -> Result<String, String> {
-        let clip = self.find(&request.r#ref)?;
-        let linked = self.timeline.clips().find(|(track, other)| {
-            track.kind == TrackKind::Audio && other.link.is_some() && other.link == clip.link
-        });
-        let Some((_, audio)) = linked else {
-            return Err(format!("clip {} has no sound", request.r#ref));
-        };
+        let audio = self.sounding(&self.target(&request.r#ref)?)?;
         let mut sound = audio.sound.clone();
         if let Some(volume) = request.volume_db {
             if !(-40..=12).contains(&volume) {
@@ -681,12 +700,16 @@ impl Drafting {
     }
 
     fn edit(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {
-        let commands = EditCommand::inside(self.scope, commands);
+        self.edit_project(EditCommand::inside(self.scope, commands))
+    }
+
+    fn edit_project(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {
         self.project =
             apply(&self.project, &commands, &self.catalog).map_err(|error| error.to_string())?;
         self.look();
         self.commands.extend(commands);
         self.name_captions();
+        self.name_others();
         Ok(())
     }
 

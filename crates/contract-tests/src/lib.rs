@@ -5,9 +5,11 @@
 
 mod fake;
 mod studio;
+mod toolbox;
 
 pub use fake::FakeServices;
 pub use studio::Studio;
+pub use toolbox::Tools;
 
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, CONTRACT_VERSION, EditorialProfileDto, EventStream,

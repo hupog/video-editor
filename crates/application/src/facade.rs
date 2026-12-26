@@ -1,8 +1,11 @@
 mod examples;
+mod following;
+mod toolbox;
 mod voice;
 mod web;
 
 use crate::assistant;
+use crate::drafting::options::Library;
 use crate::drafting::{Drafting, Source};
 use crate::inspiration;
 use crate::jobs::{JobHandle, Jobs, Lane};
@@ -455,8 +458,13 @@ impl Shared {
         let (base, revision) = self.with_history(id, |history| {
             Ok((Arc::clone(history.timeline()), history.revision()))
         })?;
+        let library = Library {
+            transcripts: self.transcripts(&assets)?,
+            assets: assets.clone(),
+        };
         let drafting = Drafting::new(&base, scope, Arc::new(catalog(&assets)), sources, brief)
-            .map_err(mapping::invalid)?;
+            .map_err(mapping::invalid)?
+            .with_library(library);
         Ok((drafting, revision))
     }
 
@@ -520,17 +528,19 @@ impl Shared {
         .await?;
         let mut extra = self.frame_faces(id, &drafting, &job.cancel).await?;
         let before = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        let request = brief.text.to_lowercase();
+        let request = brief.text.clone();
         let wants_captions = ["subt", "caption"]
             .iter()
-            .any(|word| request.contains(word));
+            .any(|word| request.to_lowercase().contains(word));
         extra.extend(domain::habitual_edits(
             &self.draft_habits(&examples, choice)?,
             &before,
             drafting.timeline(),
             wants_captions,
         ));
-        let (revision, summary) = self.accept(id, base, drafting, extra)?;
+        let followed = self.follow_asked(id, &drafting, extra, &job.cancel).await?;
+        let (revision, summary) = self.accept(id, base, drafting, followed.commands.clone())?;
+        let summary = followed.told(summary);
         let accepted = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
         self.ports
             .settings
@@ -550,6 +560,8 @@ impl Shared {
                 },
             )
             .map_err(mapping::storage("project"))?;
+        self.choose_tools(id, provider.as_ref(), &request, &job.cancel)
+            .await;
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -568,7 +580,11 @@ impl Shared {
         .await?;
         let framing = self.frame_faces(id, &drafting, &job.cancel).await?;
         let framing = EditCommand::inside(scope, framing);
-        let (revision, summary) = self.accept(id, base, drafting, framing)?;
+        let followed = self
+            .follow_asked(id, &drafting, framing, &job.cancel)
+            .await?;
+        let (revision, summary) = self.accept(id, base, drafting, followed.commands.clone())?;
+        let summary = followed.told(summary);
         Ok(JobOutcome::TimelineEdited { revision, summary })
     }
 
@@ -878,6 +894,7 @@ impl ProjectService for Core {
             .projects
             .create(&project, &timeline)
             .map_err(mapping::storage("project"))?;
+        self.shared.start_tools(project.id)?;
         Ok(summary(project))
     }
 
@@ -1101,6 +1118,8 @@ impl AiEditService for Core {
         let id = ProjectId::from_uuid(project);
         let choice = brief.example;
         let brief = mapping::brief(brief)?;
+        self.shared.assets(id)?;
+        self.shared.suit_tools(id, &brief.text)?;
         self.shared.assistant(AiTask::Draft)?;
         self.shared.drafting(id, Some(&brief))?;
         self.shared.examples_for(id, &brief.text, choice)?;
