@@ -2254,7 +2254,17 @@ impl Editor {
             .into()
     }
 
-    fn timeline_view(&self, language: Language) -> Element<'_, Message> {
+    fn zoom_slider(&self) -> Element<'_, Message> {
+        let zoom = self.zoom.max(1.0).ln();
+        slider(0.0..=7.0, zoom, |value: f32| {
+            Message::ZoomChosen(value.exp())
+        })
+        .step(0.05_f32)
+        .width(160)
+        .into()
+    }
+
+    fn toolbar(&self, language: Language) -> Element<'_, Message> {
         let undo = self
             .timeline
             .as_ref()
@@ -2345,18 +2355,17 @@ impl Editor {
                 is_active || self.toolbox.shows(option)
             })
             .map(|(_, tool)| tool);
-        let tools = Row::with_children(shown)
+        Row::with_children(shown)
             .push(toolbox::more(self.spot(), language))
             .push(Space::new().width(Fill))
-            .push(
-                slider(0.0..=7.0, (self.zoom.max(1.0)).ln(), |value: f32| {
-                    Message::ZoomChosen(value.exp())
-                })
-                .step(0.05_f32)
-                .width(160),
-            )
+            .push(self.zoom_slider())
             .spacing(6)
-            .align_y(Center);
+            .align_y(Center)
+            .into()
+    }
+
+    fn timeline_view(&self, language: Language) -> Element<'_, Message> {
+        let tools = self.toolbar(language);
         let body: Element<'_, Message> = match &self.timeline {
             Some(timeline) => responsive(move |room| {
                 let scene = Scene {

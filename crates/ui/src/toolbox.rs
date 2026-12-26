@@ -264,7 +264,7 @@ fn words(words: Words, language: Language) -> &'static str {
     words.pick(language.into())
 }
 
-fn toggle<'a>(label: &'a str, active: bool, message: Message) -> Element<'a, editor::Message> {
+fn toggle(label: &str, active: bool, message: Message) -> Element<'_, editor::Message> {
     button(text(label).size(12))
         .padding([4, 10])
         .style(style::toggle(active))
@@ -272,7 +272,7 @@ fn toggle<'a>(label: &'a str, active: bool, message: Message) -> Element<'a, edi
         .into()
 }
 
-fn plain<'a>(label: &'a str, message: Message) -> Element<'a, editor::Message> {
+fn plain(label: &str, message: Message) -> Element<'_, editor::Message> {
     button(text(label).size(12))
         .padding([4, 10])
         .style(style::quiet)
