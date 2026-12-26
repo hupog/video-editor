@@ -1,3 +1,4 @@
+use crate::inspector::shape_name;
 use crate::rhythm;
 use crate::style::{self, Colors};
 use crate::texts::Language;
@@ -618,7 +619,9 @@ impl Scene<'_> {
             height: height - 2.0,
         };
         let color = match (&clip.kind, track.kind) {
-            (ClipKind::Title { .. } | ClipKind::Adjustment, _) => colors.title,
+            (ClipKind::Title { .. } | ClipKind::Adjustment | ClipKind::Shape { .. }, _) => {
+                colors.title
+            }
             (ClipKind::Caption { .. }, _) => colors.caption,
             (ClipKind::Nested { .. }, TrackType::Video) => colors.accent,
             (_, TrackType::Audio) => colors.audio,
@@ -736,8 +739,9 @@ impl Scene<'_> {
             ClipKind::Asset { asset_id, .. } => {
                 self.names.get(asset_id).cloned().unwrap_or_default()
             }
-            ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
+            ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.replace('\n', " · "),
             ClipKind::Adjustment => "FX".into(),
+            ClipKind::Shape { shape } => shape_name(shape.kind, self.language).into(),
             ClipKind::Nested { sequence, .. } => {
                 nested::name(self.timeline, *sequence, self.language)
             }
@@ -1128,6 +1132,7 @@ mod tests {
                     effects: Vec::new(),
                     blend: contracts::BlendDto::Normal,
                     details: contracts::ClipDetailsDto::default(),
+                    graphic: contracts::GraphicDto::default(),
                 })
                 .collect(),
         }

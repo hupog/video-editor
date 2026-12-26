@@ -131,6 +131,7 @@ pub(crate) mod tests {
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
             details: contracts::ClipDetailsDto::default(),
+            graphic: contracts::GraphicDto::default(),
         }
     }
 

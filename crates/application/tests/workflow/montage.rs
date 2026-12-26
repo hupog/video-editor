@@ -45,6 +45,17 @@ fn pictures(timeline: &TimelineDto) -> Vec<(i64, i64)> {
         .collect()
 }
 
+fn glowing(clip: Uuid) -> Vec<TimelineCommandDto> {
+    let change = EffectChangeDto::Add {
+        kind: EffectKindDto::Glow,
+    };
+    let blend = BlendDto::Screen;
+    vec![
+        TimelineCommandDto::ChangeEffects { clip, change },
+        TimelineCommandDto::SetBlend { clip, blend },
+    ]
+}
+
 #[tokio::test]
 async fn only_the_chosen_settings_reach_the_other_clips() {
     let (setup, before) = draft(Vec::new()).await;
@@ -87,24 +98,8 @@ async fn only_the_chosen_settings_reach_the_other_clips() {
         ],
     )
     .await;
-    let glow = EffectChangeDto::Add {
-        kind: EffectKindDto::Glow,
-    };
-    let styled_with_effects = edited(
-        &setup,
-        vec![
-            TimelineCommandDto::ChangeEffects {
-                clip: ids[0],
-                change: glow,
-            },
-            TimelineCommandDto::SetBlend {
-                clip: ids[0],
-                blend: BlendDto::Screen,
-            },
-        ],
-    )
-    .await;
-    let source = clips(&styled_with_effects, TrackType::Video)[0].clone();
+    let dressed = edited(&setup, glowing(ids[0])).await;
+    let source = clips(&dressed, TrackType::Video)[0].clone();
     let content = setup.core.copy(setup.project, vec![ids[0]]).await.unwrap();
     let paste = |groups: Vec<AttributeGroup>| {
         MontageDto::PasteAttributes {

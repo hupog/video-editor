@@ -8,6 +8,7 @@ mod examples;
 mod fence;
 mod fillers;
 mod fingerprint;
+mod graphics;
 mod habits;
 mod history;
 mod ids;
@@ -39,6 +40,10 @@ pub use examples::{Example, closest, resembling};
 pub use fence::{Fence, Trespass};
 pub use fillers::{Filler, KEPT_PAUSE, fillers, long_silences};
 pub use fingerprint::{Analyses, CaptionUse, Fingerprint, audible, spoken};
+pub use graphics::{
+    COUNT_PLACE, Count, Graphic, Motion, MotionKind, Pose, Reveal, Run, Shape, ShapeKind,
+    ShapeOutline, TextAlign, TextBox, TextShadow,
+};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{

@@ -95,11 +95,16 @@ fn cut(clip: &Clip, range: TimeRange) -> Option<Clip> {
     }
     let mut piece = clip.clone();
     if piece.end() > range.end() {
+        piece
+            .graphic
+            .split(range.end() - piece.start, piece.duration);
         piece.trim_end(range.end() - piece.end());
         piece.sound.fade_out = TimeCode::ZERO;
     }
     if piece.start < range.start() {
-        piece.trim_start(range.start() - piece.start);
+        let hidden = range.start() - piece.start;
+        piece.graphic = piece.graphic.split(hidden, piece.duration);
+        piece.trim_start(hidden);
         piece.sound.fade_in = TimeCode::ZERO;
         piece.transition_in = None;
     }

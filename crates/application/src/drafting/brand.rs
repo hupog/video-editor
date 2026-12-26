@@ -9,7 +9,7 @@ use std::fmt::Write;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UseBrandTemplate {
-    #[schemars(description = "Exactly as it appears in <brand>.")]
+    #[schemars(description = "As it appears in <brand>.")]
     name: String,
 }
 

@@ -171,7 +171,10 @@ impl<'a> Voice<'a> {
                 let length = nested.length;
                 (Source::Nested(Box::new(nested)), length)
             }
-            Content::Title { .. } | Content::Adjustment | Content::Caption { .. } => return None,
+            Content::Title { .. }
+            | Content::Adjustment
+            | Content::Caption { .. }
+            | Content::Shape { .. } => return None,
         };
         Some(Self {
             timing: Timing::of(heard.clip, length),

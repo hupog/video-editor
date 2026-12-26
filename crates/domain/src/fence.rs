@@ -36,7 +36,7 @@ fn shown(timeline: &Timeline, scope: Option<SequenceId>) -> Option<Timeline> {
 fn is_over(clip: &Clip, holders: &[(TimeCode, TimeCode)]) -> bool {
     matches!(
         clip.content,
-        Content::Caption { .. } | Content::Title { .. }
+        Content::Caption { .. } | Content::Title { .. } | Content::Shape { .. }
     ) && holders
         .iter()
         .any(|(start, end)| *start <= clip.start && clip.end() <= *end)

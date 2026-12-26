@@ -33,18 +33,18 @@ pub(super) struct SetMusic {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CutOnBeat {
-    #[schemars(description = "Empty means all the clips.")]
+    #[schemars(description = "An empty list means all of them.")]
     refs: Vec<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RemovePauses {
-    #[schemars(description = "Empty means all the clips.")]
+    #[schemars(description = "An empty list means all of them.")]
     refs: Vec<String>,
-    #[schemars(description = "Such as eh, em, um and uh.")]
+    #[schemars(description = "Words such as eh, em, um and uh.")]
     filler_words: bool,
-    #[schemars(description = "Of more than one second.")]
+    #[schemars(description = "Silences of more than one second.")]
     long_silences: bool,
 }
 

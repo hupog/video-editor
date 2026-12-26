@@ -79,8 +79,11 @@ fn talk(speed: Speed) -> Talk {
             (*track, clip)
         })
         .collect();
-    let spoken =
-        crate::captions::for_clip(&analysis.transcript, &clips[0].1, &StyleId::new("block"));
+    let spoken = crate::captions::for_clip(
+        &analysis.transcript,
+        &clips[0].1,
+        (&StyleId::new("block"), 24),
+    );
     clips.extend(spoken.into_iter().map(|clip| (tracks[2], clip)));
     commands.push(EditCommand::AddClips {
         clips,

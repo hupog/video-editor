@@ -140,6 +140,7 @@ mod tests {
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
             details: contracts::ClipDetailsDto::default(),
+            graphic: contracts::GraphicDto::default(),
         };
         TrackDto {
             id: Uuid::now_v7(),

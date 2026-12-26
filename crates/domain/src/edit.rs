@@ -1,4 +1,5 @@
 use crate::effects::{BlendMode, Effect};
+use crate::graphics::{Graphic, Shape};
 use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::pace::Pace;
 use crate::time::{Speed, TimeCode};
@@ -218,6 +219,14 @@ pub enum EditCommand {
     Restore {
         timeline: Box<Timeline>,
     },
+    SetGraphic {
+        clip: ClipId,
+        graphic: Graphic,
+    },
+    SetShape {
+        clip: ClipId,
+        shape: Shape,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -397,6 +406,19 @@ impl Timeline {
                     self.clip_mut(*id)?.link = *link;
                 }
             }
+            EditCommand::SetGraphic { clip, graphic } => {
+                let clip = self.clip_mut(*clip)?;
+                match &clip.content {
+                    Content::Title { .. } | Content::Caption { .. } | Content::Shape { .. } => {
+                        clip.graphic = graphic.clone();
+                    }
+                    _ => return Err(EditError::NotApplicable),
+                }
+            }
+            EditCommand::SetShape { clip, shape } => match &mut self.clip_mut(*clip)?.content {
+                Content::Shape { shape: current } => current.clone_from(shape),
+                _ => return Err(EditError::NotApplicable),
+            },
             _ => return self.edit_montage(command),
         }
         Ok(())
@@ -796,6 +818,7 @@ pub(crate) fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<C
     right.link = clip.link.map(|link| used.split_link(link, at));
     right.transition_in = None;
     right.sound.fade_in = TimeCode::ZERO;
+    right.graphic = clip.graphic.split(at - clip.start, clip.duration);
     right.trim_start(at - clip.start);
     clip.sound.fade_out = TimeCode::ZERO;
     clip.trim_end(at - end);
@@ -828,6 +851,7 @@ pub(crate) fn carve(
         }
         if clip.start < start {
             let overrun = clip.end().min(end) - start;
+            clip.graphic.split(start - clip.start, clip.duration);
             clip.trim_end(-overrun);
             clip.sound.fade_out = TimeCode::ZERO;
             kept.extend(Some(clip).filter(is_worth_keeping));
