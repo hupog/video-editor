@@ -61,7 +61,7 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         dictation: Arc::new(LocalDictation::new(analyzer)),
         exporter: Arc::new(GpuExporter::new(brand_folder(config))),
         ai: Arc::new(Connections::new(config.ollama_url.clone())),
-        preview: Arc::new(Preview),
+        preview: Arc::new(Preview::default()),
         faces: Arc::new(LocalFaces::default()),
         sounds: Arc::new(LocalSounds),
         player,

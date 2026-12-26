@@ -196,6 +196,7 @@ pub trait SoundMatcher: Send + Sync {
 
 pub trait MediaPreview: Send + Sync {
     fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError>;
+    fn close_thumbnails(&self) {}
     fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError>;
 }
 

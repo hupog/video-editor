@@ -951,7 +951,7 @@ impl Editor {
     }
 
     fn load_pictures(&mut self) -> Task<Message> {
-        let wanted: HashSet<(Uuid, i64)> = self
+        let wanted: std::collections::BTreeSet<(Uuid, i64)> = self
             .clips()
             .filter(|(track, clip)| track.kind == TrackType::Video && !clip.disabled)
             .filter_map(|(_, clip)| match clip.kind {

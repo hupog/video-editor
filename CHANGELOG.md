@@ -18,6 +18,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
 - **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
 - **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.
+- **Efectos:** 20 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
 - **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
 
 ### Corregido
@@ -26,6 +27,11 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Dos exportaciones a la vez podían quedarse bloqueadas.
 - Un archivo de sonido manipulado cerraba el programa.
 - Exportar a varios formatos podía sustituir vídeos anteriores.
+- La memoria crecía sin parar al leer vídeos y sonidos.
+- El sonido que no estaba a 48 kHz sonaba hasta 40 ms tarde y perdía fragmentos.
+- El sonido de un vídeo largo ocupaba varios GB y tardaba en empezar; ahora se mezcla por partes.
+- El editor redibujaba la ventana sin parar aunque no se hiciera nada.
+- Las miniaturas de un proyecto con muchos cortes tardaban el doble en aparecer.
 - Los colores elegidos para los textos salían más claros en la imagen.
 
 ### Ten en cuenta
