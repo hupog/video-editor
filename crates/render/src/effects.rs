@@ -1,5 +1,9 @@
+use crate::grades::{ActiveStep, GradePass};
 use bytemuck::{Pod, Zeroable};
-use domain::{BlendMode, Effect, EffectKind, EffectParameter, TimeCode, TransitionKind};
+use domain::{
+    BlendMode, ColorStep, ColorStepId, Effect, EffectKind, EffectParameter, TimeCode,
+    TransitionKind,
+};
 use std::f32::consts::TAU;
 
 const LARGEST_BLUR: f32 = 0.06;
@@ -11,19 +15,49 @@ const SAMPLES: f32 = 12.0;
 const GRAINS_PER_SECOND: f32 = 24.0;
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ActiveEffect {
+pub enum ActiveEffect {
+    Drawn(DrawnEffect),
+    Graded(Box<ActiveStep>),
+}
+
+impl ActiveEffect {
+    pub fn at(effect: &Effect, elapsed: TimeCode) -> Self {
+        Self::Drawn(DrawnEffect::at(effect, elapsed))
+    }
+
+    pub fn graded(step: &ColorStep, elapsed: TimeCode) -> Self {
+        Self::Graded(Box::new(ActiveStep::at(step, elapsed)))
+    }
+
+    pub(crate) fn is_seen(&self) -> bool {
+        match self {
+            Self::Drawn(_) => true,
+            Self::Graded(step) => step.is_seen(),
+        }
+    }
+
+    pub(crate) fn reveal(&mut self, step: ColorStepId) -> bool {
+        match self {
+            Self::Drawn(_) => false,
+            Self::Graded(own) => own.reveal(step),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnEffect {
     kind: EffectKind,
     values: Vec<(EffectParameter, f32)>,
     colors: [[f32; 3]; 2],
     seconds: f32,
 }
 
-impl ActiveEffect {
+impl DrawnEffect {
     #[expect(
         clippy::cast_possible_truncation,
         reason = "random movement needs no more than f32 precision"
     )]
-    pub fn at(effect: &Effect, elapsed: TimeCode) -> Self {
+    fn at(effect: &Effect, elapsed: TimeCode) -> Self {
         let settings = effect.kind.settings().iter();
         let linear = |value: u8| {
             let signal = f32::from(value) / 255.0;
@@ -136,6 +170,22 @@ impl Pass {
 pub(crate) enum Spot {
     Full(usize),
     Small { level: usize, side: usize },
+    Curves(u64),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum StepData {
+    Effect(Pass),
+    Grade(GradePass),
+}
+
+impl StepData {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Effect(data) => bytemuck::bytes_of(data),
+            Self::Grade(data) => bytemuck::bytes_of(data),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -143,7 +193,7 @@ pub(crate) struct Step {
     pub(crate) from: Spot,
     pub(crate) soft: Spot,
     pub(crate) to: Spot,
-    pub(crate) data: Pass,
+    pub(crate) data: StepData,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -244,7 +294,10 @@ impl Plan {
             steps: Vec::new(),
         };
         for effect in effects {
-            plan.add(effect);
+            match effect {
+                ActiveEffect::Drawn(effect) => plan.add(effect),
+                ActiveEffect::Graded(step) => plan.grade(step, frame),
+            }
         }
         plan
     }
@@ -280,7 +333,21 @@ impl Plan {
             from,
             soft: soft.unwrap_or(from),
             to: self.result(),
-            data,
+            data: StepData::Effect(data),
+        });
+    }
+
+    fn grade(&mut self, step: &ActiveStep, frame: Frame) {
+        if !step.is_seen() {
+            return;
+        }
+        let from = self.result();
+        self.current = 1 - self.current;
+        self.steps.push(Step {
+            from,
+            soft: step.curves().map_or(from, Spot::Curves),
+            to: self.result(),
+            data: StepData::Grade(step.pass(frame, self.canvas)),
         });
     }
 
@@ -288,7 +355,7 @@ impl Plan {
         self.put(self.data(mode, first), None);
     }
 
-    fn paint(&mut self, mode: f32, first: [f32; 4], effect: &ActiveEffect) {
+    fn paint(&mut self, mode: f32, first: [f32; 4], effect: &DrawnEffect) {
         let data = Pass {
             tint: effect.tint(0),
             other_tint: effect.tint(1),
@@ -302,7 +369,7 @@ impl Plan {
             from,
             soft: from,
             to,
-            data,
+            data: StepData::Effect(data),
         });
     }
 
@@ -353,7 +420,7 @@ impl Plan {
         share * LARGEST_BLUR * self.unit
     }
 
-    fn add(&mut self, effect: &ActiveEffect) {
+    fn add(&mut self, effect: &DrawnEffect) {
         use EffectParameter as P;
         let amount = effect.amount();
         match effect.kind {
@@ -412,7 +479,7 @@ impl Plan {
         }
     }
 
-    fn decorate(&mut self, effect: &ActiveEffect) {
+    fn decorate(&mut self, effect: &DrawnEffect) {
         use EffectParameter as P;
         let amount = effect.amount();
         match effect.kind {
@@ -463,7 +530,7 @@ impl Plan {
         }
     }
 
-    fn shake(&mut self, effect: &ActiveEffect) {
+    fn shake(&mut self, effect: &DrawnEffect) {
         let reach = effect.amount() * 0.05;
         let pace = (0.7 + effect.share(EffectParameter::Speed) * 5.0) * effect.seconds * TAU;
         let wave = |phase: f32| {
@@ -494,7 +561,7 @@ impl Plan {
         .within(self.canvas);
     }
 
-    fn fill(&mut self, effect: &ActiveEffect) {
+    fn fill(&mut self, effect: &DrawnEffect) {
         let half = self.frame.half.map(|half| half.max(1.0));
         let (sin, cos) = self.frame.angle.sin_cos();
         let longer = (half[0] / half[1]).max(half[1] / half[0]);

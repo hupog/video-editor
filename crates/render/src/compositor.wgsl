@@ -74,6 +74,55 @@ fn pq_to_display(value: vec3<f32>) -> vec3<f32> {
     return pow(ratio, vec3<f32>(1.0 / 0.1593017578125)) * (10000.0 / 203.0);
 }
 
+fn power_of_ten(value: vec3<f32>) -> vec3<f32> {
+    return exp2(value * 3.321928094887362);
+}
+
+fn from_s_log3(code: vec3<f32>) -> vec3<f32> {
+    let high = power_of_ten((code * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01;
+    let low = (code * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
+    return select(low, high, code >= vec3<f32>(171.2102946929 / 1023.0));
+}
+
+fn from_c_log3(code: vec3<f32>) -> vec3<f32> {
+    let low = -(power_of_ten((0.12783901 - code) / 0.36726845) - 1.0) / 14.98325;
+    let middle = (code - 0.12512219) / 1.9754798;
+    let high = (power_of_ten((code - 0.12240537) / 0.36726845) - 1.0) / 14.98325;
+    let lower = select(middle, low, code < vec3<f32>(0.097465473));
+    return select(lower, high, code > vec3<f32>(0.15277891)) * 0.9;
+}
+
+fn from_v_log(code: vec3<f32>) -> vec3<f32> {
+    let low = (code - 0.125) / 5.6;
+    let high = power_of_ten((code - 0.598206) / 0.241514) - 0.00873;
+    return select(high, low, code < vec3<f32>(0.181));
+}
+
+fn from_d_log(code: vec3<f32>) -> vec3<f32> {
+    let low = (code - 0.0929) / 6.025;
+    let high = (power_of_ten(3.89616 * code - 2.27752) - 0.0108) / 0.9892;
+    return select(high, low, code <= vec3<f32>(0.14));
+}
+
+fn camera_to_display(code: vec3<f32>, camera: f32) -> vec3<f32> {
+    var light: vec3<f32>;
+    var rows: mat3x3<f32>;
+    if (camera < 3.5) {
+        light = from_s_log3(code);
+        rows = mat3x3<f32>(1.6269, -0.5401, -0.0868, -0.1785, 1.4179, -0.2394, -0.0444, -0.1959, 1.2404);
+    } else if (camera < 4.5) {
+        light = from_c_log3(code);
+        rows = mat3x3<f32>(1.9239, -0.7988, -0.1251, -0.2043, 1.4959, -0.2916, -0.0237, -0.4201, 1.4438);
+    } else if (camera < 5.5) {
+        light = from_v_log(code);
+        rows = mat3x3<f32>(1.8066, -0.6957, -0.1109, -0.1701, 1.306, -0.1359, -0.0252, -0.1545, 1.1797);
+    } else {
+        light = from_d_log(code);
+        rows = mat3x3<f32>(1.6747, -0.5798, -0.0949, -0.0981, 1.334, -0.2359, -0.041, -0.243, 1.284);
+    }
+    return max(light * rows, vec3<f32>(0.0));
+}
+
 fn roll_off(color: vec3<f32>) -> vec3<f32> {
     let peak = max(max(color.r, color.g), color.b);
     let knee = 0.7;
@@ -234,7 +283,8 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     let red = yuv.x + 2.0 * (1.0 - kr) * yuv.z;
     let blue = yuv.x + 2.0 * (1.0 - kb) * yuv.y;
     let green = (yuv.x - kr * red - kb * blue) / (1.0 - kr - kb);
-    var signal = clamp(vec3<f32>(red, green, blue), vec3<f32>(0.0), vec3<f32>(1.0));
+    let recorded = vec3<f32>(red, green, blue);
+    var signal = clamp(recorded, vec3<f32>(0.0), vec3<f32>(1.0));
     var opacity = layer.opacity;
     let alpha = textureSample(transparency, linear_sampler, in.uv).r;
     if (layer.key.z > 0.5) {
@@ -245,14 +295,17 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
         signal = without_spill(signal);
     }
     var color: vec3<f32>;
-    if (layer.transfer > 1.5) {
+    if (layer.transfer > 2.5) {
+        let code = mix(recorded * (876.0 / 1023.0) + 64.0 / 1023.0, recorded, layer.full_range);
+        color = camera_to_display(code, layer.transfer);
+    } else if (layer.transfer > 1.5) {
         color = pq_to_display(signal);
     } else if (layer.transfer > 0.5) {
         color = hlg_to_display(signal);
     } else {
         color = srgb_to_linear(signal);
     }
-    if (layer.wide_gamut > 0.5) {
+    if (layer.wide_gamut > 0.5 && layer.transfer < 2.5) {
         color = wide_to_709(color);
     }
     if (layer.transfer > 0.5) {

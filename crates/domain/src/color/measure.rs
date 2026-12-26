@@ -99,6 +99,14 @@ impl ColorMeasure {
         [0, 1, 2].map(|channel| mean(near.iter().map(|color| color[channel])))
     }
 
+    pub fn distance(&self, other: &Self) -> f32 {
+        let parts = [0, 1, 2].into_iter().flat_map(|channel| {
+            let (own, wanted) = (self.channel(channel), other.channel(channel));
+            SHARES.map(|share| (at(&own, share) - at(&wanted, share)).abs())
+        });
+        mean(parts)
+    }
+
     fn channel(&self, channel: usize) -> Vec<f32> {
         sorted(self.0.iter().map(|color| color[channel]))
     }

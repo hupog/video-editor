@@ -2,9 +2,9 @@ use crate::exporter::common::{flashing_source, ms, request};
 use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use domain::{
-    Animated, BlendMode, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, Effect,
-    EffectKind, ExportRequest, Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId,
-    TrackKind, Transition, TransitionKind, Word, apply,
+    Animated, BlendMode, CancelFlag, Clip, ClipId, ColorAdjust, ColorStep, Content, EditCommand,
+    Effect, EffectKind, ExportRequest, Mask, MaskShape, Placement, SequenceId, StyleId, TimeCode,
+    Timeline, Title, TrackId, TrackKind, Transition, TransitionKind, Word, apply,
 };
 use render::headless_gpu;
 use std::path::{Path, PathBuf};
@@ -320,6 +320,36 @@ fn effects_blend_modes_and_transitions_look_the_same_inside_a_nested_clip() {
             blend: BlendMode::Screen,
         },
     ];
+    montage.timeline = Arc::new(edited(&montage.request, &montage.timeline, &commands));
+    montage.assert_same(&montage.nested(&montage.inside), 0);
+    montage.assert_same(&montage.nested(&montage.everything()), 0);
+}
+
+#[test]
+fn color_steps_look_the_same_inside_a_nested_clip() {
+    let mut montage = montage();
+    let pictures = media(&montage.timeline, TrackKind::Video);
+    let steps = |clip: &Clip| {
+        let mut masked = ColorStep::named("mask");
+        masked.exposure = 0.6;
+        masked.mask = Some(Mask {
+            shape: MaskShape::Ellipse,
+            x: Animated::Fixed(0.4),
+            y: Animated::Fixed(0.3),
+            width: Animated::Fixed(0.5),
+            height: Animated::Fixed(0.4),
+            feather: 0.3,
+            inverted: false,
+        });
+        let mut curved = ColorStep::named("curve");
+        curved.curves.light = vec![[0.0, 0.2], [1.0, 0.8]];
+        curved.midtone_tint = [0.1, 0.0, -0.1];
+        EditCommand::SetColorSteps {
+            clip: clip.id,
+            steps: vec![masked, curved],
+        }
+    };
+    let commands: Vec<_> = pictures.iter().map(steps).collect();
     montage.timeline = Arc::new(edited(&montage.request, &montage.timeline, &commands));
     montage.assert_same(&montage.nested(&montage.inside), 0);
     montage.assert_same(&montage.nested(&montage.everything()), 0);

@@ -4,9 +4,9 @@ mod files;
 pub use files::DataFolder;
 
 use domain::{
-    AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, Credit, Delta, DraftRecord,
+    AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, ColorLook, Credit, Delta, DraftRecord,
     EditorialProfile, EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange, Origin,
-    Post, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
+    Post, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, Still,
     StorageError, StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
 };
 use rusqlite::{
@@ -254,6 +254,23 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<()> {
         self.write_setting("effect_presets", &presets)
+    }
+
+    fn color_looks(&self) -> Result<Vec<ColorLook>> {
+        Ok(self.read_setting("color_looks")?.unwrap_or_default())
+    }
+
+    fn save_color_looks(&self, looks: &[ColorLook]) -> Result<()> {
+        self.write_setting("color_looks", &looks)
+    }
+
+    fn stills(&self, project: ProjectId) -> Result<Vec<Still>> {
+        let saved = self.read_setting(&format!("stills:{project}"))?;
+        Ok(saved.unwrap_or_default())
+    }
+
+    fn save_stills(&self, project: ProjectId, stills: &[Still]) -> Result<()> {
+        self.write_setting(&format!("stills:{project}"), &stills)
     }
 }
 

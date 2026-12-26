@@ -33,6 +33,10 @@ pub enum TransferCurve {
     Sdr,
     Hlg,
     Pq,
+    SLog3,
+    CLog3,
+    VLog,
+    DLog,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -87,7 +91,8 @@ impl Drawing<'_> {
     fn is_worked(&self) -> bool {
         let is_below = matches!(self.pixels, Pixels::Below);
         let is_blended = self.blend != BlendMode::Normal && !is_below;
-        !self.effects.is_empty() || is_blended || matches!(self.pixels, Pixels::Change(_))
+        let is_changed = self.effects.iter().any(ActiveEffect::is_seen);
+        is_changed || is_blended || matches!(self.pixels, Pixels::Change(_))
     }
 }
 
@@ -295,6 +300,30 @@ impl Compositor {
     }
 
     pub fn compose_nested(&mut self, clip: ClipId, drawings: &[Drawing<'_>]) {
+        self.compose_apart(clip, drawings, wgpu::Color::TRANSPARENT);
+    }
+
+    pub fn compose_side(&mut self, clip: ClipId, drawings: &[Drawing<'_>]) {
+        self.compose_apart(clip, drawings, wgpu::Color::BLACK);
+    }
+
+    pub fn keep_side(&mut self, clip: ClipId, picture: &wgpu::TextureView) {
+        let kept = Uploaded {
+            shape: Shape {
+                size: self.size,
+                transparent: true,
+                format: COMPOSED,
+            },
+            group: same_everywhere(&self.gpu.device, &self.texture_layout, picture),
+            textures: Vec::new(),
+            views: vec![picture.clone()],
+            version: None,
+            frame: self.frame,
+        };
+        self.uploads.insert(clip, kept);
+    }
+
+    fn compose_apart(&mut self, clip: ClipId, drawings: &[Drawing<'_>], background: wgpu::Color) {
         let drawn = |own: &&Uploaded| own.shape.format == COMPOSED && own.frame == self.frame;
         if self.uploads.values().filter(drawn).count() >= MAX_NESTED {
             self.uploads.remove(&clip);
@@ -307,7 +336,7 @@ impl Compositor {
         };
         let target = view(&self.uploaded(clip, shape).textures[0]);
         let mut encoder = self.encoder();
-        self.draw(&mut encoder, &target, drawings, wgpu::Color::TRANSPARENT);
+        self.draw(&mut encoder, &target, drawings, background);
         self.gpu.queue.submit([encoder.finish()]);
     }
 
@@ -518,6 +547,10 @@ impl Compositor {
         let passes = self
             .passes
             .get_or_insert_with(|| Passes::new(gpu.clone(), size));
+        passes.forget_old_curves();
+        for drawing in drawings {
+            passes.keep_curves(drawing.effects);
+        }
         let canvas = lengths(size);
         let planned = drawings
             .iter()
@@ -528,12 +561,12 @@ impl Compositor {
                     let offsets: Vec<_> = plan
                         .steps
                         .iter()
-                        .map(|step| passes.queue(&step.data))
+                        .map(|step| passes.queue(step.data.bytes()))
                         .collect();
                     let start = match drawing.pixels {
                         Pixels::Change(change) => {
                             let Change { kind, progress, .. } = change;
-                            passes.queue(&Pass::between(kind, progress, canvas))
+                            passes.queue(bytemuck::bytes_of(&Pass::between(kind, progress, canvas)))
                         }
                         _ => 0,
                     };
@@ -541,7 +574,10 @@ impl Compositor {
                         plan,
                         steps: offsets.first().copied().unwrap_or(0),
                         start,
-                        finish: passes.queue(&Pass::finish(drawing.blend, drawing.opacity)),
+                        finish: passes.queue(bytemuck::bytes_of(&Pass::finish(
+                            drawing.blend,
+                            drawing.opacity,
+                        ))),
                     }
                 })
             })
@@ -1172,6 +1208,10 @@ fn uniforms(drawing: &Drawing<'_>, canvas: (u32, u32)) -> Uniforms {
                 TransferCurve::Sdr => 0.0,
                 TransferCurve::Hlg => 1.0,
                 TransferCurve::Pq => 2.0,
+                TransferCurve::SLog3 => 3.0,
+                TransferCurve::CLog3 => 4.0,
+                TransferCurve::VLog => 5.0,
+                TransferCurve::DLog => 6.0,
             };
             result.wide_gamut = f32::from(u8::from(planes.matrix == Matrix::Bt2020));
             result.full_range = f32::from(u8::from(planes.full_range));

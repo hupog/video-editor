@@ -1,9 +1,9 @@
 use crate::mixer::{Mixer, Unreadable};
-use crate::painter::Painter;
+use crate::painter::{Painter, Side, Viewed};
 use audio::AudioOutput;
 use domain::{
-    Asset, AssetId, CancelFlag, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND,
-    TimeCode, Timeline,
+    Asset, AssetId, CancelFlag, ColorStepId, Compared, Comparison, LightCopies, PlaybackEngine,
+    PlaybackState, TICKS_PER_SECOND, TimeCode, Timeline,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,7 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use video_surface::{DeviceLostReason, GpuHandle, SurfaceFrame, SurfaceSample, VideoSurface};
+use video_surface::{
+    DeviceLostReason, GpuHandle, Picture, SurfaceFrame, SurfaceSample, VideoSurface,
+};
 
 const DISPLAY_DELAY_NS: i64 = 16_000_000;
 const PREPARE_AHEAD: TimeCode = TimeCode::from_millis(1000);
@@ -29,6 +31,8 @@ enum Command {
     Pause,
     Seek(TimeCode),
     WatchColors(bool),
+    Compare(Option<Comparison>),
+    Reveal(Option<ColorStepId>),
 }
 
 #[derive(Default)]
@@ -112,6 +116,14 @@ impl PlaybackEngine for Player {
     fn state(&self) -> PlaybackState {
         lock(&self.status).state
     }
+
+    fn compare(&self, comparison: Option<Comparison>) {
+        self.send(Command::Compare(comparison));
+    }
+
+    fn reveal(&self, step: Option<ColorStepId>) {
+        self.send(Command::Reveal(step));
+    }
 }
 
 impl VideoSurface for Player {
@@ -156,6 +168,10 @@ struct Engine {
     sequence: u64,
     watching: bool,
     sampled: Option<Instant>,
+    comparison: Option<Comparison>,
+    still: Option<Picture>,
+    viewed: Option<Viewed>,
+    revealed: Option<ColorStepId>,
 }
 
 type Request = (u64, Arc<Timeline>, Arc<Assets>);
@@ -210,6 +226,10 @@ impl Engine {
             sequence: 0,
             watching: false,
             sampled: None,
+            comparison: None,
+            still: None,
+            viewed: None,
+            revealed: None,
         }
     }
 
@@ -235,7 +255,7 @@ impl Engine {
             Command::Attach(gpu) => {
                 self.gpu = Some(gpu);
                 self.painter = None;
-                self.drawn = None;
+                self.look_again(false);
             }
             Command::Show(timeline, assets, pictures) => {
                 self.mixing.1 += 1;
@@ -244,7 +264,7 @@ impl Engine {
                     tracing::error!("the sound thread is not running");
                 }
                 self.scene = Some((timeline, pictures));
-                self.drawn = None;
+                self.look_again(true);
             }
             Command::Mixed(generation, mix) => {
                 if generation == self.mixing.1 {
@@ -255,6 +275,16 @@ impl Engine {
                 self.watching = watching;
                 self.sampled = None;
                 self.drawn = None;
+            }
+            Command::Compare(comparison) => {
+                let with = |own: &Option<Comparison>| own.as_ref().map(|own| own.with.clone());
+                let is_same = with(&self.comparison) == with(&comparison);
+                self.comparison = comparison;
+                self.look_again(is_same);
+            }
+            Command::Reveal(step) => {
+                self.revealed = step;
+                self.look_again(true);
             }
             Command::Play => {
                 let ended = self.scene.as_ref().is_some_and(|(timeline, _)| {
@@ -279,6 +309,49 @@ impl Engine {
                 self.drawn = None;
             }
         }
+    }
+
+    fn look_again(&mut self, keeps_still: bool) {
+        self.drawn = None;
+        self.viewed = None;
+        if !keeps_still {
+            self.still = None;
+        }
+    }
+
+    fn still(&self, gpu: &GpuHandle, size: (u32, u32)) -> Option<Picture> {
+        let Some(Compared::Still(still, assets)) = self.comparison.as_ref().map(|own| &own.with)
+        else {
+            return None;
+        };
+        let mut painter = Painter::new(gpu.clone(), size, &self.fonts);
+        let drawn = painter.compose(&still.timeline, assets, still.at, &Viewed::default());
+        drawn
+            .inspect_err(|error| tracing::warn!(%error, "a saved picture could not be drawn"))
+            .ok()?;
+        Some(painter.surface(0).view)
+    }
+
+    fn prepare_view(&mut self, timeline: &Timeline, size: (u32, u32)) {
+        if self.viewed.is_some() {
+            return;
+        }
+        if self.still.is_none()
+            && let Some(gpu) = &self.gpu
+        {
+            self.still = self.still(gpu, size);
+        }
+        let side = self.comparison.as_ref().and_then(|own| {
+            let side = match own.with {
+                Compared::WithoutColor => Side::WithoutColor(Arc::new(timeline.without_color())),
+                Compared::Still(..) => Side::Still(self.still.clone()?),
+            };
+            Some((side, own.split))
+        });
+        self.viewed = Some(Viewed {
+            side,
+            revealed: self.revealed,
+        });
     }
 
     fn pause_at(&mut self, position: TimeCode) {
@@ -312,7 +385,9 @@ impl Engine {
             .is_some_and(|painter| painter.size() != size)
         {
             self.painter = None;
+            self.look_again(false);
         }
+        self.prepare_view(&timeline, size);
         let Some(gpu) = &self.gpu else {
             return;
         };
@@ -320,7 +395,8 @@ impl Engine {
             .painter
             .get_or_insert_with(|| Painter::new(gpu.clone(), size, &self.fonts));
         let started = Instant::now();
-        if let Err(error) = painter.compose(&timeline, &assets, frame) {
+        let viewed = self.viewed.get_or_insert_default();
+        if let Err(error) = painter.compose(&timeline, &assets, frame, viewed) {
             tracing::warn!(%error, "a frame could not be drawn");
         }
         if self.playing {

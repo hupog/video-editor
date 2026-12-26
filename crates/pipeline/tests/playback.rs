@@ -4,9 +4,9 @@ mod common;
 
 use common::{flashing_source, ms, request, sized_source};
 use domain::{
-    Animated, AssetCatalog, CancelFlag, Clip, ClipId, Content, EditCommand, Effect, EffectKind,
-    LightCopies, Placement, PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, VideoExporter,
-    apply,
+    Animated, AssetCatalog, CancelFlag, Clip, ClipId, ColorStep, Content, EditCommand, Effect,
+    EffectKind, LightCopies, Placement, PlaybackEngine, Speed, TimeCode, Tone, TrackId, TrackKind,
+    VideoExporter, apply,
 };
 use pipeline::{GpuExporter, Player};
 use render::headless_gpu;
@@ -246,6 +246,45 @@ fn full_hd_video_with_several_effects_plays_without_losing_frames() {
         let expected = player.state().position.as_millis() * 30 / 1000;
         let drawn = i64::try_from(sequence(&player) - first).unwrap();
         println!("{} effects: {drawn} of {expected} frames", kinds.len());
+        assert!(drawn * 100 >= expected * 98, "{drawn} of {expected} frames");
+    }
+}
+
+#[test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+fn full_hd_video_with_several_color_steps_plays_without_losing_frames() {
+    let folder = TempDir::new().unwrap();
+    let source = sized_source(folder.path(), 9, (1920, 1080));
+    let request = request(&source, folder.path().join("unused.mp4"), &[(0, 9000)]);
+    let clip = request.timeline.tracks()[0].clips[0].id;
+    let asset = request.assets.values().next().unwrap();
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    for count in [0, 4, 8] {
+        let step = |index: u8| {
+            let mut step = ColorStep {
+                exposure: 0.1 * f32::from(index % 3),
+                shadow_tint: [0.02, 0.0, -0.02],
+                tone: Some(Tone::SKIN),
+                ..ColorStep::default()
+            };
+            step.curves.light = vec![[0.5, 0.52]];
+            step.curves.hue_saturation = vec![[0.5, 0.2]];
+            step
+        };
+        let steps = (0..count).map(step).collect();
+        let command = EditCommand::SetColorSteps { clip, steps };
+        let timeline = Arc::new(apply(&request.timeline, &[command], &catalog).unwrap());
+        let player = Player::default();
+        player.attach(headless_gpu().unwrap());
+        player.show(timeline, request.assets.clone(), LightCopies::new());
+        wait_for(Duration::from_secs(10), || sequence(&player) > 0);
+        sleep(Duration::from_millis(1000));
+        let first = sequence(&player);
+        player.play();
+        sleep(Duration::from_secs(6));
+        let expected = player.state().position.as_millis() * 30 / 1000;
+        let drawn = i64::try_from(sequence(&player) - first).unwrap();
+        println!("{count} color steps: {drawn} of {expected} frames");
         assert!(drawn * 100 >= expected * 98, "{drawn} of {expected} frames");
     }
 }
