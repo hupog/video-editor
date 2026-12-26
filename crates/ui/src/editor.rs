@@ -1240,19 +1240,7 @@ impl Editor {
             Message::NestedClosed => return self.close_nested(),
             Message::Chosen(choice) => return self.chosen(choice, language),
             Message::TimelineScrolled(offset) => self.lanes_offset = offset,
-            Message::AssetsLoaded(Ok(assets)) => {
-                self.names = assets
-                    .iter()
-                    .map(|asset| (asset.id, file_name(&asset.path)))
-                    .collect();
-                self.assets = assets;
-                self.cache.clear();
-                return Task::batch([
-                    self.load_pictures(),
-                    self.load_waveforms(),
-                    self.prepare_previews(),
-                ]);
-            }
+            Message::AssetsLoaded(Ok(assets)) => return self.show_assets(assets),
             Message::Thumbnail(asset, at, Ok(image)) => {
                 let handle = Handle::from_rgba(image.width, image.height, image.rgba);
                 self.thumbnails.insert((asset, at), handle);
@@ -1324,6 +1312,20 @@ impl Editor {
             other => return self.work(other, language),
         }
         Task::none()
+    }
+
+    fn show_assets(&mut self, assets: Vec<AssetDto>) -> Task<Message> {
+        self.names = assets
+            .iter()
+            .map(|asset| (asset.id, file_name(&asset.path)))
+            .collect();
+        self.assets = assets;
+        self.cache.clear();
+        Task::batch([
+            self.load_pictures(),
+            self.load_waveforms(),
+            self.prepare_previews(),
+        ])
     }
 
     fn load_presets(&self) -> Task<Message> {
