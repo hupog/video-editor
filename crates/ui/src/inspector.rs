@@ -1,9 +1,11 @@
 mod effects;
 mod sound;
+mod steady;
 mod titles;
 
 pub(crate) use effects::{PresetMessage, Presets, Section};
 pub(crate) use sound::{Fold, Holder};
+pub(crate) use steady::steadied;
 
 use crate::brand;
 use crate::coloring::Coloring;
@@ -64,6 +66,7 @@ pub(crate) enum Property {
     TransitionLength,
     Sound(Holder, SoundValueDto),
     Drawn(Amount),
+    Steadiness,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -306,6 +309,7 @@ impl Inspected {
                 }
             }
             Property::Drawn(amount) => self.set_amount(amount, value),
+            Property::Steadiness => self.set_steadiness(value),
             Property::TrackGain(index) => {
                 if let Some(track) = self.mixer.get_mut(index) {
                     track.gain_db = value;
@@ -375,6 +379,7 @@ impl Inspected {
             Property::TransitionLength => self.transition_command(self.transition),
             Property::TrackGain(index) => self.mixer.get(index)?.command(),
             Property::Sound(holder, _) => return self.turned(holder),
+            Property::Steadiness => self.steadiness_command(),
             Property::LutStrength => TimelineCommandDto::SetLut {
                 clip,
                 lut: self.lut.clone(),
@@ -681,7 +686,9 @@ impl Inspected {
             .extend(self.figure(language))
             .extend(self.motions(language));
         if self.track == TrackType::Video && self.source.kind != ClipKind::Adjustment {
-            content = content.extend(self.look(language, playhead));
+            content = content
+                .extend(self.look(language, playhead))
+                .extend(self.steadiness(language));
         }
         if self.is_media && self.track == TrackType::Audio {
             content = content
@@ -1286,7 +1293,7 @@ mod tests {
         Inspected::new(TrackType::Video, &clip, &timeline)
     }
 
-    fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
+    pub(super) fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
         let size = iced::Size::new(420.0, 2400.0);
         let montage: &Montage = Box::leak(Box::default());
         let view = inspected.view(Language::Spanish, playhead, None, montage);

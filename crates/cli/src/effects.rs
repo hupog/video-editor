@@ -1,8 +1,8 @@
-use crate::{CliError, Services, edit, ticks};
+use crate::{CliError, Services, edit, finish, ticks};
 use clap::{Args, Subcommand};
 use contracts::{
-    BlendDto, Curve, EffectChangeDto, EffectKindDto, EffectParameterDto, MoveDto, ServiceError,
-    TimelineCommandDto, TransitionDto, TransitionStyle,
+    BlendDto, Curve, EffectChangeDto, EffectKindDto, EffectParameterDto, JobOutcome, MoveDto,
+    ServiceError, SteadyDto, TimelineCommandDto, TransitionDto, TransitionStyle,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -73,6 +73,15 @@ pub enum EffectAction {
         #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(i64).range(1..=10_000), help = "Duración en milisegundos")]
         ms: i64,
     },
+    #[command(about = "Quita el temblor de la cámara de un clip de vídeo")]
+    Steady {
+        #[command(flatten)]
+        target: Target,
+        #[arg(long, default_value_t = SteadyDto::USUAL_STRENGTH, value_parser = strength, help = "Fuerza de 1 a 100")]
+        strength: f32,
+        #[arg(long, help = "Deja el clip como estaba")]
+        off: bool,
+    },
     #[command(about = "Lista los efectos guardados")]
     Saved,
     #[command(about = "Guarda los efectos de un clip con un nombre")]
@@ -119,6 +128,35 @@ fn movement(name: &str) -> Result<MoveDto, String> {
     let mut known = MoveDto::ALL.into_iter();
     let found = known.find(|style| moved(*style) == name);
     found.ok_or_else(|| unknown(name))
+}
+
+fn strength(value: &str) -> Result<f32, String> {
+    let percent = value.parse().map_err(|_| "escribe un número".to_owned())?;
+    if (1.0..=100.0).contains(&percent) {
+        Ok(percent)
+    } else {
+        Err("la fuerza va de 1 a 100".into())
+    }
+}
+
+async fn steadied<S: Services>(
+    services: &S,
+    target: Target,
+    strength: f32,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let job = services
+        .stabilise(target.project, target.clip, strength)
+        .await?;
+    if let JobOutcome::Stabilised { is_too_shaky: true } =
+        finish(services, job, "Estabilización", out).await?
+    {
+        writeln!(
+            out,
+            "El clip se mueve demasiado y conserva parte del temblor."
+        )?;
+    }
+    Ok(())
 }
 
 fn written(name: &str) -> String {
@@ -247,6 +285,13 @@ async fn change<S: Services>(
             };
             (target, command)
         }
+        EffectAction::Steady { target, .. } => {
+            let command = TimelineCommandDto::SetSteadiness {
+                clip: target.clip,
+                strength_percent: None,
+            };
+            (target, command)
+        }
         other => unreachable!("{other:?} does not change a clip"),
     })
 }
@@ -270,6 +315,11 @@ pub(crate) async fn run<S: Services>(
             let (project, clip) = (target.project, target.clip);
             Ok(services.save_effect_preset(project, clip, name).await?)
         }
+        EffectAction::Steady {
+            target,
+            strength,
+            off: false,
+        } => steadied(services, target, strength, out).await,
         EffectAction::Forget { name } => Ok(services.forget_effect_preset(name).await?),
         action => {
             let (target, command) = change(services, action).await?;

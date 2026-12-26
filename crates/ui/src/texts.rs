@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 106] = [
+const REASONS: [(&str, &str, &str); 109] = [
     (
         "up to 8 color steps",
         "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
@@ -138,6 +138,21 @@ const REASONS: [(&str, &str, &str); 106] = [
         "can follow a face",
         "Solo los clips de vídeo pueden seguir una cara.",
         "Only video clips can follow a face.",
+    ),
+    (
+        "can be stabilised",
+        "Solo se estabilizan los clips de vídeo.",
+        "Only video clips can be stabilised.",
+    ),
+    (
+        "too long to be stabilised",
+        "El clip es demasiado largo para estabilizarlo entero. Córtalo y estabiliza las partes movidas.",
+        "The clip is too long to be stabilised whole. Cut it and stabilise the shaky parts.",
+    ),
+    (
+        "too much measured camera",
+        "El proyecto ya tiene demasiado vídeo estabilizado. Quita la estabilización de algún clip.",
+        "The project already has too much stabilised video. Turn it off on some clip.",
     ),
     (
         "keyframe is outside",
@@ -590,6 +605,7 @@ impl Language {
             JobKind::Example => self.pick("Midiendo el ejemplo", "Measuring the example"),
             JobKind::Post => self.pick("Escribiendo el texto", "Writing the text"),
             JobKind::Voice => self.pick("Añadiendo la voz", "Adding the voice"),
+            JobKind::Stabilisation => self.pick("Midiendo el temblor", "Measuring the shake"),
         }
     }
 

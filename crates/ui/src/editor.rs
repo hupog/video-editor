@@ -88,6 +88,7 @@ pub(crate) enum Message {
     Coloring(coloring_panel::Message),
     FollowFace(Uuid),
     MaskFace(Uuid),
+    Stabilise(Uuid, f32),
     SaveBrand,
     BrandSaved(Result<()>),
     JumpedTo(i64),
@@ -1765,10 +1766,19 @@ impl Editor {
             }
             Message::RecordingsCleared => self.recordings.clear(),
             Message::CreateMulticam => return self.create_multicam(),
+            Message::Stabilise(clip, percent) => return self.stabilise(*clip, *percent),
             Message::CameraChosen(camera) => return self.shortcut(Shortcut::Camera(*camera)),
             _ => {}
         }
         Task::none()
+    }
+
+    fn stabilise(&self, clip: Uuid, percent: f32) -> Task<Message> {
+        let (services, id) = (Arc::clone(&self.services), self.project.id);
+        Task::perform(
+            async move { services.stabilise(id, clip, percent).await },
+            Message::JobStarted,
+        )
     }
 
     fn create_multicam(&mut self) -> Task<Message> {
@@ -2168,6 +2178,10 @@ impl Editor {
                     )
                 };
                 self.notice = Some(ready.into());
+                self.reload()
+            }
+            JobOutcome::Stabilised { is_too_shaky } => {
+                self.notice = Some(crate::inspector::steadied(is_too_shaky, language).into());
                 self.reload()
             }
             JobOutcome::Exported { paths } => {

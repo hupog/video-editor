@@ -1,9 +1,10 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
 use domain::{
-    Animated, AssetCatalog, BlendMode, Canvas, Clip, ClipId, ColorAdjust, Content, Cube, Easing,
-    EditCommand, Fit, KeyScreen, Keyframe, Mask, MaskShape, Placement, SequenceId, TimeCode,
-    Timeline, TrackId, TrackKind,
+    Animated, AssetCatalog, AssetFacts, AssetId, BlendMode, CameraMove, CameraPath, Canvas, Clip,
+    ClipId, ColorAdjust, Content, Cube, Easing, EditCommand, Fit, KeyScreen, Keyframe, Mask,
+    MaskShape, Placement, SeenFrame, SequenceId, Speed, SteadyView, TimeCode, TimeRange, Timeline,
+    TrackId, TrackKind,
 };
 use render::{
     Compositor, Drawing, Grading, MaskArea, Master, MasterKind, Matrix, Nv12Frame, Pixels, Planes,
@@ -85,6 +86,20 @@ impl Source {
             blend: BlendMode::Normal,
         }
     }
+}
+
+const HELD: SteadyView = SteadyView {
+    turn: 0.1,
+    zoom: 1.25,
+    x: 0.05,
+    y: -0.03,
+};
+
+fn steadied(mut drawing: Drawing<'_>, view: SteadyView) -> Drawing<'_> {
+    if let Pixels::Video(planes) = &mut drawing.pixels {
+        planes.steady = Some(view);
+    }
+    drawing
 }
 
 fn luma(frame: &Nv12Frame, x: usize, y: usize) -> u8 {
@@ -413,7 +428,7 @@ fn the_picture_is_drawn_on_the_limited_device_of_the_interface() {
     let mut compositor = Compositor::new(gpu.clone(), CANVAS);
     let plain = Source::eight(|_, _| 120, 128, 128);
     let frame = compositor
-        .render(&[plain.drawing(TransferCurve::Sdr, 0)])
+        .render(&[steadied(plain.drawing(TransferCurve::Sdr, 0), HELD)])
         .unwrap();
     assert!(close(luma(&frame, 32, 64), 120));
     let master = Master::new(gpu, CANVAS, MasterKind::TenBitSignal).unwrap();
@@ -464,4 +479,107 @@ fn a_master_keeps_the_ten_bits_of_the_source() {
         "{red}"
     );
     assert!(Master::new(gpu, (8192, 8192), MasterKind::Colors).is_err());
+}
+
+#[test]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "places inside a tiny picture"
+)]
+fn a_steadied_picture_shows_what_the_camera_saw_there_and_keeps_its_frame() {
+    let mut compositor = Compositor::new(headless_gpu().unwrap(), CANVAS);
+    let slope = |x: usize, y: usize| u8::try_from(30 + 2 * x + y).unwrap();
+    let source = Source::eight(slope, 128, 128);
+    for rotation in [0, 90, 180, 270] {
+        let drawing = || source.drawing(TransferCurve::Sdr, rotation);
+        let plain = compositor.render(&[drawing()]).unwrap();
+        let steady = compositor.render(&[steadied(drawing(), HELD)]).unwrap();
+        for (x, y) in [(10, 45), (32, 64), (50, 80), (20, 85)] {
+            let place = [(x as f32 + 0.5) / 64.0, (y as f32 - 32.0 + 0.5) / 64.0];
+            let from = HELD.source_of(place, 1.0).map(|side| side * 64.0);
+            let seen = luma(&plain, from[0] as usize, from[1] as usize + 32);
+            let shown = luma(&steady, x, y);
+            assert!(
+                shown.abs_diff(seen) <= 5,
+                "{rotation} {x},{y}: {shown} {seen}"
+            );
+        }
+        assert!(close(luma(&steady, 32, 28), 16) && !close(luma(&steady, 32, 34), 16));
+    }
+}
+
+#[test]
+fn a_mask_measured_on_the_picture_moves_with_the_steadied_picture() {
+    let asset = AssetId::generate();
+    let ms = TimeCode::from_millis;
+    let range = TimeRange::new(ms(0), ms(1000)).unwrap();
+    let frames: Vec<_> = (0..30_u8)
+        .map(|frame| SeenFrame {
+            at: ms(i64::from(frame) * 33),
+            moved: Some(CameraMove {
+                x: if frame % 6 < 3 { 0.02 } else { -0.02 },
+                ..CameraMove::default()
+            }),
+        })
+        .collect();
+    let path = CameraPath::new(asset, range, (64, 64), &frames).unwrap();
+    let mut clip = Clip::new(
+        ClipId::generate(),
+        ms(0),
+        ms(990),
+        Content::Asset {
+            asset_id: asset,
+            source_start: ms(0),
+            speed: Speed::NORMAL,
+        },
+    );
+    clip.mask = Some(Mask {
+        shape: MaskShape::Ellipse,
+        x: Animated::Fixed(0.4),
+        y: Animated::Fixed(0.5),
+        width: Animated::Fixed(0.2),
+        height: Animated::Fixed(0.2),
+        feather: 0.0,
+        inverted: false,
+        follows: true,
+    });
+    let track = TrackId::generate();
+    let facts = AssetFacts {
+        duration: Some(ms(1000)),
+        has_video: true,
+        has_audio: false,
+    };
+    let catalog = AssetCatalog::from([(asset, facts)]);
+    let commands = [
+        EditCommand::AddTrack {
+            id: track,
+            kind: TrackKind::Video,
+            name: "V1".into(),
+            index: 0,
+        },
+        EditCommand::Stabilise {
+            clip: clip.id,
+            strength: Some(0.5),
+            path: Some(Arc::new(path)),
+        },
+    ];
+    let place = EditCommand::AddClips {
+        clips: vec![(track, clip)],
+        placement: Placement::Strict,
+    };
+    let [first, second] = commands;
+    let empty = Timeline::new(SequenceId::generate(), Canvas::VERTICAL).unwrap();
+    let timeline = domain::apply(&empty, &[first, place, second], &catalog).unwrap();
+    let mut furthest = 0.0_f32;
+    for at in 0..9 {
+        let layers = layers_at(&timeline, ms(500 + at * 33));
+        let (view, mask) = (layers[0].steady.unwrap(), layers[0].mask.unwrap());
+        let [x, y] = view.shown_at([0.4, 0.5], 1.0);
+        assert!((mask.x - x).abs() < 1e-5 && (mask.y - y).abs() < 1e-5);
+        assert!(mask.width > 0.2);
+        furthest = furthest.max((mask.x - 0.4).abs());
+    }
+    assert!(furthest > 0.01, "{furthest}");
 }

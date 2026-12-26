@@ -81,7 +81,7 @@ fn the_settings_of_a_clip_are_pasted_only_where_and_what_is_chosen() {
     let [MontageDto::PasteAttributes { clips, groups, .. }] = &sent(&person)[..] else {
         panic!("{:?}", sent(&person));
     };
-    assert_eq!((clips.len(), groups.len()), (1, 6));
+    assert_eq!((clips.len(), groups.len()), (1, 7));
 }
 
 #[test]

@@ -165,6 +165,7 @@ const fn group_name(group: AttributeGroup, language: Language) -> &'static str {
         AttributeGroup::Transition => language.pick("Transición", "Transition"),
         AttributeGroup::Effects => language.pick("Efectos", "Effects"),
         AttributeGroup::Design => language.pick("Diseño del texto", "Text design"),
+        AttributeGroup::Steady => language.pick("Estabilización", "Stabilisation"),
     }
 }
 

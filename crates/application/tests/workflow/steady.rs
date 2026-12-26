@@ -19,11 +19,11 @@ impl CameraMeter for ShakyCamera {
     ) -> Result<CameraPath, MediaError> {
         self.measures.fetch_add(1, Ordering::Relaxed);
         progress(0.5);
-        while self.waits {
-            if cancel.is_cancelled() {
-                return Err(MediaError::Cancelled);
+        if self.waits {
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(5));
             }
-            std::thread::sleep(Duration::from_millis(5));
+            return Err(MediaError::Cancelled);
         }
         let step = TimeCode::from_ticks(TICKS_PER_SECOND / 30);
         let far = if self.jumps { 0.2 } else { 0.01 };
