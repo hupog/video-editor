@@ -19,6 +19,26 @@ const BY_HAND: &[(&str, &str)] = &[
         "export.platform",
         "exporting writes files, so a person starts it",
     ),
+    (
+        "export.format",
+        "exporting writes files, so a person starts it",
+    ),
+    (
+        "export.quality",
+        "exporting writes files, so a person starts it",
+    ),
+    (
+        "export.range",
+        "exporting writes files, so a person starts it",
+    ),
+    (
+        "export.edit",
+        "exporting writes files, so a person starts it",
+    ),
+    (
+        "timeline.import-edit",
+        "a person chooses the file and its folders",
+    ),
     ("export.rating", "the opinion belongs to the person"),
     ("export.post", "it has its own request to the AI"),
     ("title.caption-list", "set_captions changes the texts"),
@@ -169,6 +189,7 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "title.counter",
             "title.progress-bar",
             "timeline.format",
+            "timeline.canvas",
             "track.add-video",
             "track.add-audio",
         ],
@@ -340,6 +361,22 @@ fn tracks_markers_and_format_change_for_the_whole_video() {
     assert_eq!(draft.timeline.markers(), []);
     call(&mut draft, "arrange", &json!({"action": "format_square"}));
     assert_eq!(draft.timeline.canvas().height, 1080);
+    let wide = json!({"action": "set_canvas", "text": "1920x804@23.976"});
+    call(&mut draft, "arrange", &wide);
+    let canvas = *draft.timeline.canvas();
+    assert_eq!((canvas.width, canvas.height), (1920, 804));
+    assert_eq!(canvas.frame_rate.num(), 24_000);
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "set_canvas", "text": "@25"}),
+    );
+    let canvas = *draft.timeline.canvas();
+    assert_eq!((canvas.width, canvas.frame_rate.num()), (1920, 25));
+    for wrong in ["1921x804", "0x0", "wide", "1920x804@7"] {
+        let input = json!({"action": "set_canvas", "text": wrong});
+        assert!(draft.call("arrange", &input).is_err(), "{wrong}");
+    }
     let sound = draft.timeline.tracks().iter();
     let number = 1 + sound
         .take_while(|track| track.kind != TrackKind::Audio)

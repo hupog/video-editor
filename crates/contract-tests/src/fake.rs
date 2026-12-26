@@ -250,6 +250,18 @@ impl TimelineService for FakeServices {
         }
         let mut tracks = state.timeline.tracks.clone();
         for command in commands {
+            if let TimelineCommandDto::SetCanvas {
+                width,
+                height,
+                frame_rate,
+            } = command
+            {
+                let timeline = &mut state.timeline;
+                (timeline.width, timeline.height) = (width, height);
+                let frame = frame_rate.map(contracts::FrameRateDto::frame_ticks);
+                timeline.frame_ticks = frame.unwrap_or(timeline.frame_ticks);
+                continue;
+            }
             edit(&mut tracks, command)?;
         }
         let before = std::mem::replace(&mut state.timeline.tracks, tracks);

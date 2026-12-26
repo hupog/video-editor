@@ -2,9 +2,9 @@
 
 use bootstrap::{Config, Core, start};
 use contracts::{
-    ClipDto, ClipKind, Curve, ExportDto, ExportService, JobId, JobOutcome, JobService, JobState,
-    KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode, ProjectService,
-    TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+    ClipDto, ClipKind, Curve, ExportDto, ExportService, ExportSettingsDto, JobId, JobOutcome,
+    JobService, JobState, KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode,
+    ProjectService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::SettingsFacts;
 use std::path::Path;
@@ -79,6 +79,7 @@ async fn moving_painting(core: &Core, output: &Path) {
         formats: Vec::new(),
         social_loudness: false,
         platform: None,
+        settings: ExportSettingsDto::default(),
         subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();

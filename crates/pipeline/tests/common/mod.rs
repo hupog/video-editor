@@ -101,5 +101,6 @@ pub(crate) fn request(source: &Path, output: PathBuf, cuts: &[(i64, i64)]) -> Ex
         output,
         loudness: None,
         encoding: Encoding::default(),
+        range: None,
     }
 }
