@@ -281,7 +281,7 @@ Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de lo
 
 **Huecos y marcas**
 - **Cerrar huecos:** clic derecho en una pista vacía, de esa pista o de todo el montaje. Si al cerrar uno se chocaría con otro clip, ese hueco se queda.
-- **Marcas:** `I` y `O` señalan un tramo del montaje. Al exportar, ese tramo queda elegido si la opción está a la vista; **Todo** vuelve al vídeo entero. `;` lo **levanta** (deja el hueco) y `'` lo **extrae** (cierra el hueco). Las pistas bloqueadas no cambian.
+- **Marcas:** `I` y `O` señalan un tramo del montaje. Al exportar, ese tramo queda elegido si la opción está a la vista; **Todo el montaje** vuelve al vídeo entero. `;` lo **levanta** (deja el hueco) y `'` lo **extrae** (cierra el hueco). Las pistas bloqueadas no cambian.
 - **Tres puntos:** pon marcas en el origen y en el montaje, y pulsa `,` o `.`. Con tres se calcula la cuarta; con las cuatro, manda el tramo del montaje.
 - **Sustituir un clip:** abre el medio en **Origen** y elige **Sustituir por lo abierto en Origen**. Conserva sitio, duración y ajustes, y rehace los subtítulos si es la pista principal.
 - **Buscar en el origen:** `F` abre el medio en el mismo fotograma. Desde el origen, `F` te lleva a donde se usa en el montaje.
