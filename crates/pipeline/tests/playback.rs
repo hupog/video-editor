@@ -172,7 +172,7 @@ fn a_light_copy_of_a_4k_video_is_quick_to_make_and_plays_without_losing_frames()
     let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
     copying.timeline = Arc::new(apply(&copying.timeline, &[resize], &catalog).unwrap());
     let started = Instant::now();
-    GpuExporter
+    GpuExporter::default()
         .export(&copying, &CancelFlag::default(), &|_| {})
         .unwrap();
     println!("ten seconds copied in {:?}", started.elapsed());

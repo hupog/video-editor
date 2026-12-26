@@ -1,6 +1,6 @@
 use super::{Core, Shared, blocking, catalog, fingerprint};
 use crate::brand_store::BrandStore;
-use crate::branding::{self, Branding, Media, Owned};
+use crate::branding::{self, Branding, Media};
 use crate::drafting::Drafting;
 use crate::mapping::{self, brand as brand_mapping, invalid};
 use async_trait::async_trait;
@@ -36,10 +36,6 @@ impl Shared {
             .settings
             .save_brand(kit)
             .map_err(mapping::storage("settings"))
-    }
-
-    pub(super) fn owned(&self, assets: &[Asset]) -> Owned {
-        Owned::among(assets, &self.ports.brand_folder)
     }
 
     pub(super) fn is_of_brand(&self, asset: &Asset) -> bool {
@@ -83,14 +79,12 @@ impl Shared {
         let branding = Branding {
             kit: &kit,
             media: &media,
-            owned: &self.owned(&assets),
         };
         branding.applied(timeline, texts, &catalog(&assets))
     }
 
-    fn unbranded(&self, id: ProjectId, timeline: &Timeline) -> Result<Vec<EditCommand>> {
-        let owned = self.owned(&self.assets(id)?);
-        Ok(branding::removed(timeline, &owned, &self.brand()?))
+    fn unbranded(&self, timeline: &Timeline) -> Result<Vec<EditCommand>> {
+        Ok(branding::removed(timeline, &self.brand()?))
     }
 
     pub(super) fn set_branded(&self, id: ProjectId, branded: bool) -> Result<Arc<TimelineDto>> {
@@ -103,7 +97,7 @@ impl Shared {
         let commands = if branded {
             self.branded(id, &timeline, true)?
         } else {
-            self.unbranded(id, &timeline)?
+            self.unbranded(&timeline)?
         };
         self.edit(id, revision, &commands, Origin::User)
     }
@@ -137,7 +131,7 @@ impl Shared {
             if branded {
                 self.branded(id, &draft, false)
             } else {
-                self.unbranded(id, &draft)
+                self.unbranded(&draft)
             }
         };
         work().unwrap_or_else(|error| {
@@ -176,7 +170,7 @@ impl Shared {
         let (Ok(kit), Ok(after)) = (self.brand(), domain::apply(before, commands, catalog)) else {
             return all;
         };
-        let extra = branding::completed(before, &after, &self.owned(assets), &kit);
+        let extra = branding::completed(before, &after, assets, &kit);
         if !extra.is_empty() && domain::apply(&after, &extra, catalog).is_ok() {
             all.extend(extra);
         }
@@ -194,18 +188,17 @@ impl Shared {
         })
     }
 
-    pub(super) fn start_after_intro(&self, id: ProjectId, timeline: &Timeline) -> Result<()> {
+    pub(super) fn start_after_intro(&self, timeline: &Timeline) {
         if let Some(player) = &self.ports.player
-            && let Some(at) = self.owned(&self.assets(id)?).first_free_moment(timeline)
+            && let Some(at) = branding::first_free_moment(timeline)
         {
             player.seek(at);
         }
-        Ok(())
     }
 
     pub(super) fn without_brand(&self, id: ProjectId, timeline: &Timeline) -> Result<Timeline> {
         let assets = self.assets(id)?;
-        let commands = branding::cleared(timeline, &self.owned(&assets));
+        let commands = branding::cleared(timeline);
         let plain = domain::apply(timeline, &commands, &catalog(&assets));
         Ok(plain.unwrap_or_else(|_| timeline.clone()))
     }

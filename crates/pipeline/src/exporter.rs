@@ -4,6 +4,7 @@ use audio::{frames, normalize};
 use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use render::{Nv12Frame, headless_gpu};
+use std::path::PathBuf;
 use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -26,8 +27,16 @@ fn turn(cancel: &CancelFlag) -> Result<MutexGuard<'static, ()>, MediaError> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct GpuExporter;
+#[derive(Clone, Debug, Default)]
+pub struct GpuExporter {
+    fonts: PathBuf,
+}
+
+impl GpuExporter {
+    pub const fn new(fonts: PathBuf) -> Self {
+        Self { fonts }
+    }
+}
 
 impl VideoExporter for GpuExporter {
     fn export(
@@ -56,7 +65,7 @@ impl VideoExporter for GpuExporter {
             },
         )?;
         let gpu = headless_gpu().map_err(graphics)?;
-        let mut painter = Painter::new(gpu, (canvas.width, canvas.height));
+        let mut painter = Painter::new(gpu, (canvas.width, canvas.height), &self.fonts);
         std::thread::scope(|scope| {
             let (sender, receiver) = sync_channel::<Nv12Frame>(QUEUED_FRAMES);
             let encoding = scope.spawn(move || {
@@ -149,12 +158,12 @@ mod tests {
             folder.path().join("out.mp4"),
             &[(2000, 3500), (0, 1200)],
         );
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let canvas = *request.timeline.canvas();
         let size = (canvas.width, canvas.height);
-        let mut painter = Painter::new(headless_gpu().unwrap(), size);
+        let mut painter = Painter::new(headless_gpu().unwrap(), size, folder.path());
         let mut exported = VideoReader::open(&request.output).unwrap();
         for index in 0..canvas.frame_rate.nearest_frame(ms(2700)) {
             let time = canvas.frame_rate.time_of_frame(index);

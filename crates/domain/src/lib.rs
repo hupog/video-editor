@@ -17,7 +17,7 @@ mod web;
 
 pub use animated::{Animated, Easing, Keyframe};
 pub use brand::{
-    BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandTemplate, Corner,
+    BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandPart, BrandTemplate, Corner,
 };
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};

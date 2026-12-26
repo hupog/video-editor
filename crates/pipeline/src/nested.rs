@@ -7,7 +7,7 @@ use domain::{
     TransitionKind, Word, apply,
 };
 use render::headless_gpu;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const SIZE: (u32, u32) = (1080, 1920);
@@ -142,7 +142,7 @@ impl Montage {
 
     fn assert_same(&self, changed: &Timeline, tolerance: u8) {
         let gpu = headless_gpu().unwrap();
-        let mut painters = [(); 2].map(|()| Painter::new(gpu.clone(), SIZE));
+        let mut painters = [(); 2].map(|()| Painter::new(gpu.clone(), SIZE, Path::new("")));
         let rate = self.timeline.canvas().frame_rate;
         let last = rate.nearest_frame(self.timeline.duration());
         for index in (0..last).step_by(5) {
@@ -244,7 +244,7 @@ fn a_dissolve_between_two_halves_shows_two_moments_of_the_same_sequence() {
         },
     ];
     let faded = edited(&montage.request, &halves, &commands);
-    let mut painter = Painter::new(headless_gpu().unwrap(), SIZE);
+    let mut painter = Painter::new(headless_gpu().unwrap(), SIZE, Path::new(""));
     for millis in [1500, 1600, 1700, 1950] {
         painter
             .render(&faded, &montage.request.assets, ms(millis))

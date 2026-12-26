@@ -68,7 +68,7 @@ fn picture_and_sound_stay_together_across_cuts() {
     let source = flashing_source(folder.path(), 12);
     let output = folder.path().join("out.mp4");
     let cuts = [(8500, 10_500), (1500, 3500), (5700, 7700)];
-    GpuExporter
+    GpuExporter::default()
         .export(
             &request(&source, output.clone(), &cuts),
             &CancelFlag::default(),
@@ -95,7 +95,7 @@ fn square_and_horizontal_videos_are_exported_in_their_size() {
         let assets = request.assets.values();
         let catalog: AssetCatalog = assets.map(|asset| (asset.id, asset.facts())).collect();
         request.timeline = Arc::new(apply(&request.timeline, &change, &catalog).unwrap());
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let info = Probe.probe(&output).unwrap();
@@ -109,7 +109,7 @@ fn a_transparent_image_lets_the_background_through() {
     let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/half-transparent.png");
     let output = folder.path().join("logo.mp4");
     let request = request(&logo, output.clone(), &[(0, 500)]);
-    GpuExporter
+    GpuExporter::default()
         .export(&request, &CancelFlag::default(), &|_| {})
         .unwrap();
     let mut reader = VideoReader::open(&output).unwrap();
@@ -127,7 +127,7 @@ fn cancelling_is_quick_and_leaves_no_files() {
     let request = request(&source, output, &[(0, 60_000)]);
     let cancel = CancelFlag::default();
     let stopped = std::thread::scope(|scope| {
-        let export = scope.spawn(|| GpuExporter.export(&request, &cancel, &|_| {}));
+        let export = scope.spawn(|| GpuExporter::default().export(&request, &cancel, &|_| {}));
         std::thread::sleep(Duration::from_millis(1500));
         let asked = Instant::now();
         assert!(
@@ -151,7 +151,7 @@ fn phone_footage_is_exported() {
     for name in ["rotated.mp4", "hdr_hlg.mp4", "vfr.mp4"] {
         let output = results.join(name);
         let request = request(&media.join(name), output.clone(), &[(500, 3500)]);
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let length = Probe.probe(&output).unwrap().duration.unwrap();

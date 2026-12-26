@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 const MAGIC: &[u8; 8] = b"VEBRAND1";
 const PACKAGE_VERSION: u32 = 1;
@@ -18,6 +19,8 @@ const LARGEST_SIDE: u32 = 8192;
 const LARGEST_LOGO: u64 = 40_000_000;
 const LONGEST_CLIP: TimeCode = TimeCode::from_millis(120_000);
 const LONGEST_NAME: usize = 60;
+
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 const NOT_A_PACKAGE: &str = "this is not a brand package";
 const DAMAGED: &str = "the brand package is damaged";
@@ -45,6 +48,7 @@ pub(crate) struct BrandStore<'a> {
 }
 
 struct Arrivals {
+    _turn: MutexGuard<'static, ()>,
     folder: PathBuf,
     placed: Vec<PathBuf>,
     accepted: bool,
@@ -52,10 +56,12 @@ struct Arrivals {
 
 impl Arrivals {
     fn new(brand: &Path) -> Result<Self> {
+        let turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
         let folder = brand.join(ARRIVALS);
         discard(&folder);
         std::fs::create_dir_all(&folder).map_err(|error| internal(&error))?;
         Ok(Self {
+            _turn: turn,
             folder,
             placed: Vec::new(),
             accepted: false,

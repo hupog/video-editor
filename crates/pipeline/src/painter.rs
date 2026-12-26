@@ -41,12 +41,12 @@ pub(crate) struct Painter {
 }
 
 impl Painter {
-    pub(crate) fn new(gpu: GpuHandle, size: (u32, u32)) -> Self {
+    pub(crate) fn new(gpu: GpuHandle, size: (u32, u32), fonts: &Path) -> Self {
         let (ready, prepared) = channel();
         Self {
             size,
             compositor: Compositor::new(gpu, size),
-            text: TextEngine::default(),
+            text: TextEngine::new(fonts.to_owned()),
             cubes: HashMap::new(),
             readers: HashMap::new(),
             warming: HashSet::new(),

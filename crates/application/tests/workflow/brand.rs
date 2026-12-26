@@ -284,6 +284,36 @@ async fn a_missing_font_is_reported() {
     assert_eq!(shown.missing_font.as_deref(), Some("Prueba Bold"));
 }
 
+#[tokio::test]
+async fn a_clip_placed_by_hand_stays_when_its_file_is_also_in_the_kit() {
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(Script::new(true, vec![])).await;
+    let path = write(&folder, "entrada.mp4", b"intro");
+    let job = core.import(project, vec![path]).await.unwrap();
+    let JobState::Succeeded {
+        outcome: JobOutcome::AssetsImported { assets },
+    } = finish(&core, job).await
+    else {
+        panic!("the import must succeed");
+    };
+    let place = vec![insert(assets[0], 0, 5)];
+    let mine = core.apply(project, 0, place).await.unwrap();
+    let kit = complete(&core, &folder).await;
+    core.save_brand_kit(kit).await.unwrap();
+    let all = core.assets(project).await.unwrap();
+    let on = core.set_branded(project, true).await.unwrap();
+    assert_eq!(
+        spans(&brand_clips(&on, &core.assets(project).await.unwrap())),
+        [(0, 60), (60, 65), (65, 125), (60, 65)]
+    );
+    let off = core.set_branded(project, false).await.unwrap();
+    assert_eq!(off.tracks, mine.tracks);
+    assert_eq!(all.len(), 2);
+}
+
 fn stored(folder: &TempDir) -> usize {
     let brand = folder.path().join("brand");
     std::fs::read_dir(brand).map_or(0, Iterator::count)

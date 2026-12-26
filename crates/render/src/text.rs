@@ -1,11 +1,16 @@
+use crate::fonts::{KitFonts, family_of, register};
+use cosmic_text::fontdb::{Database, FaceInfo};
 use cosmic_text::{
     Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight,
 };
 use domain::{StyleId, TextStyle, TimeCode, Title, Word};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 const MAX_ROWS: usize = 8192;
 const FONT: &[u8] = include_bytes!("../fonts/Poppins-Bold.ttf");
+const USUAL_FAMILY: &str = "Poppins";
 const SINGLE_WORD_RAISE: f32 = 0.04;
 const CACHED: usize = 64;
 
@@ -42,6 +47,7 @@ struct Request {
     look: Look,
     canvas: (u32, u32),
     style: TextStyle,
+    family: Option<String>,
 }
 
 const fn color([red, green, blue]: [u8; 3]) -> Color {
@@ -52,33 +58,73 @@ pub struct TextEngine {
     fonts: FontSystem,
     glyphs: SwashCache,
     images: Vec<(Request, Arc<TextImage>)>,
+    kit: KitFonts,
 }
 
 impl Default for TextEngine {
     fn default() -> Self {
-        let mut fonts = FontSystem::new();
-        fonts.db_mut().load_font_data(FONT.to_vec());
-        Self {
-            fonts,
-            glyphs: SwashCache::new(),
-            images: Vec::new(),
-        }
+        Self::new(PathBuf::default())
     }
 }
 
+const SAMPLE: &str = "Ñandú 123";
+
+pub(crate) fn can_draw(face: FaceInfo) -> bool {
+    let drawing = || {
+        let mut found = Database::new();
+        found.load_font_data(FONT.to_vec());
+        let mut engine = TextEngine {
+            fonts: FontSystem::new_with_locale_and_db("en-US".into(), found),
+            ..TextEngine::default()
+        };
+        let id = register(&mut engine.fonts, SAMPLE, face);
+        if engine.fonts.get_font(id, Weight::BOLD).is_none() {
+            return false;
+        }
+        let request = Request {
+            words: vec![SAMPLE.into()],
+            highlighted: None,
+            look: Look::Title,
+            canvas: (320, 320),
+            style: TextStyle::default(),
+            family: None,
+        };
+        let image = engine.rasterize(&request, &family_of(SAMPLE));
+        image.pixels.iter().any(|value| *value > 0)
+    };
+    catch_unwind(AssertUnwindSafe(drawing)).unwrap_or(false)
+}
+
+fn usual_fonts() -> FontSystem {
+    let mut fonts = FontSystem::new();
+    fonts.db_mut().load_font_data(FONT.to_vec());
+    fonts
+}
+
 impl TextEngine {
+    pub fn new(fonts: PathBuf) -> Self {
+        Self {
+            fonts: usual_fonts(),
+            glyphs: SwashCache::new(),
+            images: Vec::new(),
+            kit: KitFonts::new(fonts),
+        }
+    }
+
     pub fn title(
         &mut self,
         title: &Title,
         style: &TextStyle,
         canvas: (u32, u32),
     ) -> Arc<TextImage> {
+        let family = self.family(style);
         self.image(Request {
             words: vec![title.text.clone()],
             highlighted: None,
             look: Look::Title,
             canvas,
-            style: *style,
+            style: style.clone(),
+            family,
         })
     }
 
@@ -106,13 +152,20 @@ impl TextEngine {
             ),
             _ => (all(), None, Look::Block),
         };
+        let family = self.family(design);
         self.image(Request {
             words,
             highlighted,
             look,
             canvas,
-            style: *design,
+            style: design.clone(),
+            family,
         })
+    }
+
+    fn family(&mut self, style: &TextStyle) -> Option<String> {
+        let font = style.font.as_ref()?;
+        self.kit.family(&mut self.fonts, &font.file)
     }
 
     fn image(&mut self, request: Request) -> Arc<TextImage> {
@@ -123,9 +176,23 @@ impl TextEngine {
         if self.images.len() >= CACHED {
             self.images.clear();
         }
-        let image = Arc::new(self.rasterize(&request));
+        let image = Arc::new(self.drawn(&request));
         self.images.push((request, Arc::clone(&image)));
         image
+    }
+
+    fn drawn(&mut self, request: &Request) -> TextImage {
+        if let (Some(family), Some(font)) = (&request.family, &request.style.font) {
+            let drawing = AssertUnwindSafe(|| self.rasterize(request, family));
+            if let Ok(image) = catch_unwind(drawing) {
+                return image;
+            }
+            tracing::warn!(font = font.name, "a damaged font was replaced");
+            self.fonts = usual_fonts();
+            self.glyphs = SwashCache::new();
+            self.kit.refuse(&font.file);
+        }
+        self.rasterize(request, USUAL_FAMILY)
     }
 
     #[expect(
@@ -135,7 +202,7 @@ impl TextEngine {
         clippy::cast_possible_wrap,
         reason = "canvas sizes are small positive integers"
     )]
-    fn rasterize(&mut self, request: &Request) -> TextImage {
+    fn rasterize(&mut self, request: &Request, family: &str) -> TextImage {
         let (size, position) = request.look.size_and_position(&request.style);
         let short_side = request.canvas.0.min(request.canvas.1) as f32;
         let size = short_side * size;
@@ -144,7 +211,7 @@ impl TextEngine {
         let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(size, size * 1.18));
         buffer.set_size(&mut self.fonts, Some(width), None);
         let base = Attrs::new()
-            .family(Family::Name("Poppins"))
+            .family(Family::Name(family))
             .weight(Weight::BOLD)
             .color(color(request.style.fill));
         let spans: Vec<(String, Attrs<'_>)> = request
@@ -243,6 +310,8 @@ fn outlined(fill: &[[u8; 4]], columns: usize, radius: usize) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fonts::KitFontReader;
+    use domain::FontReader;
 
     const CANVAS: (u32, u32) = (540, 960);
 
@@ -317,5 +386,83 @@ mod tests {
             CANVAS,
         );
         assert!(long.height > short.height && long.width <= CANVAS.0);
+    }
+
+    fn twice_as_large() -> Vec<u8> {
+        let mut font = FONT.to_vec();
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        let head = (0..tables)
+            .map(|index| 12 + index * 16)
+            .find(|entry| &font[*entry..entry + 4] == b"head")
+            .unwrap();
+        let place = font[head + 8..head + 12].try_into().unwrap();
+        let units = usize::try_from(u32::from_be_bytes(place)).unwrap() + 18;
+        font[units..units + 2].copy_from_slice(&500_u16.to_be_bytes());
+        font
+    }
+
+    fn written_with(file: &str) -> TextStyle {
+        TextStyle {
+            font: Some(domain::BrandFile {
+                name: "Mía".into(),
+                file: file.into(),
+            }),
+            ..TextStyle::default()
+        }
+    }
+
+    fn drawn(engine: &mut TextEngine, style: &TextStyle) -> Arc<TextImage> {
+        let title = Title {
+            text: "Hola".into(),
+            style: StyleId::new("title"),
+        };
+        engine.title(&title, style, CANVAS)
+    }
+
+    #[test]
+    fn a_font_of_the_kit_wins_over_one_with_the_same_name() {
+        let folder = tempfile::TempDir::new().unwrap();
+        std::fs::write(folder.path().join("mine.ttf"), twice_as_large()).unwrap();
+        let mut preview = TextEngine::new(folder.path().into());
+        let mut export = TextEngine::new(folder.path().into());
+        let usual = drawn(&mut preview, &TextStyle::default());
+        let own = drawn(&mut preview, &written_with("mine.ttf"));
+        assert!(count(&own, |pixel| pixel[3] > 0) > count(&usual, |pixel| pixel[3] > 0) * 2);
+        assert_eq!(own, drawn(&mut export, &written_with("mine.ttf")));
+        assert_eq!(usual, drawn(&mut preview, &TextStyle::default()));
+    }
+
+    #[test]
+    fn a_missing_or_damaged_font_uses_the_built_in_one_until_it_is_back() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let font = twice_as_large();
+        for step in 1..40 {
+            let mut broken = font.clone();
+            let from = 300 + step * 97;
+            for place in (from..broken.len()).step_by(step * 13) {
+                broken[place] ^= 0xFF;
+            }
+            std::fs::write(folder.path().join(format!("{step}.ttf")), &broken).unwrap();
+            let mut engine = TextEngine::new(folder.path().into());
+            assert!(drawn(&mut engine, &written_with(&format!("{step}.ttf"))).height > 0);
+            let _ = KitFontReader.font_name(&broken);
+        }
+        std::fs::write(folder.path().join("bad.ttf"), &font[..200]).unwrap();
+        let mut engine = TextEngine::new(folder.path().into());
+        let usual = drawn(&mut engine, &TextStyle::default());
+        assert_eq!(drawn(&mut engine, &written_with("bad.ttf")), usual);
+        assert_eq!(drawn(&mut engine, &written_with("late.ttf")), usual);
+        std::fs::write(folder.path().join("late.ttf"), &font).unwrap();
+        assert_ne!(drawn(&mut engine, &written_with("late.ttf")), usual);
+    }
+
+    #[test]
+    fn only_real_fonts_have_a_name() {
+        assert_eq!(
+            KitFontReader.font_name(FONT).as_deref(),
+            Some("Poppins Bold")
+        );
+        assert_eq!(KitFontReader.font_name(&FONT[..200]), None);
+        assert_eq!(KitFontReader.font_name(b"<svg/>"), None);
     }
 }

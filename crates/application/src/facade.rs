@@ -436,7 +436,8 @@ impl Shared {
                 .analysis(asset.id)
                 .map_err(mapping::storage("asset"))?;
             let facts = asset.facts();
-            if !facts.has_video || self.is_of_brand(asset) {
+            let is_only_brand = analysis.is_none() && self.is_of_brand(asset);
+            if !facts.has_video || is_only_brand {
                 continue;
             }
             sources.push((
@@ -1003,7 +1004,8 @@ impl PlaybackService for Core {
                 ..Shown::default()
             };
             self.shared.show(id, history)?;
-            self.shared.start_after_intro(id, history.timeline())
+            self.shared.start_after_intro(history.timeline());
+            Ok(())
         })
     }
 

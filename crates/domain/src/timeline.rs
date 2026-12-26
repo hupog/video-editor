@@ -1,5 +1,5 @@
 use crate::animated::Animated;
-use crate::brand::{BrandFile, BrandFileKind};
+use crate::brand::{BrandFile, BrandFileKind, BrandPart};
 use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
@@ -350,6 +350,8 @@ pub struct Clip {
     pub sound: Sound,
     #[serde(default)]
     pub transition_in: Option<Transition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<BrandPart>,
 }
 
 impl Clip {
@@ -367,6 +369,7 @@ impl Clip {
             mask: None,
             sound: Sound::default(),
             transition_in: None,
+            brand: None,
         }
     }
 
