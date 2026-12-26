@@ -1,5 +1,6 @@
 mod animated;
 mod brand;
+mod color;
 mod cube;
 mod edit;
 mod effects;
@@ -26,6 +27,10 @@ pub use animated::{Animated, Easing, Handles, Keyframe};
 pub use brand::{
     BrandColor, BrandError, BrandFile, BrandFileKind, BrandKit, BrandPart, BrandTemplate, Corner,
 };
+pub use color::{
+    CameraLog, ColorCurves, ColorLook, ColorMeasure, ColorStep, LookBase, MAX_COLOR_STEPS, Tone,
+    curve_value, hue_saturation_light, ready_looks,
+};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use effects::{
@@ -38,7 +43,8 @@ pub use fingerprint::{Analyses, CaptionUse, Fingerprint, audible, spoken};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{
-    AssetId, ClipId, EffectId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
+    AssetId, ClipId, ColorStepId, EffectId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId,
+    StyleId, TrackId,
 };
 pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,

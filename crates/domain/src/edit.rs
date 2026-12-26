@@ -1,3 +1,4 @@
+use crate::color::{CameraLog, ColorStep};
 use crate::effects::{BlendMode, Effect};
 use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::time::{Speed, TimeCode};
@@ -128,6 +129,14 @@ pub enum EditCommand {
     SetBlend {
         clip: ClipId,
         blend: BlendMode,
+    },
+    SetColorSteps {
+        clip: ClipId,
+        steps: Vec<ColorStep>,
+    },
+    SetCamera {
+        clip: ClipId,
+        camera: CameraLog,
     },
     SetTitle {
         clip: ClipId,
@@ -328,6 +337,10 @@ impl Timeline {
                 self.clip_mut(*clip)?.effects.clone_from(effects);
             }
             EditCommand::SetBlend { clip, blend } => self.clip_mut(*clip)?.blend = *blend,
+            EditCommand::SetColorSteps { clip, steps } => {
+                self.clip_mut(*clip)?.color_steps.clone_from(steps);
+            }
+            EditCommand::SetCamera { clip, camera } => self.clip_mut(*clip)?.camera = *camera,
             EditCommand::SetTitle { clip, title } => match &mut self.clip_mut(*clip)?.content {
                 Content::Title { title: current, .. } => *current = title.clone(),
                 _ => return Err(EditError::NotApplicable),
