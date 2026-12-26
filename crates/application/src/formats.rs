@@ -16,6 +16,26 @@ pub(crate) fn frame_rate(rate: FrameRateDto) -> FrameRate {
     FrameRate::new(num, den).unwrap_or(FrameRate::FPS_30)
 }
 
+pub(crate) fn asked_canvas(text: &str, current: Canvas) -> std::result::Result<Canvas, String> {
+    let wrong = || "text must be WIDTHxHEIGHT, @FPS or both, such as 1920x804@24".to_owned();
+    let (size, rate) = text.split_once('@').unwrap_or((text, ""));
+    let mut canvas = current;
+    if !size.trim().is_empty() {
+        let sides = size.split_once('x').ok_or_else(wrong)?;
+        let side = |side: &str| side.trim().parse().map_err(|_| wrong());
+        canvas = canvas.with_size(side(sides.0)?, side(sides.1)?);
+    }
+    if !rate.trim().is_empty() {
+        let known = FrameRateDto::ALL.map(FrameRateDto::name).join(", ");
+        let rate = FrameRateDto::named(rate).ok_or(format!("the frame rate is one of {known}"))?;
+        canvas.frame_rate = frame_rate(rate);
+    }
+    if canvas == current && text.trim().is_empty() {
+        return Err(wrong());
+    }
+    Ok(canvas)
+}
+
 pub(crate) const fn codec(file: FileFormatDto) -> Option<VideoCodec> {
     Some(match file {
         FileFormatDto::H264 => VideoCodec::H264,

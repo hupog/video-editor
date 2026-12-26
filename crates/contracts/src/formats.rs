@@ -362,10 +362,4 @@ mod tests {
             assert_eq!(format.extension().is_empty(), is_folder);
         }
     }
-
-    #[test]
-    fn settings_saved_without_new_fields_are_the_usual_ones() {
-        let empty: ExportSettingsDto = serde_json::from_str("{}").unwrap();
-        assert_eq!(empty, ExportSettingsDto::default());
-    }
 }

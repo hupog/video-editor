@@ -235,9 +235,8 @@ impl VideoReader {
                 .is_some_and(|format| matches!(format.nb_components(), 2 | 4));
         let depth = match source {
             Pixel::YUV420P | Pixel::YUVJ420P => Depth::Eight,
-            Pixel::YUV420P10LE => Depth::Ten,
-            _ if transfer == Transfer::Sdr => Depth::Eight,
-            _ => Depth::Ten,
+            _ if transfer != Transfer::Sdr || is_deep(source) => Depth::Ten,
+            _ => Depth::Eight,
         };
         let native = matches!(
             source,
@@ -260,6 +259,20 @@ impl VideoReader {
             transparent,
         })
     }
+}
+
+fn is_deep(format: Pixel) -> bool {
+    let Some(about) = format.descriptor() else {
+        return false;
+    };
+    let shared = i32::from(about.log2_chroma_w() + about.log2_chroma_h());
+    let eight_bits = match about.nb_components() {
+        1 => 8,
+        2 => 16,
+        3 => 8 + (16 >> shared),
+        _ => 16 + (16 >> shared),
+    };
+    about.bits_per_pixel() > eight_bits
 }
 
 fn convert(

@@ -1,5 +1,6 @@
 mod brand;
 mod examples;
+mod formats;
 mod messages;
 mod options;
 mod publishing;
@@ -11,13 +12,14 @@ pub use brand::BrandAction;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
-    BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto,
-    ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome, JobService, JobState,
-    LanguageDto, MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError,
-    SettingsService, SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
+    BriefDto, ClipKind, EditorialProfileDto, ExampleChoiceDto, ExampleService, ExchangeService,
+    ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome, JobService,
+    JobState, LanguageDto, MediaLibraryService, PostService, ProjectService, RhythmService,
+    ServiceError, SettingsService, SupportService, TICKS_PER_SECOND, TimelineCommandDto,
+    TimelineDto, TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
+pub use formats::{File, FormatAction};
 use futures_util::StreamExt;
 pub use options::OptionAction;
 pub use publishing::{Opinion, Platform, PostAction, PostLanguage};
@@ -45,6 +47,7 @@ pub trait Services:
     + SupportService
     + BrandService
     + PostService
+    + ExchangeService
 {
 }
 
@@ -65,6 +68,7 @@ impl<T> Services for T where
         + SupportService
         + BrandService
         + PostService
+        + ExchangeService
 {
 }
 
@@ -279,7 +283,7 @@ pub enum Command {
     Undo { project: Uuid },
     #[command(about = "Rehace el último cambio")]
     Redo { project: Uuid },
-    #[command(about = "Exporta a MP4")]
+    #[command(about = "Exporta el vídeo")]
     Export {
         project: Uuid,
         output: String,
@@ -293,6 +297,13 @@ pub enum Command {
             help = "Ajusta el vídeo a una plataforma; con --format se cambia solo el formato"
         )]
         platform: Option<Platform>,
+        #[command(flatten)]
+        file: formats::File,
+    },
+    #[command(about = "Formatos de archivo, lienzo e intercambio con otros editores")]
+    Formats {
+        #[command(subcommand)]
+        action: formats::FormatAction,
     },
     #[command(
         about = "Di si te gusta el último vídeo exportado de un proyecto, para que la IA aprenda"
@@ -427,13 +438,15 @@ pub async fn run<S: Services>(
             formats,
             keep_loudness,
             platform,
+            file,
         } => {
             let options = ExportDto {
                 platform: platform.map(Into::into),
                 ..export_options(output, &formats, !keep_loudness)
             };
-            export(services, project, options, out).await?;
+            formats::deliver(services, project, options, file, out).await?;
         }
+        Command::Formats { action } => formats::run(services, action, out).await?,
         Command::Profile {
             content,
             audience,
@@ -554,7 +567,12 @@ async fn export<S: Services>(
     }
     publishing::warn_about_length(services, project, options.platform, out).await?;
     let job = services.export(project, options).await?;
-    finish(services, job, "Exportación", out).await?;
+    let done = finish(services, job, "Exportación", out).await?;
+    if let JobOutcome::Exported { paths } = done {
+        for path in paths {
+            writeln!(out, "{path}")?;
+        }
+    }
     web::remind(services, project, out).await
 }
 
