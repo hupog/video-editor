@@ -20,7 +20,7 @@ use domain::{
     AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
     EXPORTS_TO_LEARN, EditError, EditorialProfile, Habit, History, KeyScreen, Marker, MaskShape,
     MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError, StyleId,
-    TextStyle, TimeCode, TimeRange, Track, TrackKind, VoiceScript,
+    TextStyle, TimeCode, TimeRange, Timeline, Track, TrackKind, VoiceScript,
 };
 use uuid::Uuid;
 
@@ -428,16 +428,25 @@ fn marker(marker: &Marker) -> MarkerDto {
 }
 
 pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
-    let timeline = history.timeline();
     TimelineDto {
         project_id: *project.as_uuid(),
         revision: history.revision().0,
+        can_undo: history.can_undo(),
+        can_redo: history.can_redo(),
+        ..montage_of(history.timeline())
+    }
+}
+
+pub(crate) fn montage_of(timeline: &Timeline) -> TimelineDto {
+    TimelineDto {
+        project_id: Uuid::nil(),
+        revision: 0,
         width: timeline.canvas().width,
         height: timeline.canvas().height,
         duration_ticks: timeline.duration().ticks(),
         tracks: timeline.tracks().iter().map(track).collect(),
-        can_undo: history.can_undo(),
-        can_redo: history.can_redo(),
+        can_undo: false,
+        can_redo: false,
         text_style: text_style(timeline.text_style()),
         frame_ticks: timeline.canvas().frame_rate.frame_duration().ticks(),
         markers: timeline.markers().iter().map(marker).collect(),

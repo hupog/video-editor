@@ -155,19 +155,6 @@ const fn tint_name(tint: TintDto, language: Language) -> &'static str {
     }
 }
 
-const fn group_name(group: AttributeGroup, language: Language) -> &'static str {
-    match group {
-        AttributeGroup::Picture => language.pick("Imagen", "Picture"),
-        AttributeGroup::Color => language.pick("Color", "Color"),
-        AttributeGroup::Mask => language.pick("Máscara", "Mask"),
-        AttributeGroup::Sound => language.pick("Sonido", "Sound"),
-        AttributeGroup::Speed => language.pick("Velocidad", "Speed"),
-        AttributeGroup::Transition => language.pick("Transición", "Transition"),
-        AttributeGroup::Effects => language.pick("Efectos", "Effects"),
-        AttributeGroup::Design => language.pick("Diseño del texto", "Text design"),
-    }
-}
-
 fn press<'a, M: Clone + 'a>(label: &'a str, message: Option<M>) -> Element<'a, M> {
     button(text(label).size(12))
         .padding([4, 8])
@@ -637,7 +624,7 @@ impl Montage {
                 .into_iter()
                 .fold(Column::new().spacing(6), |list, group| {
                     list.push(switch(
-                        group_name(group, language),
+                        group.name(language.into()),
                         self.groups.contains(&group),
                         Message::GroupToggled(group),
                     ))

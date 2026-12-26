@@ -1,4 +1,6 @@
 use super::{Drafting, NestClips};
+use crate::mapping;
+use contracts::LanguageDto;
 use domain::{Clip, Content, EditCommand, SequenceId, TrackId, TrackKind};
 
 impl Drafting {
@@ -78,9 +80,23 @@ impl Drafting {
 
     pub(super) fn unnest_clip(&mut self, name: &str) -> Result<String, String> {
         let clip = self.find(name)?.id;
+        let lost = mapping::montage_of(&self.timeline).lost_by_unnesting(*clip.as_uuid());
         self.edit(vec![EditCommand::Unnest { clip }])?;
         self.name_new_clips();
-        Ok(format!("{}\n{}", self.status(), self.describe_timeline()))
+        let lost = lost
+            .into_iter()
+            .map(|group| group.name(LanguageDto::English).to_lowercase());
+        let lost = lost.collect::<Vec<_>>().join(", ");
+        let warning = if lost.is_empty() {
+            lost
+        } else {
+            format!("; {name} had its own {lost}, now lost: set it again on its clips if needed")
+        };
+        Ok(format!(
+            "{}{warning}\n{}",
+            self.status(),
+            self.describe_timeline()
+        ))
     }
 
     pub(super) fn open_nested(&mut self, name: &str) -> Result<String, String> {

@@ -287,7 +287,7 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Niveles:** un anidado puede contener otros, hasta cuatro niveles, y nunca a sí mismo. En total, 10.000 clips dentro de anidados, y se dibujan a la vez como mucho 32 anidados con cambios propios.
 - **Duración:** no se puede estirar más allá de lo que contiene. Si dentro quitas material, ese trozo queda en negro y en silencio; si lo añades al final, alarga el clip de fuera para verlo.
 - **Sonido añadido después:** si al anidar no había sonido, el que añadas dentro no se oye fuera. Desanida y vuelve a anidar.
-- **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y la posición sí se respetan.
+- **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y el momento en que empieza sí se respetan. Antes de hacerlo, el editor dice qué ajustes se pierden y pide confirmación.
 - **Transiciones con el exterior:** una transición entre un clip de dentro y uno de fuera solo se conserva si el anidado se queda en la misma pista.
 - **Capas de ajuste y subtítulos de dentro:** al cambiar el color, la máscara, el tamaño o la opacidad del conjunto, dejan de actuar sobre las pistas de fuera: la capa de ajuste solo afecta a lo de dentro y los subtítulos quedan a la altura del clip.
 - **Música que baja con la voz:** con otra velocidad, o si es el propio conjunto el que baja, la música de dentro solo atiende a las voces de dentro.
@@ -295,7 +295,7 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Otras pistas:** si había un clip sin elegir entre las pistas elegidas, puede quedar por encima o por debajo del conjunto.
 - **Seguir la cara** y **Crear subtítulos** trabajan con los clips abiertos: para usarlos dentro, abre el clip anidado. La máscara de una capa de ajuste puesta encima de un anidado no se adapta al cambio de formato.
 
-El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
+El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` (con `--drop-changes` si el clip tiene ajustes propios) y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
 
 ## Edición profesional
 Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de los clips anidados. La IA dispone de todos los que cambian el montaje. Las opciones están en el clic derecho, en el inspector y en la barra si se dejan a la vista, y siempre en **Más opciones…** y en los atajos.

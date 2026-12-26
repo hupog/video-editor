@@ -519,6 +519,22 @@ fn clips_are_nested_opened_and_put_back_by_the_assistant() {
 }
 
 #[test]
+fn the_assistant_is_told_what_unnesting_drops() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000);
+    let nest = json!({"refs": ["c1"], "ref": "n1"});
+    draft.call("nest_clips", &nest).unwrap();
+    let faster = json!({"refs": ["n1"], "changes": [{"property": "speed", "value": [200]}]});
+    draft.call("adjust_clips", &faster).unwrap();
+    let told = draft.call("unnest_clip", &json!({"ref": "n1"})).unwrap();
+    assert!(told.contains("n1 had its own speed, now lost"), "{told}");
+    let nest = json!({"refs": ["c1"], "ref": "n2"});
+    draft.call("nest_clips", &nest).unwrap();
+    let told = draft.call("unnest_clip", &json!({"ref": "n2"})).unwrap();
+    assert!(!told.contains("lost"), "{told}");
+}
+
+#[test]
 fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
     let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
     add(&mut draft, "c1", 0, 3000);

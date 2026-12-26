@@ -1,5 +1,5 @@
 use super::*;
-use contracts::ColorDto;
+use contracts::{AttributeGroup, BlendDto, ColorDto, TransitionDto, TransitionStyle, VolumeDto};
 
 const SECOND: i64 = contracts::TICKS_PER_SECOND;
 
@@ -277,4 +277,87 @@ async fn cameras_are_synchronized_and_switched_inside_a_nested_clip() {
     setup.core.undo(setup.project).await.unwrap();
     let flat = edited(&setup, vec![TimelineCommandDto::Unnest { clip: holder }]).await;
     assert_eq!(seen(&flat), [(0, 1), (10, 2)]);
+}
+
+#[tokio::test]
+async fn unnesting_tells_which_own_settings_of_the_clip_are_lost() {
+    let (setup, before) = montage().await;
+    let nest = TimelineCommandDto::Nest {
+        clips: all(&before),
+    };
+    let plain = edited(&setup, vec![nest]).await;
+    let (holder, _) = nested(&plain);
+    assert_eq!(plain.lost_by_unnesting(holder), []);
+    let sound = clips(&plain, TrackType::Audio)[0].id;
+    let quiet = VolumeDto {
+        gain_db: -6.0,
+        ..VolumeDto::default()
+    };
+    let blend = TimelineCommandDto::SetBlend {
+        clip: holder,
+        blend: BlendDto::Screen,
+    };
+    let color = ColorDto {
+        exposure: 0.5,
+        ..ColorDto::default()
+    };
+    let own = vec![
+        blend,
+        TimelineCommandDto::SetColor {
+            clip: holder,
+            color,
+        },
+        TimelineCommandDto::SetVolume {
+            clip: sound,
+            volume: quiet,
+        },
+        TimelineCommandDto::SetSpeed {
+            clip: holder,
+            percent: 200.0,
+        },
+    ];
+    let changed = edited(&setup, own).await;
+    let lost = [
+        AttributeGroup::Color,
+        AttributeGroup::Sound,
+        AttributeGroup::Speed,
+        AttributeGroup::Effects,
+    ];
+    assert_eq!(changed.lost_by_unnesting(holder), lost);
+    let inner = clips(&before, TrackType::Video)[0].id;
+    assert_eq!(before.lost_by_unnesting(inner), []);
+    let unnest = TimelineCommandDto::Unnest { clip: holder };
+    let flat = edited(&setup, vec![unnest]).await;
+    let shown = clips(&flat, TrackType::Video);
+    assert!(shown.iter().all(|clip| clip.color == ColorDto::default()));
+}
+
+#[tokio::test]
+async fn a_transition_that_passes_to_the_first_clip_is_not_lost() {
+    let (setup, before) = montage().await;
+    let last = clips(&before, TrackType::Video).last().unwrap().id;
+    let nest = TimelineCommandDto::Nest { clips: vec![last] };
+    let (holder, _) = nested(&*edited(&setup, vec![nest]).await);
+    let transition = TimelineCommandDto::SetTransition {
+        clip: holder,
+        transition: Some(TransitionDto {
+            style: TransitionStyle::Dissolve,
+            duration_ticks: SECOND / 2,
+            curve: contracts::Curve::Linear,
+        }),
+    };
+    let changed = edited(&setup, vec![transition]).await;
+    let kept = changed.lost_by_unnesting(holder).is_empty();
+    let unnest = TimelineCommandDto::Unnest { clip: holder };
+    let flat = edited(&setup, vec![unnest]).await;
+    let start = clips(&changed, TrackType::Video)
+        .iter()
+        .find(|clip| clip.id == holder)
+        .unwrap()
+        .start_ticks;
+    let first = clips(&flat, TrackType::Video)
+        .into_iter()
+        .find(|clip| clip.start_ticks == start)
+        .unwrap();
+    assert!(kept && first.transition.is_some());
 }

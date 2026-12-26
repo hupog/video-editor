@@ -176,11 +176,21 @@ fn edit(tracks: &mut [TrackDto], command: TimelineCommandDto) -> Result<()> {
             }
             Ok(())
         }
+        TimelineCommandDto::Unnest { clip } => {
+            for track in tracks {
+                track.clips.retain(|own| own.id != clip);
+            }
+            Ok(())
+        }
         _ => Err(invalid("the fake only splits and removes clips")),
     }
 }
 
 impl FakeServices {
+    pub fn show(&self, timeline: TimelineDto) {
+        self.state().timeline = timeline;
+    }
+
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }

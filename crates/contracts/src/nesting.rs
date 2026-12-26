@@ -1,3 +1,5 @@
+mod lost;
+
 use crate::model::{ClipKind, MarkerDto, TimelineCommandDto, TimelineDto, TrackDto};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
