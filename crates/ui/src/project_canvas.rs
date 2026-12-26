@@ -136,7 +136,7 @@ impl ProjectCanvas {
         container(column(rows).spacing(8))
             .id(focus::DIALOG)
             .padding([6, 10])
-            .style(style::notice)
+            .style(style::panel)
             .into()
     }
 }

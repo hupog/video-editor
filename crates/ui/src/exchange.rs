@@ -221,7 +221,7 @@ impl Exchange {
             container(column![top, seen, done].spacing(8))
                 .id(focus::DIALOG)
                 .padding([6, 10])
-                .style(style::notice)
+                .style(style::panel)
                 .into(),
         )
     }
