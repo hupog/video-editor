@@ -1078,8 +1078,8 @@ mod tests {
 
     fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
         let size = iced::Size::new(420.0, 2400.0);
-        let montage = Montage::default();
-        let view = inspected.view(Language::Spanish, playhead, None, &montage);
+        let montage: &Montage = Box::leak(Box::default());
+        let view = inspected.view(Language::Spanish, playhead, None, montage);
         Simulator::with_size(iced::Settings::default(), size, view)
     }
 

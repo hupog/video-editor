@@ -66,6 +66,12 @@ struct Written {
     note: String,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Repaint {
+    Keep,
+    With(Option<TintDto>),
+}
+
 #[derive(Default)]
 pub(crate) struct Montage {
     pub(crate) start: Option<i64>,
@@ -303,7 +309,7 @@ impl Montage {
     pub(crate) fn marker_edit(
         &self,
         timeline: &TimelineDto,
-        tint: Option<Option<TintDto>>,
+        repaint: Repaint,
     ) -> Option<MontageDto> {
         let written = self.written.as_ref()?;
         let marker = timeline
@@ -315,7 +321,10 @@ impl Montage {
             at_ticks: marker.at_ticks,
             label: written.label.clone(),
             note: written.note.clone(),
-            tint: tint.unwrap_or(marker.tint),
+            tint: match repaint {
+                Repaint::Keep => marker.tint,
+                Repaint::With(tint) => tint,
+            },
         })
     }
 

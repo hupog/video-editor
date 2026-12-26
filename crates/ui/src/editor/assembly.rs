@@ -1,5 +1,5 @@
-use super::{Change, Editor, Message, Source, Viewer};
-use crate::montage::{self, Panel, failure};
+use super::{Change, Editor, Message, Source};
+use crate::montage::{self, Panel, Repaint, failure};
 use crate::source::Mark;
 use crate::texts::Language;
 use contracts::{ClipKind, LimitDto, MomentDto, MontageDto, PlaceMode, TimelineCommandDto};
@@ -30,8 +30,8 @@ impl Editor {
             montage::Message::OpenVersion(id) => return self.change(Change::OpenVersion(id)),
             montage::Message::ForgetVersion(id) => return self.forget_version(id),
             montage::Message::MarkerChosen(id) => self.choose_marker(id),
-            montage::Message::MarkerTinted(tint) => return self.accept_marker(Some(tint)),
-            montage::Message::MarkerAccepted => return self.accept_marker(None),
+            montage::Message::MarkerTinted(tint) => return self.accept_marker(Repaint::With(tint)),
+            montage::Message::MarkerAccepted => return self.accept_marker(Repaint::Keep),
             montage::Message::TextAccepted => {
                 let edit = self.montage.accept_text();
                 return self.montage_edit(edit);
@@ -132,11 +132,11 @@ impl Editor {
         }
     }
 
-    fn accept_marker(&mut self, tint: Option<Option<contracts::TintDto>>) -> Task<Message> {
+    fn accept_marker(&mut self, repaint: Repaint) -> Task<Message> {
         let edit = self
             .timeline
             .as_ref()
-            .and_then(|timeline| self.montage.marker_edit(timeline, tint));
+            .and_then(|timeline| self.montage.marker_edit(timeline, repaint));
         self.montage_edit(edit)
     }
 
@@ -214,7 +214,7 @@ impl Editor {
         };
         self.watch_source(false, language);
         self.seek_program(moment.at_ticks);
-        self.selection = self.with_groups(HashSet::from([moment.id]));
+        self.selection = self.with_groups(&HashSet::from([moment.id]));
         self.inspect();
         self.cache.clear();
     }
@@ -260,7 +260,7 @@ impl Editor {
         }])
     }
 
-    pub(super) fn with_groups(&self, chosen: HashSet<Uuid>) -> HashSet<Uuid> {
+    pub(super) fn with_groups(&self, chosen: &HashSet<Uuid>) -> HashSet<Uuid> {
         let groups: HashSet<_> = self
             .clips()
             .filter(|(_, clip)| chosen.contains(&clip.id))
@@ -300,9 +300,5 @@ impl Editor {
             at_ticks,
             duration_ticks: montage::FREEZE_TICKS,
         }))
-    }
-
-    pub(super) const fn program_is_shown(&self) -> bool {
-        matches!(self.viewer, Viewer::Program)
     }
 }

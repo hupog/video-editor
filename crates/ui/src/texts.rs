@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 45] = [
+const REASONS: [(&str, &str, &str); 55] = [
     (
         "example must be a video",
         "El ejemplo tiene que ser un vídeo.",

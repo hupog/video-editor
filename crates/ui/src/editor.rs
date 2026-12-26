@@ -657,7 +657,7 @@ impl Editor {
         if let Spot::Clip { clip, .. } = spot
             && !self.selection.contains(&clip)
         {
-            self.selection = self.with_groups(HashSet::from([clip]));
+            self.selection = self.with_groups(&HashSet::from([clip]));
             self.inspect();
             self.cache.clear();
         }
@@ -688,7 +688,7 @@ impl Editor {
         let Some((top, track, clip)) = found else {
             return Task::none();
         };
-        self.selection = self.with_groups(HashSet::from([clip.id]));
+        self.selection = self.with_groups(&HashSet::from([clip.id]));
         let visible = self.visible_seconds();
         let start = seconds(clip.start_ticks);
         if start < self.scroll || start > self.scroll + visible * 0.9 {
@@ -1571,7 +1571,7 @@ impl Editor {
                 self.seek_program(at);
             }
             Gesture::Choose(clips) => {
-                self.selection = self.with_groups(clips.into_iter().collect());
+                self.selection = self.with_groups(&clips.into_iter().collect());
                 self.inspect();
                 self.cache.clear();
             }
@@ -2296,11 +2296,7 @@ impl Editor {
             ),
             self.montage.bar(language).map(Message::Montage),
             Space::new().width(Fill),
-            slider(0.0..=7.0, (self.zoom.max(1.0)).ln(), |value: f32| {
-                Message::ZoomChosen(value.exp())
-            })
-            .step(0.05_f32)
-            .width(160),
+            zoom_slider(self.zoom),
         ]
         .spacing(6)
         .align_y(Center);
@@ -2346,6 +2342,15 @@ impl Editor {
         .style(style::panel)
         .into()
     }
+}
+
+fn zoom_slider<'a>(zoom: f32) -> Element<'a, Message> {
+    slider(0.0..=7.0, zoom.max(1.0).ln(), |value: f32| {
+        Message::ZoomChosen(value.exp())
+    })
+    .step(0.05_f32)
+    .width(160)
+    .into()
 }
 
 fn crosses(clip: &ClipDto, at: i64) -> bool {
