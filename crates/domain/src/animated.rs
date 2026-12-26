@@ -24,13 +24,13 @@ pub struct Handles {
 }
 
 impl Handles {
-    const EASE_IN: Self = Self {
+    pub(crate) const EASE_IN: Self = Self {
         x1: 42,
         y1: 0,
         x2: 100,
         y2: 100,
     };
-    const EASE_OUT: Self = Self {
+    pub(crate) const EASE_OUT: Self = Self {
         x1: 0,
         y1: 0,
         x2: 58,
@@ -64,6 +64,45 @@ impl Handles {
             }
         }
         along(self.y1, self.y2, f32::midpoint(low, high))
+    }
+
+    pub(crate) fn area(self, progress: f64) -> f64 {
+        let point = |first: i16, second: i16, step: f64| {
+            let (first, second) = (f64::from(first) / 100.0, f64::from(second) / 100.0);
+            let rest = 1.0 - step;
+            let speed = 3.0 * rest * rest * first
+                + 6.0 * rest * step * (second - first)
+                + 3.0 * step * step * (1.0 - second);
+            let place = 3.0 * rest * step * (rest * first + step * second) + step.powi(3);
+            (place, speed)
+        };
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        for _ in 0..40 {
+            let middle = f64::midpoint(low, high);
+            if point(self.x1, self.x2, middle).0 < progress {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        let half = f64::midpoint(low, high) / 2.0;
+        let sides = 0.6_f64.sqrt();
+        [(-sides, 5.0), (0.0, 8.0), (sides, 5.0)]
+            .map(|(place, weight)| {
+                let step = half * (1.0 + place);
+                let (height, _) = point(self.y1, self.y2, step);
+                let (_, speed) = point(self.x1, self.x2, step);
+                weight / 9.0 * height * speed * half
+            })
+            .iter()
+            .sum()
+    }
+
+    pub(crate) fn stays_between_the_values(self) -> bool {
+        self.is_valid()
+            && [self.y1, self.y2]
+                .iter()
+                .all(|height| (0..=100).contains(height))
     }
 }
 
@@ -195,6 +234,48 @@ impl Animated {
             }
             frames.dedup_by_key(|frame| frame.at);
         }
+    }
+
+    pub(crate) fn map_times(&mut self, moved: impl Fn(TimeCode) -> TimeCode) {
+        if let Self::Keyframes(frames) = self {
+            for frame in frames.iter_mut() {
+                frame.at = moved(frame.at);
+            }
+            frames.dedup_by_key(|frame| frame.at);
+        }
+    }
+
+    pub(crate) fn mirrored(&self, length: TimeCode) -> Self {
+        let Self::Keyframes(frames) = self else {
+            return self.clone();
+        };
+        let instant = TimeCode::from_ticks(1);
+        let mut turned: Vec<Keyframe> = Vec::with_capacity(frames.len());
+        for (index, frame) in frames.iter().enumerate().rev() {
+            let before = index.checked_sub(1).and_then(|index| frames.get(index));
+            let easing = before.map_or(Easing::Linear, |before| before.easing.mirrored());
+            let at = length - frame.at;
+            if let Some(held) = before.filter(|before| before.easing == Easing::Hold) {
+                turned.push(Keyframe {
+                    at: at - instant,
+                    easing: Easing::Hold,
+                    ..*frame
+                });
+                turned.push(Keyframe {
+                    at,
+                    value: held.value,
+                    easing,
+                });
+            } else {
+                turned.push(Keyframe {
+                    at,
+                    easing,
+                    ..*frame
+                });
+            }
+        }
+        turned.dedup_by_key(|frame| frame.at);
+        Self::Keyframes(turned)
     }
 
     pub(crate) fn shift(&mut self, delta: TimeCode) {

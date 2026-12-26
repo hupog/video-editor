@@ -72,6 +72,13 @@ pub fn is_in_use(clip: &ClipDto, id: &str) -> bool {
             matches!(&clip.kind, ClipKind::Caption { style, .. } if *style != CaptionLook::Block)
         }
         "effect.blend" => clip.blend != BlendDto::Normal,
+        "clip.group" => clip.details.group.is_some(),
+        "clip.name" => clip.details.name.is_some(),
+        "clip.tint" => clip.details.tint.is_some(),
+        "speed.freeze" => clip.details.still,
+        "speed.backwards" => clip.details.backward,
+        "speed.ramp" => !clip.details.ramp.is_empty(),
+        "speed.keep-pitch" => clip.details.keep_pitch,
         "effect.curve" => clip.keyframes.iter().any(|key| key.curve.is_shaped()),
         _ => {
             let effects = &clip.effects;
@@ -114,6 +121,7 @@ mod tests {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: BlendDto::Normal,
+            details: crate::ClipDetailsDto::default(),
         }
     }
 

@@ -17,7 +17,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 pub(crate) struct State {
-    projects: Vec<ProjectSummary>,
+    pub(crate) projects: Vec<ProjectSummary>,
     pub(crate) timeline: TimelineDto,
     done: Vec<Vec<TrackDto>>,
     undone: Vec<Vec<TrackDto>>,
@@ -61,6 +61,7 @@ impl Default for FakeServices {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            details: contracts::ClipDetailsDto::default(),
         };
         let timeline = TimelineDto {
             project_id: project,
@@ -179,7 +180,7 @@ impl FakeServices {
         self.state.lock().unwrap()
     }
 
-    fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
+    pub(crate) fn known(&self, project: Uuid) -> Result<MutexGuard<'_, State>> {
         let state = self.state();
         if state.projects.iter().any(|known| known.id == project) {
             Ok(state)
@@ -249,6 +250,10 @@ impl TimelineService for FakeServices {
         }
         let mut tracks = state.timeline.tracks.clone();
         for command in commands {
+            if let TimelineCommandDto::Montage { edit } = command {
+                self.studio.montage.lock().unwrap().push(edit);
+                continue;
+            }
             edit(&mut tracks, command)?;
         }
         let before = std::mem::replace(&mut state.timeline.tracks, tracks);

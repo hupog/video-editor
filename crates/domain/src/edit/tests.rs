@@ -8,19 +8,19 @@ use proptest::prelude::*;
 use uuid::Uuid;
 
 const ASSET: AssetId = AssetId::from_uuid(Uuid::from_u128(1));
-const VIDEO: TrackId = TrackId::from_uuid(Uuid::from_u128(10));
-const AUDIO: TrackId = TrackId::from_uuid(Uuid::from_u128(11));
-const CAPTIONS: TrackId = TrackId::from_uuid(Uuid::from_u128(12));
+pub(crate) const VIDEO: TrackId = TrackId::from_uuid(Uuid::from_u128(10));
+pub(crate) const AUDIO: TrackId = TrackId::from_uuid(Uuid::from_u128(11));
+pub(crate) const CAPTIONS: TrackId = TrackId::from_uuid(Uuid::from_u128(12));
 
-fn seconds(value: i64) -> TimeCode {
+pub(crate) fn seconds(value: i64) -> TimeCode {
     TimeCode::from_millis(value * 1000)
 }
 
-fn clip_id(value: u128) -> ClipId {
+pub(crate) fn clip_id(value: u128) -> ClipId {
     ClipId::from_uuid(Uuid::from_u128(100 + value))
 }
 
-fn assets() -> AssetCatalog {
+pub(crate) fn assets() -> AssetCatalog {
     let facts = AssetFacts {
         duration: Some(seconds(100)),
         has_video: true,
@@ -29,7 +29,7 @@ fn assets() -> AssetCatalog {
     AssetCatalog::from([(ASSET, facts)])
 }
 
-fn footage(id: u128, start: i64, length: i64, source: i64) -> Clip {
+pub(crate) fn footage(id: u128, start: i64, length: i64, source: i64) -> Clip {
     let content = Content::Asset {
         asset_id: ASSET,
         source_start: seconds(source),
@@ -50,12 +50,12 @@ fn caption(id: u128, start: i64, length: i64) -> Clip {
     Clip::new(clip_id(id), seconds(start), seconds(length), content)
 }
 
-fn linked(mut clip: Clip, link: u128) -> Clip {
+pub(crate) fn linked(mut clip: Clip, link: u128) -> Clip {
     clip.link = Some(LinkId::from_uuid(Uuid::from_u128(link)));
     clip
 }
 
-fn sample() -> Timeline {
+pub(crate) fn sample() -> Timeline {
     let base = Timeline::new(SequenceId::from_uuid(Uuid::from_u128(9)), Canvas::VERTICAL).unwrap();
     let track = |id, kind, index| EditCommand::AddTrack {
         id,
@@ -86,7 +86,7 @@ fn edited(command: EditCommand) -> Result<Timeline, EditError> {
     apply(&sample(), &[command], &assets())
 }
 
-fn layout(timeline: &Timeline, track: TrackId) -> Vec<(i64, i64)> {
+pub(crate) fn layout(timeline: &Timeline, track: TrackId) -> Vec<(i64, i64)> {
     let clips = &timeline.track(track).unwrap().clips;
     clips
         .iter()
@@ -540,7 +540,7 @@ fn any_placement() -> impl Strategy<Value = Placement> {
     ]
 }
 
-fn any_command() -> impl Strategy<Value = EditCommand> {
+pub(crate) fn any_command() -> impl Strategy<Value = EditCommand> {
     let edge = prop_oneof![Just(Edge::Start), Just(Edge::End)];
     let mode = prop_oneof![
         Just(TrimMode::Normal),

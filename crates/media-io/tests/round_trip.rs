@@ -169,3 +169,38 @@ fn a_sound_of_another_rate_is_read_in_its_place_and_whole() {
         }
     }
 }
+
+#[test]
+fn playing_backwards_shows_the_same_frames_as_forwards() {
+    let folder = folder("backwards");
+    let path = folder.join("out.mp4");
+    let mut writer = create(&path);
+    let chroma = vec![128_u8; (SIZE.0 * SIZE.1 / 2) as usize];
+    for frame in 0..180_u32 {
+        let level = u8::try_from(20 + frame * 37 % 200).unwrap();
+        let luma = vec![level; (SIZE.0 * SIZE.1) as usize];
+        let picture = Nv12 {
+            luma: &luma,
+            chroma: &chroma,
+            stride: SIZE.0 as usize,
+        };
+        writer.write_video(&picture).unwrap();
+        writer.write_audio(&[[0.0; 2]; 1600]).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let at = |frame: i64| FrameRate::FPS_30.time_of_frame(frame) + TimeCode::from_millis(1);
+    let mut reader = VideoReader::open(&path).unwrap();
+    let mut level = |frame| reader.picture_at(at(frame)).unwrap().unwrap().plane(0)[0];
+    let forwards: Vec<_> = (0..180).map(&mut level).collect();
+    for frame in (0..180).rev() {
+        let expected = forwards[usize::try_from(frame).unwrap()];
+        assert_eq!(level(frame), expected, "frame {frame}");
+    }
+    for frame in [60, 59, 59, 58, 59, 60, 61, 10, 9, 150, 149, 0] {
+        let expected = forwards[usize::try_from(frame).unwrap()];
+        assert_eq!(level(frame), expected, "frame {frame}");
+    }
+    drop(reader);
+    std::fs::remove_dir_all(folder).unwrap();
+}

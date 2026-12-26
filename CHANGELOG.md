@@ -15,6 +15,11 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Máscaras que siguen una cara**, para aclararla o taparla.
 - **Aprender de ejemplos:** los vídeos exportados y los que se añadan guían los borradores.
 - **Uso completo con teclado.**
+- **Edición profesional:** velocidad variable con puntos, reproducir al revés, congelar una imagen, ajustar a una duración y conservar el tono de voz.
+- **Pegar o quitar ajustes** por grupos, cerrar todos los huecos, levantar y extraer entre marcas, edición en tres puntos, sustituir un clip y cortar por escenas.
+- **Grupos, nombres y colores** de clip, y marcadores con color, nota y lista.
+- **Versiones del montaje** con nombre y duplicado de proyectos.
+- **Cambios de la IA solo en una parte:** en los clips elegidos o entre dos marcas, sin tocar el resto.
 
 ### Corregido
 - La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.

@@ -81,6 +81,7 @@ Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición
 - [x] En un proyecto nuevo, el clic derecho y el inspector enseñan solo las opciones elegidas, y **Más opciones** da acceso al resto.
 - [x] La IA preselecciona opciones según la petición y la persona puede cambiarlas.
 - [x] Una opción oculta que un clip ya usa sigue a la vista en ese clip.
+- [x] Bloque **Montaje**: hecho el 26-12-2026, también para la IA y por comandos. Falta probar con voz real que se conserva el tono al cambiar la velocidad.
 
 | Bloque | Contenido |
 |---|---|

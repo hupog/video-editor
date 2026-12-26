@@ -7,6 +7,7 @@ use crate::easing;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
+use crate::montage::Montage;
 use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
@@ -606,6 +607,7 @@ impl Inspected {
         language: Language,
         playhead: i64,
         scopes: Option<&'a Scopes>,
+        montage: &'a Montage,
     ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = self.text.as_ref().filter(|_| self.has("title.text")) {
@@ -632,22 +634,40 @@ impl Inspected {
                 .extend(self.sound(language))
                 .extend(self.track_mixer(language));
         }
-        if self.is_media && self.has("speed.constant") {
-            content = content
-                .push(heading(language.pick("Velocidad", "Speed")))
-                .push(control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
-        }
+        content = content.extend(self.speeds(language, playhead, montage));
         let is_adjustment = self.source.kind == ClipKind::Adjustment;
         if is_adjustment || self.is_media && self.track == TrackType::Video {
             content = content.extend(self.graded(language, playhead, scopes));
         }
         content = content.extend(self.worked(language, playhead));
+        content = content.extend(montage.label(&self.source, language, |id| self.has(id)));
         let spot = Spot::Clip {
             clip: self.clip,
             at: playhead,
         };
         content = content.push(toolbox::more(spot, language));
         scrollable(content).height(Fill).into()
+    }
+
+    fn speeds<'a>(
+        &'a self,
+        language: Language,
+        playhead: i64,
+        montage: &'a Montage,
+    ) -> Vec<Element<'a, Message>> {
+        if !self.is_media {
+            return Vec::new();
+        }
+        let constant = self
+            .has("speed.constant")
+            .then(|| control("%", Property::Speed, 10.0..=400.0, self.speed, 1.0));
+        let more = montage.speed(&self.source, playhead, language, |id| self.has(id));
+        let own: Vec<_> = constant.into_iter().chain(more).collect();
+        if own.is_empty() {
+            return own;
+        }
+        let title = heading(language.pick("Velocidad", "Speed"));
+        std::iter::once(title).chain(own).collect()
     }
 
     fn track_mixer(&self, language: Language) -> Vec<Element<'_, Message>> {
@@ -1175,6 +1195,7 @@ mod tests {
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            details: contracts::ClipDetailsDto::default(),
         };
         let timeline = TimelineDto {
             project_id: Uuid::now_v7(),
@@ -1198,7 +1219,8 @@ mod tests {
 
     fn tall(inspected: &Inspected, playhead: i64) -> Simulator<'_, Message> {
         let size = iced::Size::new(420.0, 2400.0);
-        let view = inspected.view(Language::Spanish, playhead, None);
+        let montage: &Montage = Box::leak(Box::default());
+        let view = inspected.view(Language::Spanish, playhead, None, montage);
         Simulator::with_size(iced::Settings::default(), size, view)
     }
 

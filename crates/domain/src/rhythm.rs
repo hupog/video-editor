@@ -25,14 +25,16 @@ pub fn music(timeline: &Timeline) -> impl Iterator<Item = (&Clip, AssetId)> {
 }
 
 pub fn beats_in(clip: &Clip, beats: &[TimeCode]) -> Vec<TimeCode> {
-    let (Content::Asset { speed, .. }, Some(range)) = (&clip.content, clip.source_range()) else {
+    let (Content::Asset { .. }, Some(range)) = (&clip.content, clip.source_range()) else {
         return Vec::new();
     };
-    beats
+    let mut heard: Vec<_> = beats
         .iter()
         .filter(|beat| range.contains(**beat))
-        .map(|beat| clip.start + speed.source_to_timeline(*beat - range.start()))
-        .collect()
+        .filter_map(|beat| Some(clip.start + clip.elapsed_at(*beat)?))
+        .collect();
+    heard.sort_unstable();
+    heard
 }
 
 pub(crate) fn music_tempo(timeline: &Timeline, analyses: &Analyses) -> Option<f64> {

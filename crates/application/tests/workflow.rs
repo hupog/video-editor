@@ -8,6 +8,8 @@ mod effects;
 mod examples;
 #[path = "workflow/joined.rs"]
 mod joined;
+#[path = "workflow/montage.rs"]
+mod montage;
 #[path = "workflow/nesting.rs"]
 mod nesting;
 #[path = "workflow/publishing.rs"]

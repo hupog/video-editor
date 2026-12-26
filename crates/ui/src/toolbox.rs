@@ -632,7 +632,7 @@ mod tests {
             .with_kit(Arc::new(kit))
             .showing(Visible::of(view));
         let mut screen = Screen::new(iced::Size::new(420.0, 2400.0));
-        let shown = inspected.view(Language::Spanish, 0, None);
+        let shown = inspected.view(Language::Spanish, 0, None, Box::leak(Box::default()));
         screen.look(shown).reachable
     }
 

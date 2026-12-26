@@ -2,6 +2,7 @@ use crate::brand::BrandFileDto;
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
+use crate::montage::{ClipDetailsDto, LimitDto, MontageDto, TintDto};
 use crate::nesting::NestedDto;
 use crate::platforms::PlatformDto;
 use crate::posts::PostDto;
@@ -77,6 +78,10 @@ pub enum AiRequestDto {
     Post {
         platform: PlatformDto,
         language: LanguageDto,
+    },
+    ChangeWithin {
+        request: String,
+        limit: LimitDto,
     },
 }
 
@@ -232,6 +237,7 @@ pub struct ClipDto {
     pub effects: Vec<EffectDto>,
     #[serde(default)]
     pub blend: BlendDto,
+    pub details: ClipDetailsDto,
 }
 
 impl ClipDto {
@@ -622,6 +628,8 @@ pub struct MarkerDto {
     pub id: Uuid,
     pub at_ticks: i64,
     pub label: String,
+    pub note: String,
+    pub tint: Option<TintDto>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -838,6 +846,9 @@ pub enum TimelineCommandDto {
     UseTextTemplate {
         style: TextStyleDto,
         captions: CaptionLook,
+    },
+    Montage {
+        edit: MontageDto,
     },
 }
 

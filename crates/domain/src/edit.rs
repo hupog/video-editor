@@ -1,9 +1,10 @@
 use crate::effects::{BlendMode, Effect};
-use crate::ids::{ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::pace::Pace;
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
     AssetCatalog, Canvas, Clip, ColorAdjust, Content, Lut, Marker, Mask, Sound, TextStyle,
-    Timeline, Title, Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
+    Timeline, Tint, Title, Track, TrackKind, TrackState, Transform, Transition, Violation, Word,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -175,6 +176,48 @@ pub enum EditCommand {
     SetBranded {
         branded: bool,
     },
+    SetPace {
+        clip: ClipId,
+        speed: Speed,
+        pace: Pace,
+        ripple: bool,
+    },
+    Freeze {
+        clip: ClipId,
+        at: TimeCode,
+        duration: TimeCode,
+    },
+    ClearRange {
+        start: TimeCode,
+        end: TimeCode,
+        ripple: bool,
+    },
+    CloseGaps {
+        track: Option<TrackId>,
+    },
+    SetSource {
+        clip: ClipId,
+        asset: AssetId,
+        source_start: TimeCode,
+    },
+    SetGroup {
+        clips: Vec<ClipId>,
+        group: Option<GroupId>,
+    },
+    SetClipName {
+        clip: ClipId,
+        name: Option<String>,
+    },
+    SetClipTint {
+        clips: Vec<ClipId>,
+        tint: Option<Tint>,
+    },
+    SetMarker {
+        marker: Marker,
+    },
+    Restore {
+        timeline: Box<Timeline>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -197,6 +240,10 @@ pub enum EditError {
     UnknownSequence(SequenceId),
     #[error("this edit does not apply to this kind of clip")]
     NotApplicable,
+    #[error("the start is after the end")]
+    EmptyRange,
+    #[error("the linked clips do not share their edges and speed")]
+    UnevenLink,
     #[error(transparent)]
     Violation(#[from] Violation),
 }
@@ -350,7 +397,7 @@ impl Timeline {
                     self.clip_mut(*id)?.link = *link;
                 }
             }
-            _ => return Err(EditError::NotApplicable),
+            _ => return self.edit_montage(command),
         }
         Ok(())
     }
@@ -370,7 +417,7 @@ impl Timeline {
         Ok(track)
     }
 
-    fn unlocked_tracks(&mut self) -> impl Iterator<Item = &mut Track> {
+    pub(crate) fn unlocked_tracks(&mut self) -> impl Iterator<Item = &mut Track> {
         self.tracks.iter_mut().filter(|track| !track.state.locked)
     }
 
@@ -380,7 +427,7 @@ impl Timeline {
             .ok_or(EditError::UnknownClip(id))
     }
 
-    fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, EditError> {
+    pub(crate) fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, EditError> {
         let (track, _) = self.locate(id)?;
         self.unlocked_track(track)?
             .clips
@@ -452,7 +499,7 @@ impl Timeline {
         }
     }
 
-    fn unlink_uneven(&mut self, divided: &[(LinkId, LinkId)]) {
+    pub(crate) fn unlink_uneven(&mut self, divided: &[(LinkId, LinkId)]) {
         for (left, right) in divided {
             let tracks = |link: LinkId| -> HashSet<TrackId> {
                 self.clips()
@@ -463,7 +510,7 @@ impl Timeline {
             if tracks(*left) == tracks(*right) {
                 continue;
             }
-            for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            for clip in self.unlocked_tracks().flat_map(|track| &mut track.clips) {
                 if clip.link == Some(*left) || clip.link == Some(*right) {
                     clip.link = None;
                 }
@@ -493,7 +540,7 @@ impl Timeline {
         Ok(())
     }
 
-    fn collapse(&mut self, start: TimeCode, end: TimeCode) -> Outcome {
+    pub(crate) fn collapse(&mut self, start: TimeCode, end: TimeCode) -> Outcome {
         self.carve_captions(start, end, &[])?;
         self.shift_from(end, start - end);
         Ok(())
@@ -511,7 +558,7 @@ impl Timeline {
         Ok(())
     }
 
-    fn shift_from(&mut self, from: TimeCode, delta: TimeCode) {
+    pub(crate) fn shift_from(&mut self, from: TimeCode, delta: TimeCode) {
         for track in self.unlocked_tracks() {
             for clip in track.clips.iter_mut().filter(|clip| clip.start >= from) {
                 clip.start += delta;
@@ -522,7 +569,7 @@ impl Timeline {
         }
     }
 
-    fn split(&mut self, id: ClipId, at: TimeCode, used: &Used) -> Outcome {
+    pub(crate) fn split(&mut self, id: ClipId, at: TimeCode, used: &Used) -> Outcome {
         let (track, _) = self.locate(id)?;
         let track = self.unlocked_track(track)?;
         let clip = track
@@ -646,6 +693,7 @@ impl Timeline {
         placement: Placement,
     ) -> Outcome {
         let chosen: HashSet<_> = ids.iter().copied().collect();
+        let ids = &self.grouped(ids)?;
         let mut moved = Vec::new();
         for id in self.linked(ids)? {
             let (origin, mut clip) = self.take(id)?;
@@ -702,61 +750,15 @@ impl Timeline {
 
     fn set_speed(&mut self, id: ClipId, speed: Speed, ripple: bool) -> Outcome {
         let ids = self.linked(&[id])?;
-        let (start, before) = {
-            let (_, clip) = self.locate(id)?;
-            (clip.start, clip.end())
-        };
-        for id in &ids {
-            if !self.clip_mut(*id)?.change_speed(speed) {
-                return Err(EditError::NotApplicable);
-            }
-        }
-        let after = self.locate(id)?.1.end();
-        if self.speaks(&ids) {
-            self.rescale_captions(start, before, after);
-        }
-        if ripple {
-            self.shift_from(before, after - before);
-        }
-        Ok(())
+        self.repace(id, &ids, ripple, |clip| clip.change_speed(speed))
     }
 
-    fn speaks(&self, ids: &[ClipId]) -> bool {
+    pub(crate) fn speaks(&self, ids: &[ClipId]) -> bool {
         let on = |kind| {
             self.clips()
                 .any(|(track, clip)| track.kind == kind && ids.contains(&clip.id))
         };
         on(TrackKind::Video) && on(TrackKind::Audio)
-    }
-
-    fn rescale_captions(&mut self, start: TimeCode, before: TimeCode, after: TimeCode) {
-        let (old, new) = ((before - start).ticks(), (after - start).ticks());
-        let scaled = |at: TimeCode| {
-            if at <= start {
-                return at;
-            }
-            if at >= before {
-                return at + (after - before);
-            }
-            start + (at - start).scaled(new, old)
-        };
-        for track in self.unlocked_tracks() {
-            if track.kind != TrackKind::Caption {
-                continue;
-            }
-            for clip in track.clips.iter_mut().filter(|clip| clip.start < before) {
-                let origin = clip.start;
-                let end = scaled(clip.end());
-                clip.start = scaled(origin);
-                clip.duration = end - clip.start;
-                if let Content::Caption { words, .. } = &mut clip.content {
-                    for word in words {
-                        word.start = scaled(origin + word.start) - clip.start;
-                        word.end = scaled(origin + word.end) - clip.start;
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -767,7 +769,7 @@ pub(crate) struct Used {
 }
 
 impl Used {
-    fn split_clip(&self, id: ClipId, at: TimeCode) -> ClipId {
+    pub(crate) fn split_clip(&self, id: ClipId, at: TimeCode) -> ClipId {
         let mut next = id.split_at(at.ticks());
         while self.clips.contains(&next) {
             next = next.split_at(at.ticks());
@@ -784,7 +786,7 @@ impl Used {
     }
 }
 
-fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditError> {
+pub(crate) fn split_clip(clip: &mut Clip, at: TimeCode, used: &Used) -> Result<Clip, EditError> {
     if at <= clip.start || at >= clip.end() {
         return Err(EditError::CutOutsideClip);
     }
@@ -804,7 +806,7 @@ pub(crate) fn is_worth_keeping(piece: &Clip) -> bool {
     !matches!(&piece.content, Content::Caption { words, .. } if words.is_empty())
 }
 
-fn carve(
+pub(crate) fn carve(
     track: &mut Track,
     start: TimeCode,
     end: TimeCode,
@@ -836,4 +838,4 @@ fn carve(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

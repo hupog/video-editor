@@ -11,6 +11,7 @@ mod keys;
 mod lanes;
 mod menu;
 mod monitor;
+mod montage;
 mod multicam;
 mod nested;
 mod posts;
@@ -31,9 +32,9 @@ mod web;
 
 use contracts::{
     AiEditService, AnalysisService, BrandService, DictationService, EffectPresetService,
-    EventStream, ExampleService, ExportService, JobService, MediaLibraryService, PlaybackService,
-    PostService, ProjectService, RhythmService, SettingsService, SetupService, SupportService,
-    TimelineService, ToolboxService, VoiceService, WebMediaService,
+    EventStream, ExampleService, ExportService, JobService, MediaLibraryService, MontageService,
+    PlaybackService, PostService, ProjectService, RhythmService, SettingsService, SetupService,
+    SupportService, TimelineService, ToolboxService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -44,6 +45,7 @@ pub trait Services:
     + AnalysisService
     + AiEditService
     + TimelineService
+    + MontageService
     + ExportService
     + JobService
     + SettingsService
@@ -68,6 +70,7 @@ impl<T> Services for T where
         + AnalysisService
         + AiEditService
         + TimelineService
+        + MontageService
         + ExportService
         + JobService
         + SettingsService

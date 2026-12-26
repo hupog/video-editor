@@ -1,3 +1,5 @@
+mod montage;
+
 use super::*;
 use crate::focus::testing::{Screen, Seen, pressed, released};
 use async_trait::async_trait;
@@ -169,7 +171,7 @@ impl Person {
 
     fn tab_until(&mut self, wanted: &str, found: impl Fn(&Seen) -> bool) {
         let mut passed = Vec::new();
-        for _ in 0..150 {
+        for _ in 0..300 {
             self.press(TAB);
             let seen = self.look();
             if found(&seen) {

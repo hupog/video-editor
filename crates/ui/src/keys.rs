@@ -43,6 +43,12 @@ pub(crate) enum Shortcut {
     Place(PlaceMode),
     Camera(usize),
     Clip(Step),
+    PasteSettings,
+    Lift,
+    Extract,
+    MatchFrame,
+    Freeze,
+    Group,
 }
 
 pub(crate) struct Action {
@@ -81,7 +87,7 @@ const fn camera(
 
 const ESCAPE: &str = "Escape";
 
-pub(crate) const ACTIONS: [Action; 51] = [
+pub(crate) const ACTIONS: [Action; 57] = [
     action(
         "play-pause",
         Shortcut::PlayPause,
@@ -330,6 +336,48 @@ pub(crate) const ACTIONS: [Action; 51] = [
         "Elegir el clip de la pista de abajo",
         "Select the clip on the track below",
         &["Alt+ArrowDown"],
+    ),
+    action(
+        "paste-settings",
+        Shortcut::PasteSettings,
+        "Pegar ajustes",
+        "Paste settings",
+        &["Ctrl+Alt+V"],
+    ),
+    action(
+        "lift",
+        Shortcut::Lift,
+        "Levantar entre las marcas",
+        "Lift between the marks",
+        &[";"],
+    ),
+    action(
+        "extract",
+        Shortcut::Extract,
+        "Extraer entre las marcas",
+        "Extract between the marks",
+        &["'"],
+    ),
+    action(
+        "match-frame",
+        Shortcut::MatchFrame,
+        "Buscar en el origen o en el montaje",
+        "Find in the source or in the edit",
+        &["F"],
+    ),
+    action(
+        "freeze",
+        Shortcut::Freeze,
+        "Congelar la imagen del cursor",
+        "Freeze the picture at the playhead",
+        &["Shift+F"],
+    ),
+    action(
+        "group",
+        Shortcut::Group,
+        "Agrupar o desagrupar",
+        "Group or ungroup",
+        &["Ctrl+G"],
     ),
 ];
 

@@ -1,4 +1,5 @@
 use super::effects::{Movement, Pace};
+use super::montage::Tag;
 use super::{Drafting, parse, spec};
 use crate::effects::curve;
 use crate::manual::{self, Transcripts};
@@ -108,7 +109,7 @@ struct Change {
     )]
     value: Vec<f32>,
     #[schemars(
-        description = "Only to animate position, scale, rotation or opacity: time from the start of the clip. Send one change per moment."
+        description = "Only to animate position, scale, rotation or opacity: time in the clip, one change per moment."
     )]
     #[serde(default)]
     at_ms: Option<i64>,
@@ -162,6 +163,14 @@ enum Action {
     FormatVertical,
     FormatSquare,
     FormatHorizontal,
+    SplitScenes,
+    Freeze,
+    Lift,
+    Extract,
+    CloseAllGaps,
+    Group,
+    Ungroup,
+    Label,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -177,6 +186,10 @@ struct Arrange {
     until_ms: Option<i64>,
     #[serde(default)]
     text: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+    #[serde(default)]
+    color: Option<Tag>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -206,11 +219,11 @@ pub(super) fn tools() -> [ToolSpec; 4] {
         ),
         spec::<SetMask>(
             "set_mask",
-            "Shows a clip, or applies an adjustment layer, only inside an area. On a video the rest disappears: to hide or brighten a face, add an adjustment layer over it, change its pixelate or exposure and mask that layer with follow_face.",
+            "Shows a clip, or applies an adjustment layer, only inside an area. To hide or brighten a face, add an adjustment layer over it, change its pixelate or exposure and mask that layer with follow_face.",
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time of the edit. add_adjustment_layer goes from at_ms to until_ms and its colors change everything below. move_to works on the other clips (x1, x2) and until_ms sets their new end.",
+            "Does one editing action on clips or at a time of the edit. add_adjustment_layer goes from at_ms to until_ms and its colors change everything below. move_to works on the other clips (x1, x2) and until_ms sets their new end. freeze holds the picture from at_ms to until_ms; lift and extract empty that range and extract closes it. label names and colors clips.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
@@ -584,6 +597,9 @@ impl Drafting {
         if !is_allowed {
             return Err("only video clips and masks of adjustment layers can follow a face".into());
         }
+        if self.is_protected(clip.id) {
+            return Err("that clip is protected in this change".into());
+        }
         self.followed.push(Followed {
             scope: self.scope,
             clip: clip.id,
@@ -611,10 +627,21 @@ impl Drafting {
                 track: *self.main.as_uuid(),
                 at_ticks: at()?.ticks(),
             },
-            Action::AddMarker => TimelineCommandDto::AddMarker {
-                at_ticks: at()?.ticks(),
-                label: request.text.clone().unwrap_or_default(),
-            },
+            Action::AddMarker => {
+                let text = request.text.as_deref().unwrap_or_default();
+                let note = request.note.as_deref().unwrap_or_default();
+                return self.mark(at()?, text, note, request.color);
+            }
+            Action::Lift | Action::Extract => {
+                return self.edit(vec![EditCommand::ClearRange {
+                    start: at()?,
+                    end: self.until(request)?,
+                    ripple: request.action == Action::Extract,
+                }]);
+            }
+            Action::CloseAllGaps => {
+                return self.edit(vec![EditCommand::CloseGaps { track: None }]);
+            }
             Action::RemoveMarker => return self.remove_marker(at()?),
             Action::AddAdjustmentLayer => TimelineCommandDto::PlaceAdjustment {
                 at_ticks: at()?.ticks(),
@@ -669,6 +696,11 @@ impl Drafting {
                 self.name_new_clips();
                 return Ok(());
             }
+            Action::SplitScenes
+            | Action::Freeze
+            | Action::Group
+            | Action::Ungroup
+            | Action::Label => return self.arrange_montage(request, clips),
             Action::Duplicate => return self.duplicate(clips),
             Action::MoveTo => return self.move_other(request, clips),
             Action::SetText => {
@@ -688,6 +720,36 @@ impl Drafting {
             other => return Err(format!("{other:?} does not work on clips")),
         };
         self.request(command)
+    }
+
+    fn arrange_montage(&mut self, request: &Arrange, clips: &[Clip]) -> Result<(), String> {
+        match request.action {
+            Action::Group => self.group(clips, true),
+            Action::Ungroup => self.group(clips, false),
+            Action::Freeze => {
+                let [clip] = clips else {
+                    return Err("freeze one clip at a time".into());
+                };
+                let at = request.at_ms.ok_or("at_ms is missing")?;
+                let at = self.moment(at);
+                self.freeze(clip, at, self.until(request)?)?;
+                self.name_new_clips();
+                Ok(())
+            }
+            Action::SplitScenes => {
+                for clip in clips {
+                    self.split_scenes(clip)?;
+                }
+                self.name_new_clips();
+                Ok(())
+            }
+            _ => {
+                for clip in clips {
+                    self.label(clip, request.text.as_deref(), request.color)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn with_partners(&self, clips: &[Clip]) -> Vec<Uuid> {

@@ -7,7 +7,8 @@ use domain::{
     AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, Credit, Delta, DraftRecord,
     EditorialProfile, EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange, Origin,
     Post, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository,
-    StorageError, StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, VoiceScript,
+    StorageError, StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, Version, VersionId,
+    VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -206,6 +207,40 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<()> {
         self.write_setting(&format!("last_draft/{project}"), draft)
+    }
+
+    fn versions(&self, project: ProjectId) -> Result<Vec<Version>> {
+        let known = self.read_setting(&format!("versions/{project}"))?;
+        Ok(known.unwrap_or_default())
+    }
+
+    fn version(&self, id: VersionId) -> Result<Option<Timeline>> {
+        self.read_setting(&format!("version/{id}"))
+    }
+
+    fn save_version(
+        &self,
+        project: ProjectId,
+        version: &Version,
+        timeline: &Timeline,
+    ) -> Result<()> {
+        self.write_setting(&format!("version/{}", version.id), timeline)?;
+        let mut known = self.versions(project)?;
+        known.push(version.clone());
+        self.write_setting(&format!("versions/{project}"), &known)
+    }
+
+    fn forget_version(&self, project: ProjectId, id: VersionId) -> Result<()> {
+        let mut known = self.versions(project)?;
+        known.retain(|version| version.id != id);
+        self.write_setting(&format!("versions/{project}"), &known)?;
+        self.connection()
+            .execute(
+                "DELETE FROM setting WHERE name = ?1",
+                [format!("version/{id}")],
+            )
+            .map_err(failed)?;
+        Ok(())
     }
 
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>> {

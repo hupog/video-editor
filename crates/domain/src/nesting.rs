@@ -11,7 +11,7 @@ pub(crate) const MAX_DEPTH: usize = 4;
 const MAX_CLIPS: usize = 10_000;
 const SAME_GAIN: f32 = 0.001;
 
-const fn opened(clip: &Clip) -> Option<SequenceId> {
+pub(crate) const fn opened(clip: &Clip) -> Option<SequenceId> {
     match clip.content {
         Content::Nested { sequence, .. } => Some(sequence),
         _ => None,
@@ -351,7 +351,10 @@ impl Timeline {
     }
 
     pub(crate) fn unnest(&mut self, id: ClipId) -> Outcome {
-        let sequence = opened(self.locate(id)?.1).ok_or(EditError::NotApplicable)?;
+        let holder = self.locate(id)?.1;
+        let sequence = opened(holder)
+            .filter(|_| holder.pace.is_steady())
+            .ok_or(EditError::NotApplicable)?;
         let mut parts = self.linked(&[id])?;
         parts.retain(|part| self.clip(*part).and_then(|(_, clip)| opened(clip)) == Some(sequence));
         let holders = self.scopes().flat_map(nested_clips);

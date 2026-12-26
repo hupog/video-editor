@@ -139,6 +139,7 @@ mod tests {
             keyframes: Vec::new(),
             effects: Vec::new(),
             blend: contracts::BlendDto::Normal,
+            details: contracts::ClipDetailsDto::default(),
         };
         TrackDto {
             id: Uuid::now_v7(),

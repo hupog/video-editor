@@ -5,6 +5,7 @@ mod error;
 mod events;
 mod examples;
 mod model;
+mod montage;
 mod nesting;
 mod options;
 mod platforms;
@@ -28,6 +29,10 @@ pub use error::{Result, ServiceError, SetupError};
 pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
 pub use model::*;
+pub use montage::{
+    AttributeGroup, ClipDetailsDto, LimitDto, MomentDto, MontageDto, MontageService, RatePointDto,
+    TintDto, VersionDto,
+};
 pub use nesting::NestedDto;
 pub use options::{
     Area, ClipType, Level, PickedByDto, StartSetDto, ToolDefaultsDto, ToolOption, ToolViewDto,

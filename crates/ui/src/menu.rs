@@ -1,3 +1,5 @@
+mod montage;
+
 use crate::editor::Message;
 use crate::focus::{self, button};
 use crate::keys::{Keys, Shortcut};
@@ -36,6 +38,7 @@ pub(crate) enum Choice {
     CutOnBeat,
     FindPauses,
     Export,
+    Montage(crate::montage::Message),
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -62,6 +65,8 @@ pub(crate) struct Context<'a> {
     pub(crate) selection: &'a HashSet<Uuid>,
     pub(crate) can_paste: bool,
     pub(crate) has_brand: bool,
+    pub(crate) has_source: bool,
+    pub(crate) marked: Option<(i64, i64)>,
     pub(crate) keys: &'a Keys,
     pub(crate) visible: &'a Visible,
     pub(crate) language: Language,
@@ -316,6 +321,7 @@ impl Context<'_> {
             )
             .of("timeline.brand"),
         ]);
+        entries.extend(self.assembly());
         entries.extend(FormatDto::ALL.into_iter().map(|format| {
             item(
                 format.name(),
@@ -440,13 +446,16 @@ impl Context<'_> {
             .of("clip.copy"),
         ];
         entries.extend(self.paste(at));
-        entries.extend([
+        entries.push(
             item(
                 pick("Duplicar", "Duplicate"),
                 self.keys(Shortcut::Duplicate),
                 Choice::Duplicate,
             )
             .of("clip.duplicate"),
+        );
+        entries.extend(self.settings());
+        entries.extend([
             Entry::Separator,
             item(
                 pick("Borrar", "Delete"),
@@ -463,11 +472,13 @@ impl Context<'_> {
             Entry::Separator,
         ]);
         entries.extend(self.states(&ids));
+        entries.extend(self.grouping(&ids));
         entries.push(Entry::Separator);
         entries.extend(self.nesting(clip, ids));
         if matches!(clip.kind, ClipKind::Asset { .. } | ClipKind::Nested { .. }) {
             entries.push(Entry::Separator);
             entries.extend(self.speeds(clip));
+            entries.extend(self.sources(track, clip, at));
         }
         if track.kind == TrackType::Video {
             entries.push(self.transition(clip));
@@ -692,14 +703,16 @@ impl Context<'_> {
                 Choice::SelectFrom(at),
             )
             .of("edit.select-from"),
-            Entry::Separator,
         ]);
+        entries.extend(self.gaps(id));
+        entries.push(Entry::Separator);
         entries.extend(self.insertions(at));
         entries
     }
 
     fn ruler(&self, marker: Option<Uuid>, at: i64) -> Vec<Entry> {
-        let mut entries = self.insertions(at).to_vec();
+        let mut entries = self.marks(marker);
+        entries.extend(self.insertions(at));
         if let Some(marker) = marker {
             entries.insert(
                 0,
@@ -817,6 +830,8 @@ pub(crate) mod tests {
             selection: &HashSet::from([clip]),
             can_paste: false,
             has_brand: false,
+            has_source: false,
+            marked: None,
             keys: &Keys::default(),
             visible,
             language: Language::Spanish,
@@ -871,6 +886,8 @@ pub(crate) mod tests {
                 selection: &HashSet::new(),
                 can_paste: false,
                 has_brand: false,
+                has_source: false,
+                marked: None,
                 keys: &Keys::default(),
                 visible: &Visible::default(),
                 language: Language::Spanish,

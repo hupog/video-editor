@@ -6,6 +6,7 @@ pub(crate) mod toolbox;
 pub(crate) mod web;
 
 use crate::effects::{self, transition_style};
+use crate::montage;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty, LutDto,
@@ -336,6 +337,7 @@ fn clip(clip: &Clip) -> ClipDto {
         keyframes: keyframes(clip),
         effects: effects::effects(clip),
         blend: effects::blend(clip.blend),
+        details: montage::details(clip),
     }
 }
 
@@ -382,6 +384,8 @@ fn marker(marker: &Marker) -> MarkerDto {
         id: *marker.id.as_uuid(),
         at_ticks: marker.at.ticks(),
         label: marker.label.clone(),
+        note: marker.note.clone(),
+        tint: marker.tint.map(montage::tint_to),
     }
 }
 

@@ -9,16 +9,13 @@ use std::fmt::Write;
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UseBrandTemplate {
-    #[schemars(description = "Name of the template exactly as it appears in <brand>.")]
+    #[schemars(description = "Exactly as it appears in <brand>.")]
     name: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetBrand {
-    #[schemars(
-        description = "True adds the logo, intro and outro of the brand; false removes them."
-    )]
     shown: bool,
 }
 
@@ -155,6 +152,9 @@ impl Drafting {
 
     pub(super) fn set_brand(&mut self, input: &Value) -> Result<String, String> {
         let SetBrand { shown } = parse(input)?;
+        if self.fence.is_some() {
+            return Err("the brand belongs to the whole edit, which is protected".into());
+        }
         if self.kit.files().next().is_none() {
             return Err("the user has no brand logo, intro or outro".into());
         }

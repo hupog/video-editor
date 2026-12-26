@@ -1,9 +1,11 @@
+mod paced;
 mod recording;
 
-use audio::{Ducking, Heard, Resampling, SOUND_BLOCK, Tape, frames, heard_clips, limit, mix_clip};
+use audio::{Ducking, Heard, SOUND_BLOCK, Tape, frames, heard_clips, limit, mix_clip};
 use domain::{
     Asset, AssetId, CancelFlag, Content, MediaError, Sequence, TimeCode, TimeRange, Timeline, Track,
 };
+use paced::Timing;
 use recording::Recording;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -143,7 +145,7 @@ fn signed(frame: usize) -> i64 {
 
 struct Voice<'a> {
     heard: Heard<'a>,
-    resampling: Resampling,
+    timing: Timing<'a>,
     source: Source<'a>,
 }
 
@@ -172,7 +174,7 @@ impl<'a> Voice<'a> {
             Content::Title { .. } | Content::Adjustment | Content::Caption { .. } => return None,
         };
         Some(Self {
-            resampling: Resampling::new(length, frames(heard.clip.duration)),
+            timing: Timing::of(heard.clip, length),
             heard,
             source,
         })
@@ -185,23 +187,19 @@ impl<'a> Voice<'a> {
         output: &mut [[f32; 2]],
     ) -> Result<(), MediaError> {
         let window = at..at + output.len();
-        let length = self.resampling.length();
+        let length = self.timing.length();
         let Some(all) = self.heard.frames_in(&window, length) else {
             self.source.close();
+            self.timing.close();
             return Ok(());
         };
-        let step = self.resampling.within(SOUND_BLOCK);
+        let step = self.timing.step();
         for start in all.clone().step_by(step) {
             let frames = start..(start + step).min(all.end);
-            let samples = self.samples(frames.clone())?;
+            let samples = self.timing.samples(frames.clone(), &mut self.source)?;
             mix_clip(&self.heard, frames, &samples, ducking, at, output);
         }
         Ok(())
-    }
-
-    fn samples(&mut self, frames: Range<usize>) -> Result<Vec<[f32; 2]>, MediaError> {
-        let source = self.source.read(self.resampling.needed(&frames))?;
-        Ok(self.resampling.apply(frames, source))
     }
 }
 
@@ -265,6 +263,9 @@ impl<'a> Nested<'a> {
 
 #[cfg(test)]
 mod long;
+
+#[cfg(test)]
+mod moving;
 
 #[cfg(test)]
 pub(crate) mod tests;

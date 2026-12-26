@@ -13,6 +13,7 @@ mod jobs;
 mod manual;
 mod mapping;
 mod masking;
+mod montage;
 mod moves;
 mod multicam;
 mod narration;

@@ -571,7 +571,7 @@ mod tests {
         let view = ToolViewDto::of(StartSetDto::Basic, PickedByDto::Start);
         let inspected = glowing().showing(Visible::of(view));
         let absent = |label| {
-            let shown = inspected.view(Language::Spanish, 0, None);
+            let shown = inspected.view(Language::Spanish, 0, None, Box::leak(Box::default()));
             simulator(shown).find(label).is_err()
         };
         assert!(!absent("Disolvencia") && !absent("Resplandor"));

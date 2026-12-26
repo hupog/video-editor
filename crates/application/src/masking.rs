@@ -326,12 +326,7 @@ struct Search<'a> {
 
 impl Search<'_> {
     fn points(&self, clip: &Clip) -> Result<Vec<Point>> {
-        let Content::Asset {
-            asset_id,
-            source_start,
-            speed,
-        } = &clip.content
-        else {
+        let Content::Asset { asset_id, .. } = &clip.content else {
             return Ok(Vec::new());
         };
         let known = |asset: &&Asset| asset.id == *asset_id && asset.facts().has_video;
@@ -358,7 +353,7 @@ impl Search<'_> {
         let sources: Vec<_> = times
             .iter()
             .take(if is_still { 1 } else { times.len() })
-            .map(|at| *source_start + speed.timeline_to_source(*at))
+            .filter_map(|at| clip.source_at(*at))
             .collect();
         let mut faces = self
             .finder

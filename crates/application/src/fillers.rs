@@ -1,8 +1,8 @@
 use crate::rhythm::{Chosen, music_ended_with};
 use contracts::{PauseCutDto, PausesDto};
 use domain::{
-    Analyses, Analysis, AssetCatalog, Clip, ClipId, Content, Edge, EditCommand, KEPT_PAUSE,
-    TimeCode, TimeRange, Timeline, TrackKind, TrimMode, Word,
+    Analyses, Analysis, AssetCatalog, Clip, ClipId, Content, Direction, Edge, EditCommand,
+    KEPT_PAUSE, TimeCode, TimeRange, Timeline, TrackKind, TrimMode, Word,
 };
 use std::collections::HashSet;
 
@@ -129,9 +129,10 @@ fn wanted(analysis: &Analysis, shown: TimeRange, pauses: PausesDto) -> Vec<Cut> 
 }
 
 fn on_timeline(timeline: &Timeline, clip: &Clip, cut: Cut) -> Option<Cut> {
-    let (Content::Asset { speed, .. }, Some(shown)) = (&clip.content, clip.source_range()) else {
+    let shown = clip.source_range()?;
+    if clip.pace.direction != Direction::Forward {
         return None;
-    };
+    }
     let rate = timeline.canvas().frame_rate;
     let place = |at: TimeCode| {
         if at <= shown.start() {
@@ -139,7 +140,7 @@ fn on_timeline(timeline: &Timeline, clip: &Clip, cut: Cut) -> Option<Cut> {
         } else if at >= shown.end() {
             clip.end()
         } else {
-            rate.snap(clip.start + speed.source_to_timeline(at - shown.start()))
+            rate.snap(clip.start + clip.elapsed_at(at).unwrap_or(clip.duration))
         }
     };
     let (start, end) = (place(cut.start), place(cut.end));
