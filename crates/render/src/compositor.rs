@@ -320,6 +320,7 @@ impl Compositor {
             textures: Vec::new(),
             views: vec![picture.clone()],
             version: None,
+            text: None,
             frame: self.frame,
         };
         self.uploads.insert(clip, kept);

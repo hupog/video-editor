@@ -2,7 +2,7 @@ use crate::effects::ActiveEffect;
 use domain::{
     Animated, AssetId, BlendMode, CameraLog, Clip, ClipId, ColorAdjust, ColorStepId, Content,
     EffectKind, Fit, Lut, Mask, MaskShape, Reveal, SequenceId, Shape, StyleId, TextStyle, TimeCode,
-    Timeline, Title, Track, TrackKind, Transform, TransitionKind, Word,
+    Timeline, Track, TrackKind, Transform, TransitionKind, Word,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
