@@ -169,7 +169,7 @@ impl Person {
 
     fn tab_until(&mut self, wanted: &str, found: impl Fn(&Seen) -> bool) {
         let mut passed = Vec::new();
-        for _ in 0..300 {
+        for _ in 0..400 {
             self.press(TAB);
             let seen = self.look();
             if found(&seen) {
@@ -547,3 +547,5 @@ fn the_brand_of_a_video_can_be_removed_after_emptying_the_kit() {
     let shown = block_on(person.services.snapshot(project)).unwrap();
     assert!(!shown.is_branded);
 }
+
+mod formats;

@@ -1,6 +1,7 @@
 use super::effects::{Movement, Pace};
 use super::{Drafting, parse, sound, spec, titles};
 use crate::effects::curve;
+use crate::formats;
 use crate::manual::{self, Transcripts};
 use contracts::{
     ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError, ShapeDto,
@@ -176,6 +177,7 @@ pub(super) enum Action {
     FormatVertical,
     FormatSquare,
     FormatHorizontal,
+    SetCanvas,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -223,7 +225,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time of the edit. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1.",
+            "Does one editing action on clips or at a time. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
@@ -687,6 +689,7 @@ impl Drafting {
             Action::FormatVertical => return self.set_format(FormatDto::Vertical),
             Action::FormatSquare => return self.set_format(FormatDto::Square),
             Action::FormatHorizontal => return self.set_format(FormatDto::Horizontal),
+            Action::SetCanvas => return self.set_canvas(request),
             _ if clips.is_empty() => return Err("refs are missing".into()),
             _ => return self.arrange_clips(request, &clips),
         };
@@ -826,6 +829,13 @@ impl Drafting {
 
     fn set_format(&mut self, format: FormatDto) -> Result<(), String> {
         let commands = manual::change_format(&self.project, &self.library.assets, format);
+        self.edit_project(commands)
+    }
+
+    fn set_canvas(&mut self, request: &Arrange) -> Result<(), String> {
+        let asked = request.text.as_deref().unwrap_or_default();
+        let canvas = formats::asked_canvas(asked, *self.project.canvas())?;
+        let commands = manual::change_canvas(&self.project, &self.library.assets, canvas);
         self.edit_project(commands)
     }
 

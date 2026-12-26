@@ -1,11 +1,18 @@
+mod encoders;
+mod pictures;
+mod pixels;
 mod probe;
 mod sound;
+mod tag;
 mod video;
 mod writer;
 
+pub use encoders::{pixels, working_codecs};
+pub use pictures::PictureWriter;
+pub use pixels::Pixels;
 pub use probe::Probe;
 pub use sound::{AudioFormat, SoundReader, read_audio, visit_audio};
-pub use video::{ColorMatrix, Depth, Picture, Transfer, VideoReader, thumbnail};
+pub use video::{ColorMatrix, Depth, Picture, Transfer, VideoReader};
 pub use writer::{Mp4Writer, Nv12, VideoFormat};
 
 use domain::{MediaError, TICKS_PER_SECOND, TimeCode};

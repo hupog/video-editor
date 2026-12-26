@@ -1,4 +1,7 @@
+use crate::encoders::open_video;
 use crate::failed;
+use crate::pixels::planar;
+use crate::tag::play_on_apple;
 use domain::{Container, Encoding, FrameRate, MediaError, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::format::sample::{Sample, Type};
@@ -8,17 +11,9 @@ use ffmpeg_next as ffmpeg;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-const H264_ENCODERS: [&str; 5] = [
-    "h264_nvenc",
-    "h264_qsv",
-    "h264_amf",
-    "h264_mf",
-    "h264_videotoolbox",
-];
 const AUDIO_BIT_RATE: usize = 192_000;
-const AUDIO_RATE: i32 = 48_000;
-const VIDEO_STREAM: usize = 0;
-const AUDIO_STREAM: usize = 1;
+const MIXED_RATE: i32 = 48_000;
+const UNCOMPRESSED_BLOCK: usize = 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct VideoFormat {
@@ -30,13 +25,10 @@ pub struct VideoFormat {
 
 const fn muxer(container: Container) -> &'static str {
     match container {
-        Container::Mp4 => "mp4",
-    }
-}
-
-const fn encoders(codec: VideoCodec) -> &'static [&'static str] {
-    match codec {
-        VideoCodec::H264 => &H264_ENCODERS,
+        Container::Mov => "mov",
+        Container::Wav => "wav",
+        Container::M4a => "ipod",
+        Container::Mp4 | Container::Images | Container::Image => "mp4",
     }
 }
 
@@ -47,18 +39,20 @@ pub struct Nv12<'a> {
     pub stride: usize,
 }
 
+struct VideoPart {
+    encoder: ffmpeg::encoder::video::Encoder,
+    name: &'static str,
+    frame_time: Rational,
+    frames: i64,
+}
+
 pub struct Mp4Writer {
     container: Option<ffmpeg::format::context::Output>,
     partial: PathBuf,
     target: PathBuf,
-    video: ffmpeg::encoder::video::Encoder,
-    audio: ffmpeg::encoder::audio::Encoder,
-    encoder_name: &'static str,
+    video: Option<VideoPart>,
+    audio: AudioPart,
     format: VideoFormat,
-    frame_time: Rational,
-    pending: VecDeque<[f32; 2]>,
-    frames: i64,
-    samples: i64,
 }
 
 impl Mp4Writer {
@@ -67,20 +61,14 @@ impl Mp4Writer {
         let partial = partial_path(target);
         let mut container = ffmpeg::format::output_as(&partial, muxer(format.encoding.container))
             .map_err(failed("create the output file"))?;
-        let opened = Self::open(&mut container, format);
-        match opened {
-            Ok((video, audio, encoder_name, frame_time)) => Ok(Self {
+        match Self::open(&mut container, format) {
+            Ok((video, audio)) => Ok(Self {
                 container: Some(container),
                 partial,
                 target: target.to_owned(),
                 video,
                 audio,
-                encoder_name,
                 format,
-                frame_time,
-                pending: VecDeque::new(),
-                frames: 0,
-                samples: 0,
             }),
             Err(error) => {
                 drop(container);
@@ -93,43 +81,49 @@ impl Mp4Writer {
     fn open(
         container: &mut ffmpeg::format::context::Output,
         format: VideoFormat,
-    ) -> Result<
-        (
-            ffmpeg::encoder::video::Encoder,
-            ffmpeg::encoder::audio::Encoder,
-            &'static str,
-            Rational,
-        ),
-        MediaError,
-    > {
-        let (video, encoder_name, frame_time) = open_video(format)?;
-        let audio = open_audio()?;
+    ) -> Result<(Option<VideoPart>, AudioPart), MediaError> {
         let add = failed("add a stream to the output");
-        let mut stream = container.add_stream(video.codec()).map_err(&add)?;
-        stream.set_parameters(&video);
-        stream.set_time_base(frame_time);
-        stream.set_avg_frame_rate(frame_time.invert());
-        let mut stream = container.add_stream(audio.codec()).map_err(&add)?;
-        stream.set_parameters(&audio);
-        stream.set_time_base((1, AUDIO_RATE));
+        let video = if format.encoding.container.has_picture() {
+            let (encoder, name, frame_time) = open_video(format)?;
+            let mut stream = container.add_stream(encoder.codec()).map_err(&add)?;
+            stream.set_parameters(&encoder);
+            stream.set_time_base(frame_time);
+            stream.set_avg_frame_rate(frame_time.invert());
+            Some(VideoPart {
+                encoder,
+                name,
+                frame_time,
+                frames: 0,
+            })
+        } else {
+            None
+        };
+        let audio = AudioPart::open(&format.encoding, container.nb_streams() as usize)?;
+        let mut stream = container.add_stream(audio.encoder.codec()).map_err(&add)?;
+        stream.set_parameters(&audio.encoder);
+        stream.set_time_base((1, audio.rate));
         let mut options = Dictionary::new();
-        options.set("movflags", "+faststart");
+        if format.encoding.container == Container::Wav {
+            options.set("rf64", "auto");
+        } else {
+            options.set("movflags", "+faststart");
+        }
         container
             .write_header_with(options)
             .map_err(failed("write the output file"))?;
-        Ok((video, audio, encoder_name, frame_time))
+        Ok((video, audio))
     }
 
-    pub const fn encoder_name(&self) -> &'static str {
-        self.encoder_name
+    pub fn encoder_name(&self) -> &'static str {
+        self.video.as_ref().map_or("sound", |video| video.name)
     }
 
     pub fn write_video(&mut self, picture: &Nv12<'_>) -> Result<(), MediaError> {
-        let mut frame =
-            ffmpeg::frame::Video::new(Pixel::NV12, self.format.width, self.format.height);
+        let (width, height) = (self.format.width, self.format.height);
+        let mut frame = ffmpeg::frame::Video::new(Pixel::NV12, width, height);
         for (index, source) in [picture.luma, picture.chroma].into_iter().enumerate() {
             let stride = frame.stride(index);
-            let width = self.format.width as usize;
+            let width = width as usize;
             for (to, from) in frame
                 .data_mut(index)
                 .chunks_mut(stride)
@@ -138,92 +132,281 @@ impl Mp4Writer {
                 to[..width].copy_from_slice(&from[..width]);
             }
         }
+        let wanted = self.video.as_ref().map(|video| video.encoder.format());
+        if wanted == Some(Pixel::YUV420P) {
+            frame = apart(&frame);
+        }
+        self.send(frame)
+    }
+
+    pub fn write_master(&mut self, pixels: &[[u16; 4]]) -> Result<(), MediaError> {
+        let Some(video) = &self.video else {
+            return Ok(());
+        };
+        let size = (self.format.width, self.format.height);
+        let frame = planar(pixels, size, video.encoder.format());
+        self.send(frame)
+    }
+
+    fn send(&mut self, mut frame: ffmpeg::frame::Video) -> Result<(), MediaError> {
+        let Some(video) = &mut self.video else {
+            return Ok(());
+        };
         frame.set_color_space(color::Space::BT709);
         frame.set_color_range(color::Range::MPEG);
         frame.set_color_primaries(color::Primaries::BT709);
         frame.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
-        frame.set_pts(Some(self.frames));
-        self.frames += 1;
-        self.video
+        frame.set_pts(Some(video.frames));
+        video.frames += 1;
+        video
+            .encoder
             .send_frame(&frame)
             .map_err(failed("encode the video"))?;
         self.write_video_packets()
     }
 
     pub fn write_audio(&mut self, samples: &[[f32; 2]]) -> Result<(), MediaError> {
-        self.pending.extend(samples);
-        let size = self.audio.frame_size() as usize;
-        while self.pending.len() >= size {
-            self.encode_audio(size)?;
+        self.audio.push(samples)?;
+        while self.audio.pending.len() >= self.audio.block {
+            self.audio.encode(self.audio.block)?;
+            self.audio.write_packets(self.container.as_mut())?;
         }
         Ok(())
     }
 
     pub fn finish(mut self) -> Result<(), MediaError> {
-        if !self.pending.is_empty() {
-            self.encode_audio(self.pending.len())?;
+        self.audio.drain()?;
+        while !self.audio.pending.is_empty() {
+            let count = self.audio.pending.len().min(self.audio.block);
+            self.audio.encode(count)?;
+            self.audio.write_packets(self.container.as_mut())?;
         }
-        self.video.send_eof().map_err(failed("finish the video"))?;
+        if let Some(video) = &mut self.video {
+            video
+                .encoder
+                .send_eof()
+                .map_err(failed("finish the video"))?;
+        }
         self.write_video_packets()?;
-        self.audio.send_eof().map_err(failed("finish the audio"))?;
-        self.write_audio_packets()?;
+        self.audio
+            .encoder
+            .send_eof()
+            .map_err(failed("finish the audio"))?;
+        self.audio.write_packets(self.container.as_mut())?;
         if let Some(mut container) = self.container.take() {
             container
                 .write_trailer()
                 .map_err(failed("finish the output file"))?;
         }
-        std::fs::rename(&self.partial, &self.target).map_err(|error| MediaError::Failed {
-            context: "save the output file".into(),
-            source: Box::new(error),
-        })
-    }
-
-    fn encode_audio(&mut self, count: usize) -> Result<(), MediaError> {
-        let mut frame =
-            ffmpeg::frame::Audio::new(Sample::F32(Type::Planar), count, ChannelLayout::STEREO);
-        frame.set_rate(AUDIO_RATE.unsigned_abs());
-        frame.set_pts(Some(self.samples));
-        let samples: Vec<[f32; 2]> = self.pending.drain(..count).collect();
-        for channel in 0..2 {
-            for (to, from) in frame.plane_mut::<f32>(channel).iter_mut().zip(&samples) {
-                *to = from[channel];
-            }
-        }
-        self.samples += i64::try_from(count).unwrap_or(0);
-        self.audio
-            .send_frame(&frame)
-            .map_err(failed("encode the audio"))?;
-        self.write_audio_packets()
+        let is_h265 = matches!(
+            self.format.encoding.codec,
+            VideoCodec::H265 | VideoCodec::H265TenBits
+        );
+        let tagged = if is_h265 && self.video.is_some() {
+            play_on_apple(&self.partial)
+        } else {
+            Ok(())
+        };
+        tagged
+            .and_then(|()| std::fs::rename(&self.partial, &self.target))
+            .map_err(|error| MediaError::Failed {
+                context: "save the output file".into(),
+                source: Box::new(error),
+            })
     }
 
     fn write_video_packets(&mut self) -> Result<(), MediaError> {
+        let Some(video) = &mut self.video else {
+            return Ok(());
+        };
         let mut packet = ffmpeg::Packet::empty();
-        while self.video.receive_packet(&mut packet).is_ok() {
+        while video.encoder.receive_packet(&mut packet).is_ok() {
             if packet.duration() == 0 {
                 packet.set_duration(1);
             }
-            write_packet(
-                self.container.as_mut(),
-                &mut packet,
-                VIDEO_STREAM,
-                self.frame_time,
-            )?;
+            write_packet(self.container.as_mut(), &mut packet, 0, video.frame_time)?;
+        }
+        Ok(())
+    }
+}
+
+fn apart(joined: &ffmpeg::frame::Video) -> ffmpeg::frame::Video {
+    let (width, height) = (joined.width(), joined.height());
+    let mut frame = ffmpeg::frame::Video::new(Pixel::YUV420P, width, height);
+    let strides = [0, 1, 2].map(|plane| frame.stride(plane));
+    let columns = width as usize;
+    let from = joined.data(0).chunks(joined.stride(0));
+    for (to, from) in frame.data_mut(0).chunks_mut(strides[0]).zip(from) {
+        to[..columns].copy_from_slice(&from[..columns]);
+    }
+    for (plane, stride) in [(1, strides[1]), (2, strides[2])] {
+        let from = joined.data(1).chunks(joined.stride(1));
+        for (to, from) in frame.data_mut(plane).chunks_mut(stride).zip(from) {
+            let pairs = from[..columns].as_chunks::<2>().0;
+            for (to, pair) in to.iter_mut().zip(pairs) {
+                *to = pair[plane - 1];
+            }
+        }
+    }
+    frame
+}
+
+struct AudioPart {
+    encoder: ffmpeg::encoder::audio::Encoder,
+    resampler: Option<ffmpeg::software::resampling::Context>,
+    pending: VecDeque<[f32; 2]>,
+    stream: usize,
+    rate: i32,
+    block: usize,
+    samples: i64,
+}
+
+impl AudioPart {
+    fn open(encoding: &Encoding, stream: usize) -> Result<Self, MediaError> {
+        let rate = i32::try_from(encoding.sample_rate).unwrap_or(MIXED_RATE);
+        let is_plain = matches!(encoding.container, Container::Mov | Container::Wav);
+        let encoder = open_audio(rate, is_plain)?;
+        let resampler = (rate != MIXED_RATE)
+            .then(|| {
+                let planar = Sample::F32(Type::Planar);
+                let stereo = ChannelLayout::STEREO;
+                ffmpeg::software::resampling::Context::get(
+                    planar,
+                    stereo,
+                    MIXED_RATE.unsigned_abs(),
+                    planar,
+                    stereo,
+                    rate.unsigned_abs(),
+                )
+            })
+            .transpose()
+            .map_err(failed("prepare the audio converter"))?;
+        let block = match encoder.frame_size() as usize {
+            0 => UNCOMPRESSED_BLOCK,
+            size => size,
+        };
+        Ok(Self {
+            encoder,
+            resampler,
+            pending: VecDeque::new(),
+            stream,
+            rate,
+            block,
+            samples: 0,
+        })
+    }
+
+    fn capacity(&self, count: usize) -> usize {
+        let rate = usize::try_from(self.rate).unwrap_or(0);
+        count * rate / MIXED_RATE.unsigned_abs() as usize + UNCOMPRESSED_BLOCK
+    }
+
+    fn converted(&self, count: usize) -> ffmpeg::frame::Audio {
+        let size = self.capacity(count);
+        let mut frame =
+            ffmpeg::frame::Audio::new(Sample::F32(Type::Planar), size, ChannelLayout::STEREO);
+        frame.set_rate(self.rate.unsigned_abs());
+        frame
+    }
+
+    fn take(&mut self, converted: &ffmpeg::frame::Audio) {
+        let (left, right) = (converted.plane::<f32>(0), converted.plane::<f32>(1));
+        let both = left.iter().zip(right).map(|(left, right)| [*left, *right]);
+        self.pending.extend(both.take(converted.samples()));
+    }
+
+    fn push(&mut self, samples: &[[f32; 2]]) -> Result<(), MediaError> {
+        if self.resampler.is_none() {
+            self.pending.extend(samples);
+            return Ok(());
+        }
+        for block in samples.chunks(UNCOMPRESSED_BLOCK) {
+            let input = planar_sound(block, MIXED_RATE);
+            let mut output = self.converted(block.len());
+            if let Some(resampler) = &mut self.resampler {
+                resampler
+                    .run(&input, &mut output)
+                    .map_err(failed("convert the audio"))?;
+            }
+            self.take(&output);
         }
         Ok(())
     }
 
-    fn write_audio_packets(&mut self) -> Result<(), MediaError> {
+    fn drain(&mut self) -> Result<(), MediaError> {
+        let mut output = self.converted(UNCOMPRESSED_BLOCK);
+        if let Some(resampler) = &mut self.resampler {
+            resampler
+                .flush(&mut output)
+                .map_err(failed("convert the audio"))?;
+            self.take(&output);
+        }
+        Ok(())
+    }
+
+    fn encode(&mut self, count: usize) -> Result<(), MediaError> {
+        let samples: Vec<[f32; 2]> = self.pending.drain(..count).collect();
+        let mut frame = if self.encoder.format() == Sample::I32(Type::Packed) {
+            whole_sound(&samples, self.rate)
+        } else {
+            planar_sound(&samples, self.rate)
+        };
+        frame.set_pts(Some(self.samples));
+        self.samples += i64::try_from(count).unwrap_or(0);
+        self.encoder
+            .send_frame(&frame)
+            .map_err(failed("encode the audio"))
+    }
+
+    fn write_packets(
+        &mut self,
+        mut container: Option<&mut ffmpeg::format::context::Output>,
+    ) -> Result<(), MediaError> {
         let mut packet = ffmpeg::Packet::empty();
-        while self.audio.receive_packet(&mut packet).is_ok() {
+        while self.encoder.receive_packet(&mut packet).is_ok() {
             write_packet(
-                self.container.as_mut(),
+                container.as_deref_mut(),
                 &mut packet,
-                AUDIO_STREAM,
-                Rational(1, AUDIO_RATE),
+                self.stream,
+                Rational(1, self.rate),
             )?;
         }
         Ok(())
     }
+}
+
+fn planar_sound(samples: &[[f32; 2]], rate: i32) -> ffmpeg::frame::Audio {
+    let format = Sample::F32(Type::Planar);
+    let mut frame = ffmpeg::frame::Audio::new(format, samples.len(), ChannelLayout::STEREO);
+    frame.set_rate(rate.unsigned_abs());
+    for channel in 0..2 {
+        for (to, from) in frame.plane_mut::<f32>(channel).iter_mut().zip(samples) {
+            *to = from[channel];
+        }
+    }
+    frame
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a sound level is limited before it becomes a whole number"
+)]
+fn whole_sound(samples: &[[f32; 2]], rate: i32) -> ffmpeg::frame::Audio {
+    let format = Sample::I32(Type::Packed);
+    let mut frame = ffmpeg::frame::Audio::new(format, samples.len(), ChannelLayout::STEREO);
+    frame.set_rate(rate.unsigned_abs());
+    let levels = samples.iter().flatten();
+    for (to, from) in frame
+        .data_mut(0)
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(levels)
+    {
+        let level = f64::from(from.clamp(-1.0, 1.0)) * f64::from(i32::MAX);
+        *to = (level as i32).to_ne_bytes();
+    }
+    frame
 }
 
 impl Drop for Mp4Writer {
@@ -267,65 +450,27 @@ fn partial_path(target: &Path) -> PathBuf {
     target.with_file_name(name)
 }
 
-fn open_video(
-    format: VideoFormat,
-) -> Result<(ffmpeg::encoder::video::Encoder, &'static str, Rational), MediaError> {
-    let part = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
-    let rate = Rational(part(format.frame_rate.num()), part(format.frame_rate.den()));
-    let mut last = ffmpeg::Error::EncoderNotFound;
-    let bit_rate = format.encoding.video_bit_rate;
-    for name in encoders(format.encoding.codec) {
-        let Some(found) = ffmpeg::encoder::find_by_name(name) else {
-            continue;
-        };
-        let opened = codec::context::Context::new_with_codec(found)
-            .encoder()
-            .video()
-            .and_then(|mut encoder| {
-                encoder.set_width(format.width);
-                encoder.set_height(format.height);
-                encoder.set_format(Pixel::NV12);
-                encoder.set_time_base(rate.invert());
-                encoder.set_frame_rate(Some(rate));
-                encoder.set_bit_rate(bit_rate);
-                encoder.set_max_bit_rate(bit_rate * 3 / 2);
-                encoder.set_gop(60);
-                encoder.set_max_b_frames(0);
-                encoder.set_colorspace(color::Space::BT709);
-                encoder.set_color_range(color::Range::MPEG);
-                encoder.set_color_primaries(color::Primaries::BT709);
-                encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
-                encoder.set_flags(codec::Flags::GLOBAL_HEADER);
-                encoder.open_as(found)
-            });
-        match opened {
-            Ok(encoder) => {
-                tracing::info!(name, "video encoder opened");
-                return Ok((encoder, name, rate.invert()));
-            }
-            Err(error) => {
-                tracing::debug!(name, %error, "video encoder not available");
-                last = error;
-            }
-        }
-    }
-    Err(failed("open a video encoder")(last))
-}
-
-fn open_audio() -> Result<ffmpeg::encoder::audio::Encoder, MediaError> {
+fn open_audio(rate: i32, is_plain: bool) -> Result<ffmpeg::encoder::audio::Encoder, MediaError> {
     let open = failed("open the audio encoder");
-    let found = ffmpeg::encoder::find(codec::Id::AAC)
+    let (id, format) = if is_plain {
+        (codec::Id::PCM_S24LE, Sample::I32(Type::Packed))
+    } else {
+        (codec::Id::AAC, Sample::F32(Type::Planar))
+    };
+    let found = ffmpeg::encoder::find(id)
         .ok_or(ffmpeg::Error::EncoderNotFound)
         .map_err(&open)?;
     codec::context::Context::new_with_codec(found)
         .encoder()
         .audio()
         .and_then(|mut encoder| {
-            encoder.set_rate(AUDIO_RATE);
+            encoder.set_rate(rate);
             encoder.set_channel_layout(ChannelLayout::STEREO);
-            encoder.set_format(Sample::F32(Type::Planar));
-            encoder.set_bit_rate(AUDIO_BIT_RATE);
-            encoder.set_time_base((1, AUDIO_RATE));
+            encoder.set_format(format);
+            if !is_plain {
+                encoder.set_bit_rate(AUDIO_BIT_RATE);
+            }
+            encoder.set_time_base((1, rate));
             encoder.set_flags(codec::Flags::GLOBAL_HEADER);
             encoder.open_as(found)
         })

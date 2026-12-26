@@ -81,6 +81,7 @@ pub struct VideoReader {
     current: Option<Picture>,
     next: Option<Picture>,
     draining: bool,
+    reach: TimeCode,
 }
 
 impl VideoReader {
@@ -109,6 +110,7 @@ impl VideoReader {
             current: None,
             next: None,
             draining: false,
+            reach: TimeCode::ZERO,
             input,
         })
     }
@@ -149,6 +151,38 @@ impl VideoReader {
         if !self.draining && far_ahead || behind {
             self.jump(time)?;
         }
+        self.advance(time)
+    }
+
+    pub fn thumbnail_at(
+        &mut self,
+        time: TimeCode,
+        height: u32,
+    ) -> Result<Option<Thumbnail>, MediaError> {
+        self.picture_near(time)?;
+        let picture = self.current();
+        picture
+            .map(|picture| upright(picture, self.rotation, height))
+            .transpose()
+    }
+
+    fn picture_near(&mut self, time: TimeCode) -> Result<(), MediaError> {
+        let shown = self.current().map(|picture| picture.time);
+        match shown.filter(|shown| *shown <= time) {
+            None => self.picture_at(time)?,
+            Some(shown) if (time - shown) + (time - shown) <= self.reach => self.advance(time)?,
+            Some(_) => {
+                self.jump(time)?;
+                self.current = self.decode()?;
+                let first = self.current().map_or(time, |picture| picture.time);
+                self.reach = self.reach.max(time - first);
+                self.advance(time)?
+            }
+        };
+        Ok(())
+    }
+
+    fn advance(&mut self, time: TimeCode) -> Result<Option<&Picture>, MediaError> {
         loop {
             if self.next.is_none() {
                 self.next = self.decode()?;
@@ -234,9 +268,8 @@ impl VideoReader {
                 .is_some_and(|format| matches!(format.nb_components(), 2 | 4));
         let depth = match source {
             Pixel::YUV420P | Pixel::YUVJ420P => Depth::Eight,
-            Pixel::YUV420P10LE => Depth::Ten,
-            _ if transfer == Transfer::Sdr => Depth::Eight,
-            _ => Depth::Ten,
+            _ if transfer != Transfer::Sdr || is_deep(source) => Depth::Ten,
+            _ => Depth::Eight,
         };
         let native = matches!(
             source,
@@ -259,6 +292,20 @@ impl VideoReader {
             transparent,
         })
     }
+}
+
+fn is_deep(format: Pixel) -> bool {
+    let Some(about) = format.descriptor() else {
+        return false;
+    };
+    let shared = i32::from(about.log2_chroma_w() + about.log2_chroma_h());
+    let eight_bits = match about.nb_components() {
+        1 => 8,
+        2 => 16,
+        3 => 8 + (16 >> shared),
+        _ => 16 + (16 >> shared),
+    };
+    about.bits_per_pixel() > eight_bits
 }
 
 fn convert(
@@ -297,16 +344,6 @@ fn fitted(width: u32, height: u32) -> (u32, u32) {
     }
     let scaled = |side: u32| (side.div_ceil(2) * MAX_SIDE / longest * 2).clamp(2, MAX_SIDE);
     (scaled(width), scaled(height))
-}
-
-pub fn thumbnail(path: &Path, at: TimeCode, height: u32) -> Result<Thumbnail, MediaError> {
-    let mut reader = VideoReader::open(path)?;
-    let rotation = reader.rotation();
-    reader.picture_at(at)?;
-    let picture = reader
-        .current()
-        .ok_or_else(|| MediaError::Unsupported(path.display().to_string()))?;
-    upright(picture, rotation, height)
 }
 
 fn upright(picture: &Picture, rotation: i32, height: u32) -> Result<Thumbnail, MediaError> {

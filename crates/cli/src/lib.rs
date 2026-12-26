@@ -1,6 +1,7 @@
 mod brand;
 mod effects;
 mod examples;
+mod formats;
 mod messages;
 mod options;
 mod publishing;
@@ -15,13 +16,15 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BrandService,
     BriefDto, ClipKind, EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService,
-    ExportDto, ExportService, FormatDto, JobId, JobOutcome, JobService, JobState, LanguageDto,
-    MediaLibraryService, PostService, ProjectService, RhythmService, ServiceError, SettingsService,
-    SubtitleOutputDto, SubtitleService, SupportService, TICKS_PER_SECOND, TimelineCommandDto,
-    TimelineDto, TimelineService, ToolboxService, TrackDto, VoiceService, WebMediaService,
+    ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome,
+    JobService, JobState, LanguageDto, MediaLibraryService, PostService, ProjectService,
+    RhythmService, ServiceError, SettingsService, SubtitleOutputDto, SubtitleService,
+    SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+    ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use effects::{EffectAction, Target};
 pub use examples::ExampleAction;
+pub use formats::{File, FormatAction};
 use futures_util::StreamExt;
 pub use options::OptionAction;
 pub use publishing::{Opinion, Platform, PostAction, PostLanguage};
@@ -52,6 +55,7 @@ pub trait Services:
     + BrandService
     + PostService
     + EffectPresetService
+    + ExchangeService
     + SubtitleService
 {
 }
@@ -74,6 +78,7 @@ impl<T> Services for T where
         + BrandService
         + PostService
         + EffectPresetService
+        + ExchangeService
         + SubtitleService
 {
 }
@@ -289,7 +294,7 @@ pub enum Command {
     Undo { project: Uuid },
     #[command(about = "Rehace el último cambio")]
     Redo { project: Uuid },
-    #[command(about = "Exporta a MP4")]
+    #[command(about = "Exporta el vídeo")]
     Export {
         project: Uuid,
         output: String,
@@ -310,6 +315,13 @@ pub enum Command {
             help = "Dónde van los subtítulos: en el vídeo, en un archivo aparte o en los dos"
         )]
         subtitles: Subtitles,
+        #[command(flatten)]
+        file: formats::File,
+    },
+    #[command(about = "Formatos de archivo, lienzo e intercambio con otros editores")]
+    Formats {
+        #[command(subcommand)]
+        action: formats::FormatAction,
     },
     #[command(
         about = "Di si te gusta el último vídeo exportado de un proyecto, para que la IA aprenda"
@@ -415,10 +427,7 @@ pub async fn run<S: Services>(
             output,
             name,
         } => make(services, name, files, brief.into(), output, out).await?,
-        Command::New { name } => {
-            let project = services.create(name).await?;
-            writeln!(out, "{}", project.id)?;
-        }
+        Command::New { name } => create(services, name, out).await?,
         Command::List => {
             for project in services.list().await? {
                 writeln!(out, "{}  {}", project.id, project.name)?;
@@ -460,6 +469,7 @@ pub async fn run<S: Services>(
             formats,
             keep_loudness,
             platform,
+            file,
             subtitles,
         } => {
             let options = ExportDto {
@@ -467,8 +477,9 @@ pub async fn run<S: Services>(
                 platform: platform.map(Into::into),
                 ..export_options(output, &formats, !keep_loudness)
             };
-            export(services, project, options, out).await?;
+            formats::deliver(services, project, options, file, out).await?;
         }
+        Command::Formats { action } => formats::run(services, action, out).await?,
         Command::Profile {
             content,
             audience,
@@ -508,6 +519,16 @@ pub async fn run<S: Services>(
         Command::Space { action } => support::space(services, action, out).await?,
         Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,
     }
+    Ok(())
+}
+
+async fn create<S: Services>(
+    services: &S,
+    name: String,
+    out: &mut (dyn Write + Send),
+) -> Result<(), CliError> {
+    let project = services.create(name).await?;
+    writeln!(out, "{}", project.id)?;
     Ok(())
 }
 
@@ -577,6 +598,7 @@ fn export_options(output: String, formats: &[String], social_loudness: bool) -> 
         formats: chosen.collect(),
         social_loudness,
         platform: None,
+        settings: ExportSettingsDto::default(),
         subtitles: SubtitleOutputDto::InVideo,
     }
 }
@@ -592,7 +614,12 @@ async fn export<S: Services>(
     }
     publishing::warn_about_length(services, project, options.platform, out).await?;
     let job = services.export(project, options).await?;
-    finish(services, job, "Exportación", out).await?;
+    let done = finish(services, job, "Exportación", out).await?;
+    if let JobOutcome::Exported { paths } = done {
+        for path in paths {
+            writeln!(out, "{path}")?;
+        }
+    }
     web::remind(services, project, out).await
 }
 
@@ -720,6 +747,7 @@ async fn make<S: Services>(
         formats: Vec::new(),
         social_loudness: true,
         platform: None,
+        settings: ExportSettingsDto::default(),
         subtitles: SubtitleOutputDto::InVideo,
     };
     export(services, project, options, out).await

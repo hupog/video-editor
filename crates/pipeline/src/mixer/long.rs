@@ -151,6 +151,7 @@ fn a_long_timeline_is_exported() {
         output: folder.path().join("out.mp4"),
         loudness: Some(-14.0),
         encoding: Encoding::default(),
+        range: None,
     };
     let started = Instant::now();
     GpuExporter::default()

@@ -307,6 +307,10 @@ pub trait VideoSurface: Send + Sync {
 
 **Codificadores H.264, por orden:** Windows, `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf`. macOS, `h264_videotoolbox`. Se prueba uno real al arrancar, no basta con que aparezca en la lista.
 
+**Codificadores H.265, por orden:** Windows, `hevc_nvenc` → `hevc_qsv` → `hevc_amf` → `hevc_mf` → `libkvazaar` (procesador, 8 bits). macOS, `hevc_videotoolbox`. En 10 bits no hay alternativa por procesador. ProRes usa `prores_ks`; DNxHR, `dnxhd`. Todos están en la compilación LGPL.
+
+**Salida de 10 bits:** el compositor trabaja en coma flotante de 16 bits. `render::Master` lee esa imagen con 10 bits y color 4:4:4, y `media-io` la reduce a lo que pide cada codificador. H.264 y H.265 de 8 bits siguen por NV12.
+
 **Licencia de FFmpeg:** compilación LGPL v3 con enlace dinámico. El instalador debe incluir la licencia, indicar cómo obtener el código fuente y permitir sustituir las DLL. Las patentes de H.264 y AAC son un asunto aparte que conviene consultar con legal. La versión se fija y se archiva con su hash, porque la descarga "latest" cambia a diario.
 
 ## 11. Concurrencia

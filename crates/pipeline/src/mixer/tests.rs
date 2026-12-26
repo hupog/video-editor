@@ -387,3 +387,22 @@ fn a_missing_file_is_silent_in_the_preview_and_an_error_in_the_export() {
     };
     assert!(check_recordings(scene).is_err());
 }
+
+#[test]
+fn a_cancelled_mix_stops_instead_of_giving_silence() {
+    let (mut studio, recordings) =
+        Studio::new(|folder| vec![recorded(folder, "a.wav", 48_000, 2, &[6553; 96_000])]);
+    let heard = clip(&recordings[0], 0, 1000, 0, (1, 1));
+    studio.track(TrackState::default(), vec![heard]);
+    let cancel = CancelFlag::default();
+    cancel.cancel();
+    let scene = Scene {
+        timeline: &studio.timeline,
+        assets: &studio.assets,
+        unreadable: Unreadable::Silence,
+        cancel: &cancel,
+        metered: false,
+    };
+    let stopped = Mixer::starting(scene, 0).next_block();
+    assert!(matches!(stopped, Err(MediaError::Cancelled)));
+}

@@ -1,6 +1,7 @@
 mod brand;
 mod current;
 mod effects;
+mod formats;
 mod publishing;
 mod rhythm;
 mod sound;
@@ -17,6 +18,7 @@ const TABLES: &[&[ToolOption]] = &[
     brand::OPTIONS,
     current::OPTIONS,
     effects::OPTIONS,
+    formats::OPTIONS,
     publishing::OPTIONS,
     rhythm::OPTIONS,
     sound::OPTIONS,

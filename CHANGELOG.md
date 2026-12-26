@@ -11,6 +11,9 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Kit de marca:** colores, tipografías, logos, intro, cierre y plantillas en un archivo que se lleva a otro equipo.
 - **Publicar:** ajustes para TikTok, Reels, Shorts, LinkedIn y YouTube, texto con hashtags y valoración del resultado.
 - **Espacio y diagnóstico:** límite para las copias ligeras, registros que se conservan y un informe sin datos personales.
+- **Formatos de cine:** exportar en H.265, ProRes, DNxHR, solo sonido o imágenes, hasta 4K y de 23,976 a 60 fps. También solo una parte, y varios archivos en cola.
+- **Lienzo y fotogramas del proyecto:** cualquier medida, como 2.39:1, sin perder la sincronía.
+- **Otros editores:** llevar y traer montajes en FCPXML y EDL, con aviso de lo que no se ha podido pasar.
 - **Secuencias anidadas, multicámara, voz en off con archivo adjunto y material de internet** con su licencia.
 - **Máscaras que siguen una cara**, para aclararla o taparla.
 - **Aprender de ejemplos:** los vídeos exportados y los que se añadan guían los borradores.
@@ -20,18 +23,26 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Títulos con diseño propio:** contorno, sombra, fondo, alineación y espacios, con entradas y salidas animadas. También en los subtítulos.
 - **Gráficos listos:** rótulo con nombre y cargo, créditos, contador, cuenta atrás y barra de progreso.
 - **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.
+- **Efectos:** 20 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
 - **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
 
 ### Corregido
 - La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.
 - La IA local rechazaba todas las peticiones con versiones recientes de Ollama.
 - Dos exportaciones a la vez podían quedarse bloqueadas.
+- Los vídeos de 10 bits perdían matices al leerse.
 - Un archivo de sonido manipulado cerraba el programa.
 - Exportar a varios formatos podía sustituir vídeos anteriores.
+- La memoria crecía sin parar al leer vídeos y sonidos.
+- El sonido que no estaba a 48 kHz sonaba hasta 40 ms tarde y perdía fragmentos.
+- El sonido de un vídeo largo ocupaba varios GB y tardaba en empezar; ahora se mezcla por partes.
+- El editor redibujaba la ventana sin parar aunque no se hiciera nada.
+- Las miniaturas de un proyecto con muchos cortes tardaban el doble en aparecer.
 - Los colores elegidos para los textos salían más claros en la imagen.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.
+- Desde la línea de comandos, exportar ya no sustituye un archivo que existe si no se añade `--replace`.
 - El permiso para la IA en la nube se vuelve a pedir una vez.
 
 ## 0.0.1

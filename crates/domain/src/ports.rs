@@ -1,6 +1,6 @@
 use crate::brand::BrandKit;
 use crate::effects::EffectPreset;
-use crate::encoding::Encoding;
+use crate::encoding::{Encoding, VideoCodec};
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
@@ -11,7 +11,7 @@ use crate::project::{
     Project, StoredProject, VoiceScript,
 };
 use crate::publishing::Post;
-use crate::time::TimeCode;
+use crate::time::{TimeCode, TimeRange};
 use crate::timeline::Timeline;
 use crate::toolbox::{ToolDefaults, ToolView};
 use crate::web::Credit;
@@ -151,9 +151,14 @@ pub struct ExportRequest {
     pub output: PathBuf,
     pub loudness: Option<f64>,
     pub encoding: Encoding,
+    pub range: Option<TimeRange>,
 }
 
 pub trait VideoExporter: Send + Sync {
+    fn codecs(&self) -> Vec<VideoCodec> {
+        vec![VideoCodec::H264]
+    }
+
     fn export(
         &self,
         request: &ExportRequest,
@@ -196,6 +201,7 @@ pub trait SoundMatcher: Send + Sync {
 
 pub trait MediaPreview: Send + Sync {
     fn thumbnail(&self, asset: &Asset, at: TimeCode) -> Result<Thumbnail, MediaError>;
+    fn close_thumbnails(&self) {}
     fn waveform(&self, asset: &Asset, cancel: &CancelFlag) -> Result<Vec<u8>, MediaError>;
 }
 

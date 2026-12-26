@@ -1,5 +1,5 @@
 use crate::painter::Painter;
-use crate::soundtrack::{SoundRequest, feed_sound};
+use crate::soundtrack::{SoundOrders, feed_sound};
 use audio::AudioOutput;
 use domain::{
     Asset, AssetId, Levels, LightCopies, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode,
@@ -153,7 +153,7 @@ struct Engine {
     fonts: PathBuf,
     painter: Option<Painter>,
     scene: Option<(Arc<Timeline>, Arc<Assets>)>,
-    sound: Sender<SoundRequest>,
+    sound: SoundOrders,
     playing: bool,
     drawn: Option<TimeCode>,
     sequence: u64,
@@ -180,7 +180,7 @@ impl Engine {
     fn new(status: Arc<Mutex<Status>>, fonts: PathBuf) -> Self {
         let output = AudioOutput::open();
         let feed = output.feed();
-        let (sound, requests) = channel();
+        let (sender, requests) = channel();
         std::thread::spawn(move || feed_sound(&requests, feed));
         Self {
             status,
@@ -189,7 +189,7 @@ impl Engine {
             fonts,
             painter: None,
             scene: None,
-            sound,
+            sound: SoundOrders::new(sender),
             playing: false,
             drawn: None,
             sequence: 0,
@@ -224,9 +224,7 @@ impl Engine {
                 self.drawn = None;
             }
             Command::Show(timeline, assets, pictures) => {
-                if self.sound.send((Arc::clone(&timeline), assets)).is_err() {
-                    tracing::error!("the sound thread is not running");
-                }
+                self.sound.show(Arc::clone(&timeline), assets);
                 self.scene = Some((timeline, pictures));
                 self.drawn = None;
             }
@@ -240,7 +238,7 @@ impl Engine {
                     time(self.output.position_ns(0)) >= timeline.duration()
                 });
                 if ended {
-                    self.output.seek_ns(0);
+                    self.go_to(0);
                 }
                 self.playing = true;
                 self.overloaded = false;
@@ -255,16 +253,23 @@ impl Engine {
                 self.pause_at(shown);
             }
             Command::Seek(to) => {
-                self.output.seek_ns(nanos(to));
+                self.go_to(nanos(to));
                 self.drawn = None;
             }
+        }
+    }
+
+    fn go_to(&mut self, nanos: i64) {
+        self.output.seek_ns(nanos);
+        if self.output.ready_sample().is_none() {
+            self.sound.again();
         }
     }
 
     fn pause_at(&mut self, position: TimeCode) {
         self.playing = false;
         self.output.set_playing(false);
-        self.output.seek_ns(nanos(position));
+        self.go_to(nanos(position));
         self.drawn = None;
     }
 

@@ -15,6 +15,7 @@ const USUAL_FAMILY: &str = "Poppins";
 const SINGLE_WORD_RAISE: f32 = 0.04;
 const CACHED: usize = 64;
 const KEPT_SHAPES: usize = 16;
+const KEPT_BYTES: usize = 128 << 20;
 const LINE: f32 = 1.18;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,11 +142,23 @@ const fn color([red, green, blue]: [u8; 3]) -> Color {
     Color::rgb(red, green, blue)
 }
 
+fn keep_within<Known>(images: &mut Vec<(Known, Arc<TextImage>)>, most: usize) {
+    let mut used = 0;
+    let kept = images.iter().rev().take_while(|(_, image)| {
+        used += image.pixels.len();
+        used <= most
+    });
+    let gone = images.len() - kept.count().max(1);
+    images.drain(..gone);
+}
+
+type SizedShape = (Shape, (u32, u32));
+
 pub struct TextEngine {
     fonts: FontSystem,
     glyphs: SwashCache,
     images: Vec<(Request, Arc<TextImage>)>,
-    shapes: Vec<(Shape, (u32, u32), Arc<TextImage>)>,
+    shapes: Vec<(SizedShape, Arc<TextImage>)>,
     kit: KitFonts,
 }
 
@@ -307,8 +320,8 @@ impl TextEngine {
         let known = self
             .shapes
             .iter()
-            .find(|(known, size, _)| known == shape && *size == canvas);
-        if let Some((.., image)) = known {
+            .find(|((known, size), _)| known == shape && *size == canvas);
+        if let Some((_, image)) = known {
             return Arc::clone(image);
         }
         if self.shapes.len() >= KEPT_SHAPES {
@@ -323,7 +336,8 @@ impl TextEngine {
             center_y: (canvas.1 / 2) as i32,
         });
         self.shapes
-            .push((shape.clone(), canvas, Arc::clone(&image)));
+            .push(((shape.clone(), canvas), Arc::clone(&image)));
+        keep_within(&mut self.shapes, KEPT_BYTES);
         image
     }
 
@@ -346,6 +360,7 @@ impl TextEngine {
         }
         let image = Arc::new(self.drawn(&request));
         self.images.push((request, Arc::clone(&image)));
+        keep_within(&mut self.images, KEPT_BYTES);
         image
     }
 
@@ -395,6 +410,7 @@ impl TextEngine {
         }
         area.0[0] = area.0[0].min(area.1[0]).max(0.0);
         area.1[0] -= area.0[0];
+        let margin = margin.min(LARGEST_SIDE.saturating_sub(width as usize) / 2);
         let columns = width as usize + margin * 2;
         let rows = (area.1[1].ceil() as usize + margin * 2).min(LARGEST_SIDE);
         let fill = self.filled(&buffer, request, (columns, rows), margin);
@@ -413,8 +429,9 @@ impl TextEngine {
         }
         let mut center_x = (request.canvas.0 / 2) as i32;
         if style.align != TextAlign::Center {
-            let from = area.0[0] as usize;
-            let to = ((area.0[0] + area.1[0]).ceil() as usize + margin * 2).min(columns);
+            let from = (area.0[0] as usize).min(columns - 1);
+            let to = (area.0[0] + area.1[0]).ceil() as usize + margin * 2;
+            let to = to.clamp(from + 1, columns);
             center_x += (from + to) as i32 / 2 - columns as i32 / 2;
             sheet = sheet.cropped(from, to);
         }
@@ -601,6 +618,63 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &same));
         assert_ne!(first.pixels, second.pixels);
         assert!(count(&first, |pixel| *pixel == [255, 213, 46, 255]) > 100);
+    }
+
+    fn heavy() -> TextStyle {
+        TextStyle {
+            size: 2.5,
+            outline_width: 0.3,
+            shadow: Some(domain::TextShadow {
+                color: [0; 3],
+                opacity: 1.0,
+                distance: 1.0,
+                blur: 1.0,
+                angle: 45.0,
+            }),
+            ..TextStyle::default()
+        }
+    }
+
+    #[test]
+    fn a_design_never_makes_a_picture_that_the_graphics_card_refuses() {
+        let mut engine = TextEngine::default();
+        for canvas in [(8192, 4320), (2, 8192)] {
+            let image = engine.title("Hola", usual(&heavy()), canvas);
+            assert!((1..=8192).contains(&image.width), "{}", image.width);
+            assert!((1..=8192).contains(&image.height), "{}", image.height);
+        }
+        let design = TextStyle {
+            outline_width: 0.0,
+            align: TextAlign::Left,
+            ..TextStyle::default()
+        };
+        for text in ["", "\n"] {
+            let image = engine.title(text, usual(&design), CANVAS);
+            assert!(image.width > 0 && image.height > 0);
+        }
+    }
+
+    #[test]
+    fn the_latest_pictures_are_kept_within_a_limit_of_memory() {
+        let picture = |bytes| {
+            Arc::new(TextImage {
+                width: 1,
+                height: 1,
+                pixels: Arc::new(vec![0; bytes]),
+                center_x: 0,
+                center_y: 0,
+            })
+        };
+        let mut images = Vec::new();
+        for number in 0..10 {
+            images.push((number, picture(400)));
+            keep_within(&mut images, 1000);
+        }
+        let kept: Vec<_> = images.iter().map(|(number, _)| *number).collect();
+        assert_eq!(kept, [8, 9]);
+        images.push((10, picture(5000)));
+        keep_within(&mut images, 1000);
+        assert_eq!((images.len(), images[0].0), (1, 10));
     }
 
     #[test]

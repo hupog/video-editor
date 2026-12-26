@@ -8,6 +8,7 @@ use std::path::Path;
 const FILTER_ROOM: usize = 1024;
 const PREROLL: TimeCode = TimeCode::from_millis(200);
 const LONGEST_FRAME: TimeCode = TimeCode::from_millis(60_000);
+const LONGEST_GAP: TimeCode = TimeCode::from_millis(3600 * 1000);
 const LONGEST: TimeCode = TimeCode::from_millis(24 * 3600 * 1000);
 const LOUDEST: f32 = 1000.0;
 const MAX_DRIFT_MS: i64 = 20;
@@ -95,6 +96,18 @@ impl SoundReader {
         }
     }
 
+    fn next_near(&mut self, cancel: &CancelFlag) -> Result<Option<(i64, Vec<f32>)>, MediaError> {
+        let before = self.cursor;
+        let found = self.next_samples(cancel)?;
+        let gap = before.zip(found.as_ref()).map(|(end, (at, _))| at - end);
+        if gap.is_some_and(|gap| gap > self.format.frames(LONGEST_GAP)) {
+            return Err(MediaError::Unsupported(
+                "the sound has a gap of more than an hour".into(),
+            ));
+        }
+        Ok(found)
+    }
+
     fn feed(&mut self) -> Result<(), MediaError> {
         match next_packet(&mut self.input) {
             Ok(packet) if packet.stream() != self.stream => Ok(()),
@@ -179,7 +192,11 @@ pub fn read_audio(
         limit: range.map(|range| format.frames(range.duration())),
         format,
     };
-    while let Some((at, values)) = reader.next_samples(cancel)? {
+    let next = |reader: &mut SoundReader| match range {
+        Some(_) => reader.next_samples(cancel),
+        None => reader.next_near(cancel),
+    };
+    while let Some((at, values)) = next(&mut reader)? {
         output.write(at, &values)?;
         if matches!((reader.cursor, output.limit), (Some(end), Some(limit)) if end >= limit) {
             break;
@@ -200,7 +217,7 @@ pub fn visit_audio(
 ) -> Result<(), MediaError> {
     let mut reader = SoundReader::open(path, TimeCode::ZERO, TimeCode::ZERO, format)?;
     let longest = format.frames(LONGEST);
-    while let Some((at, values)) = reader.next_samples(cancel)? {
+    while let Some((at, values)) = reader.next_near(cancel)? {
         for (frame, position) in values.chunks_exact(format.channels).zip(at..) {
             if position >= longest {
                 return Err(too_long());
