@@ -46,6 +46,17 @@ fn speakers<'a>(
         .collect()
 }
 
+fn is_over_another_voice(voices: &[(&Clip, &Analysis)], clip: &Clip, cut: &Cut) -> bool {
+    voices.iter().any(|(other, analysis)| {
+        let is_other = other.id != clip.id && (other.link.is_none() || other.link != clip.link);
+        let speaks = |shown| analysis.transcript.words_within(shown).next().is_some();
+        is_other
+            && other.start < cut.end
+            && cut.start < other.end()
+            && other.source_range().is_some_and(speaks)
+    })
+}
+
 fn reaching_the_edges(analysis: &Analysis, cut: Cut, shown: TimeRange) -> Cut {
     let margin = TimeCode::from_ticks(KEPT_PAUSE.ticks() / 2);
     let is_empty = |from, to| {
@@ -214,12 +225,18 @@ pub(crate) fn cleaned(
     analyses: &Analyses,
     catalog: &AssetCatalog,
 ) -> Cleaned {
+    let voices = speakers(timeline, &Chosen::new(timeline, &[]), analyses);
     let mut wanted: Vec<_> = speakers(timeline, chosen, analyses)
         .into_iter()
         .filter_map(|(clip, analysis)| Some((clip, analysis, clip.source_range()?)))
         .flat_map(|(clip, analysis, shown)| {
             let cuts = wanted(analysis, shown, pauses).into_iter();
-            cuts.filter_map(|cut| Some((clip.id, on_timeline(timeline, clip, cut)?)))
+            let placed = cuts.filter_map(|cut| on_timeline(timeline, clip, cut));
+            let alone: Vec<_> = placed
+                .filter(|cut| !is_over_another_voice(&voices, clip, cut))
+                .map(|cut| (clip.id, cut))
+                .collect();
+            alone
         })
         .collect();
     wanted.sort_by_key(|(_, cut)| std::cmp::Reverse(cut.start));

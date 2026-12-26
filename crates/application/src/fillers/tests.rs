@@ -226,3 +226,36 @@ fn the_words_of_a_song_are_not_fillers() {
     }
     assert_eq!(talk.cleaned(BOTH).cuts.len(), 0);
 }
+
+#[test]
+fn a_pause_is_kept_while_another_person_speaks() {
+    let mut talk = talk(Speed::NORMAL);
+    let other = AssetId::generate();
+    let facts = AssetFacts {
+        duration: Some(ms(20_000)),
+        has_video: false,
+        has_audio: true,
+    };
+    talk.catalog.insert(other, facts);
+    let answer = analysis(&[("Claro", 2200, 3800)], &[(4000, 20_000)]);
+    talk.analyses.insert(other, answer);
+    let track = TrackId::generate();
+    let content = Content::Asset {
+        asset_id: other,
+        source_start: TimeCode::ZERO,
+        speed: Speed::NORMAL,
+    };
+    let clip = Clip::new(ClipId::generate(), TimeCode::ZERO, ms(5000), content);
+    let commands = [
+        crate::manual::add_track(track, TrackKind::Audio, "B"),
+        EditCommand::AddClips {
+            clips: vec![(track, clip)],
+            placement: Placement::Strict,
+        },
+    ];
+    talk.timeline = domain::apply(&talk.timeline, &commands, &talk.catalog).unwrap();
+    let after = talk.applied(BOTH);
+    let voice = sources(after.track(talk.tracks[1]).unwrap());
+    assert_eq!(voice, [(0, 5000)]);
+    assert_eq!(sources(after.track(track).unwrap()), [(0, 5000)]);
+}
