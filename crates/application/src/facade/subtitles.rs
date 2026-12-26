@@ -142,7 +142,7 @@ impl Shared {
         })
     }
 
-    fn export_subtitles(&self, id: ProjectId, path: &Path) -> Result<()> {
+    fn export_subtitles(&self, id: ProjectId, path: &Path, replaces: bool) -> Result<String> {
         let is = |format: SubtitleFormatDto| {
             path.extension()
                 .is_some_and(|own| own.eq_ignore_ascii_case(format.extension()))
@@ -156,7 +156,7 @@ impl Shared {
         if cues.is_empty() {
             return Err(invalid("the video has no captions"));
         }
-        save(path, &cues, format, true).map(drop)
+        save(path, &cues, format, replaces).map(|path| path.display().to_string())
     }
 }
 
@@ -167,8 +167,13 @@ impl SubtitleService for Core {
         blocking(move || shared.import_subtitles(id, Path::new(&path))).await
     }
 
-    async fn export_subtitles(&self, project: Uuid, path: String) -> Result<()> {
+    async fn export_subtitles(
+        &self,
+        project: Uuid,
+        path: String,
+        replaces: bool,
+    ) -> Result<String> {
         let (shared, id) = (Arc::clone(&self.shared), ProjectId::from_uuid(project));
-        blocking(move || shared.export_subtitles(id, Path::new(&path))).await
+        blocking(move || shared.export_subtitles(id, Path::new(&path), replaces)).await
     }
 }

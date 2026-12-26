@@ -1490,10 +1490,7 @@ impl Editor {
             captions::Message::SavedAs(Some(path)) => {
                 let path = path.to_string_lossy().into_owned();
                 return Task::perform(
-                    async move {
-                        services.export_subtitles(id, path.clone()).await?;
-                        Ok(path)
-                    },
+                    async move { services.export_subtitles(id, path, true).await },
                     |saved| Message::Captions(captions::Message::Exported(saved)),
                 );
             }

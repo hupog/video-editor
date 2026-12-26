@@ -56,5 +56,6 @@ pub struct ImportedSubtitlesDto {
 #[async_trait]
 pub trait SubtitleService: Send + Sync {
     async fn import_subtitles(&self, project: Uuid, path: String) -> Result<ImportedSubtitlesDto>;
-    async fn export_subtitles(&self, project: Uuid, path: String) -> Result<()>;
+    async fn export_subtitles(&self, project: Uuid, path: String, replaces: bool)
+    -> Result<String>;
 }

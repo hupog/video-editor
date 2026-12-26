@@ -228,10 +228,19 @@ async fn subtitles_are_burned_or_written_beside_the_video() {
         "{part}"
     );
     let text = folder.path().join("aparte.vtt").display().to_string();
-    core.export_subtitles(project, text.clone()).await.unwrap();
+    let save = async |replaces| {
+        let saved = core.export_subtitles(project, text.clone(), replaces);
+        saved.await.unwrap()
+    };
+    assert_eq!(save(false).await, text);
+    assert_eq!(std::fs::read_to_string(&text).unwrap(), written);
+    std::fs::write(&text, "mine").unwrap();
+    assert!(save(false).await.ends_with("aparte (2).vtt"));
+    assert_eq!(std::fs::read_to_string(&text).unwrap(), "mine");
+    assert_eq!(save(true).await, text);
     assert_eq!(std::fs::read_to_string(&text).unwrap(), written);
     let wrong = folder.path().join("aparte.txt").display().to_string();
-    assert!(core.export_subtitles(project, wrong).await.is_err());
+    assert!(core.export_subtitles(project, wrong, false).await.is_err());
 }
 
 fn on_top(timeline: &TimelineDto) -> ClipDto {
