@@ -15,6 +15,12 @@ const BY_HAND: &[(&str, &str)] = &[
     ("edit.snap", "it is a pointer"),
     ("edit.undo", "a whole request is undone in one step"),
     ("edit.redo", "a whole request is undone in one step"),
+    (
+        "export.platform",
+        "exporting writes files, so a person starts it",
+    ),
+    ("export.rating", "the opinion belongs to the person"),
+    ("export.post", "it has its own request to the AI"),
     ("color.scopes", "it only measures the picture on screen"),
 ];
 

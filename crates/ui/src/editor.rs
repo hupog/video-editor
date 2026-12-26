@@ -168,15 +168,17 @@ impl Exporting {
         self.social_loudness = true;
     }
 
-    fn view(&self, duration: i64, language: Language) -> Element<'_, Message> {
-        let platforms = posts::platforms(|platform| self.platform == Some(platform));
-        let platforms = row![
-            Space::new().width(Fill),
-            text(language.pick("Ajustar a", "Set up for")).size(12),
-            Element::from(platforms).map(Message::PlatformToggled),
-        ]
-        .spacing(8)
-        .align_y(Center);
+    fn view(&self, duration: i64, offers: bool, language: Language) -> Element<'_, Message> {
+        let platforms = (offers || self.platform.is_some()).then(|| {
+            let platforms = posts::platforms(|platform| self.platform == Some(platform));
+            row![
+                Space::new().width(Fill),
+                text(language.pick("Ajustar a", "Set up for")).size(12),
+                Element::from(platforms).map(Message::PlatformToggled),
+            ]
+            .spacing(8)
+            .align_y(Center)
+        });
         let notice = self
             .platform
             .and_then(|platform| platform.length_notice(duration, language.into()));
@@ -682,6 +684,7 @@ impl Editor {
             Choice::Brand(branded) => self.change(Change::Branded(branded)),
             Choice::Do(shortcut) => self.shortcut(shortcut),
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
+            Choice::Export => self.export(Message::ShowExport(true)),
             Choice::CutOnBeat => self.change(Change::CutOnBeat(self.selected())),
             Choice::FindPauses => {
                 self.exporting = None;
@@ -2127,7 +2130,9 @@ impl Editor {
         if let Some(font) = missing {
             page = page.push(brand::missing_font(font, language));
         }
-        if let Some(question) = self.examples.question(self.project.id, language) {
+        let asks = self.toolbox.visible().shows("export.rating");
+        let question = self.examples.question(self.project.id, language);
+        if let Some(question) = question.filter(|_| asks) {
             page = page.push(question.map(Message::Examples));
         }
         let page = page.push(panels).into();
@@ -2191,8 +2196,9 @@ impl Editor {
         );
         match &self.exporting {
             Some(exporting) => {
-                let options =
-                    container(exporting.view(self.duration(), language)).id(focus::DIALOG);
+                let offers = self.toolbox.visible().shows("export.platform");
+                let options = exporting.view(self.duration(), offers, language);
+                let options = container(options).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }
             None => column![bar].into(),
@@ -2496,11 +2502,13 @@ impl Editor {
             content = content.push(brand::switch(&self.kit, is_branded, language));
         }
         let voice = self.voice.view(!self.brief.trim().is_empty(), language);
-        let posts = self.posts.view(self.clips().next().is_some(), language);
-        content = content
-            .push(voice.map(Message::Voice))
-            .push(posts.map(Message::Posts))
-            .push(engine(assistants.summary(Job::Posts, language), language));
+        content = content.push(voice.map(Message::Voice));
+        if self.posts.has_any() || self.toolbox.visible().shows("export.post") {
+            let posts = self.posts.view(self.clips().next().is_some(), language);
+            content = content
+                .push(posts.map(Message::Posts))
+                .push(engine(assistants.summary(Job::Posts, language), language));
+        }
         scrollable(content.padding(12)).height(Fill).into()
     }
 

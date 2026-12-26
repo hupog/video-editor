@@ -84,6 +84,10 @@ impl Posts {
         self.stored.iter().find(|post| post.platform == platform)
     }
 
+    pub(crate) const fn has_any(&self) -> bool {
+        !self.stored.is_empty()
+    }
+
     pub(crate) fn show_all(&mut self, posts: Vec<PostDto>) {
         self.stored = posts;
         let platform = if self.known(self.platform).is_some() {

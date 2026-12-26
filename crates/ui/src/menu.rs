@@ -35,6 +35,7 @@ pub(crate) enum Choice {
     More(Spot),
     CutOnBeat,
     FindPauses,
+    Export,
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -289,6 +290,13 @@ impl Context<'_> {
                 edit(TimelineCommandDto::CreateCaptions),
             )
             .of("title.captions"),
+            item_if(
+                self.timeline.duration_ticks > 0,
+                pick("Exportar", "Export"),
+                "",
+                Choice::Export,
+            )
+            .of("export.platform"),
         ];
         let is_branded = self.has_brand && self.timeline.is_branded;
         entries.extend([
