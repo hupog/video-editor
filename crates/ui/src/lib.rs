@@ -1,5 +1,6 @@
 mod app;
 mod assistants;
+mod easing;
 mod editor;
 mod examples;
 mod focus;

@@ -2,7 +2,7 @@ use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
 use crate::examples::{self, Examples};
 use crate::focus::{self, button, choices, control, slider};
-use crate::inspector::{Inspected, Property, heading};
+use crate::inspector::{Group, Inspected, PresetMessage, Presets, Property, Section, heading};
 use crate::keys::{Keys, Shortcut};
 use crate::lanes::{self, Step};
 use crate::menu::{Choice, Context, Menu};
@@ -61,7 +61,11 @@ pub(crate) enum Message {
     LutOpened,
     LutChosen(Option<PathBuf>),
     ScopesToggled,
-    CurveChosen(Curve, bool),
+    CurveChosen(Curve, Group),
+    CurveMoved([i16; 4]),
+    CurveAccepted(Group),
+    Unfolded(Section),
+    Presets(PresetMessage),
     FollowFace(Uuid),
     MaskFace(Uuid),
     SaveBrand,
@@ -254,6 +258,7 @@ pub(crate) struct Editor {
     duty: Option<&'static str>,
     voice: Voice,
     examples: Examples,
+    presets: Presets,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -384,13 +389,20 @@ impl Editor {
             duty: None,
             voice: Voice::default(),
             examples: Examples::default(),
+            presets: Presets::default(),
         };
         let services = Arc::clone(&editor.services);
         let id = editor.project.id;
         let load = Task::perform(async move { services.snapshot(id).await }, Message::Loaded);
         let voice = Voice::load(&editor.services, id).map(Message::Voice);
         let examples = Examples::load(&editor.services).map(Message::Examples);
-        let task = Task::batch([load, editor.load_assets(), voice, examples]);
+        let task = Task::batch([
+            load,
+            editor.load_assets(),
+            voice,
+            examples,
+            editor.load_presets(),
+        ]);
         (editor, task)
     }
 
@@ -728,7 +740,10 @@ impl Editor {
             .map(|(track, clip)| Inspected::new(track.kind, clip, &timeline))
             .collect();
         self.inspected = match <[Inspected; 1]>::try_from(chosen) {
-            Ok([only]) => Some(only),
+            Ok([mut only]) => {
+                only.set_presets(self.presets.clone());
+                Some(only)
+            }
             Err(_) => None,
         };
     }
@@ -839,11 +854,26 @@ impl Editor {
                 self.scopes = watching.then(Scopes::default);
                 self.surface.watch_colors(watching);
             }
-            Message::CurveChosen(curve, of_mask) => {
+            Message::CurveMoved(handles) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.set_curve(*handles);
+                }
+            }
+            Message::CurveAccepted(group) => {
+                let curve = self.inspected.as_ref().and_then(Inspected::drawn_curve);
+                let chosen = curve.map(|curve| Message::CurveChosen(curve, *group));
+                return chosen.map_or_else(Task::none, |chosen| self.inspecting(&chosen, language));
+            }
+            Message::Unfolded(section) => {
+                if let Some(inspected) = &mut self.inspected {
+                    inspected.unfold(*section);
+                }
+            }
+            Message::CurveChosen(curve, group) => {
                 let commands = self
                     .inspected
                     .as_ref()
-                    .map(|inspected| inspected.curves(*curve, *of_mask, self.playhead));
+                    .map(|inspected| inspected.curves(*curve, *group, self.playhead));
                 return commands.map_or_else(Task::none, |commands| self.apply(commands));
             }
             Message::FollowFace(clip) | Message::MaskFace(clip) => {
@@ -928,6 +958,9 @@ impl Editor {
             | Message::LutChosen(_)
             | Message::ScopesToggled
             | Message::CurveChosen(..)
+            | Message::CurveMoved(_)
+            | Message::CurveAccepted(_)
+            | Message::Unfolded(_)
             | Message::FollowFace(_)
             | Message::MaskFace(_)
             | Message::SaveBrand
@@ -954,7 +987,49 @@ impl Editor {
             Message::NoticeClosed => self.notice = None,
             Message::Web(event) => return self.web_event(event, language),
             Message::Voice(message) => return self.voice_changed(message, language),
+            Message::Presets(message) => return self.preset_changed(message, language),
             other => return self.work(other, language),
+        }
+        Task::none()
+    }
+
+    fn load_presets(&self) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        Task::perform(async move { services.effect_presets().await }, |result| {
+            Message::Presets(PresetMessage::Loaded(result))
+        })
+    }
+
+    fn preset_changed(&mut self, message: PresetMessage, language: Language) -> Task<Message> {
+        let services = Arc::clone(&self.services);
+        let loaded = |result| Message::Presets(PresetMessage::Loaded(result));
+        match message {
+            PresetMessage::Loaded(Ok(known)) => {
+                self.presets = Presets {
+                    known,
+                    name: String::new(),
+                };
+            }
+            PresetMessage::Loaded(Err(error)) => self.fail(&error, language),
+            PresetMessage::Named(name) => self.presets.name = name,
+            PresetMessage::Save(clip) => {
+                let (project, name) = (self.project.id, self.presets.name.clone());
+                let saved = async move {
+                    services.save_effect_preset(project, clip, name).await?;
+                    services.effect_presets().await
+                };
+                return Task::perform(saved, loaded);
+            }
+            PresetMessage::Forget(name) => {
+                let forgotten = async move {
+                    services.forget_effect_preset(name).await?;
+                    services.effect_presets().await
+                };
+                return Task::perform(forgotten, loaded);
+            }
+        }
+        if let Some(inspected) = &mut self.inspected {
+            inspected.set_presets(self.presets.clone());
         }
         Task::none()
     }

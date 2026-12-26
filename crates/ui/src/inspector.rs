@@ -1,3 +1,8 @@
+mod effects;
+
+pub(crate) use effects::{PresetMessage, Presets, Section};
+
+use crate::easing;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
 use crate::grading::{self, Tone};
@@ -5,9 +10,9 @@ use crate::scopes::Scopes;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, KeyDto, KeyframeDto, LookDto, LookProperty,
-    LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
-    TrackDto, TrackType, TransitionDto, TransitionStyle, VolumeDto,
+    CaptionLook, ClipDto, ClipKind, ColorDto, Curve, EffectChangeDto, EffectParameterDto, KeyDto,
+    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND,
+    TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, VolumeDto,
 };
 use iced::widget::{Column, column, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill};
@@ -44,6 +49,26 @@ pub(crate) enum Property {
     MaskWidth,
     MaskHeight,
     MaskFeather,
+    Effect(Uuid, EffectParameterDto),
+    TransitionLength,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    Picture,
+    Mask,
+    Effect(Uuid),
+    Transition,
+}
+
+impl Group {
+    const fn of(property: LookProperty) -> Self {
+        match property {
+            LookProperty::Effect(effect, _) => Self::Effect(effect),
+            _ if property.is_of_mask() => Self::Mask,
+            _ => Self::Picture,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -64,6 +89,9 @@ pub(crate) struct Inspected {
     text_style: TextStyleDto,
     mixer: Vec<TrackDto>,
     mask: Option<MaskDto>,
+    presets: Presets,
+    unfolded: Option<Section>,
+    handles: Option<[i16; 4]>,
 }
 
 fn seconds(ticks: i64) -> f32 {
@@ -92,6 +120,7 @@ const fn animatable(property: Property) -> Option<(LookProperty, f32)> {
         Property::MaskY => (LookProperty::MaskY, 100.0),
         Property::MaskWidth => (LookProperty::MaskWidth, 100.0),
         Property::MaskHeight => (LookProperty::MaskHeight, 100.0),
+        Property::Effect(effect, parameter) => (LookProperty::Effect(effect, parameter), 1.0),
         _ => return None,
     })
 }
@@ -117,6 +146,9 @@ impl Inspected {
             speed: clip.speed_percent,
             transition: clip.transition,
             mask: clip.mask,
+            presets: Presets::default(),
+            unfolded: None,
+            handles: None,
             mixer: timeline
                 .tracks
                 .iter()
@@ -196,6 +228,12 @@ impl Inspected {
             Property::MaskWidth => self.change_mask(|mask| &mut mask.width, value),
             Property::MaskHeight => self.change_mask(|mask| &mut mask.height, value),
             Property::MaskFeather => self.change_mask(|mask| &mut mask.feather, value),
+            Property::Effect(..) => {}
+            Property::TransitionLength => {
+                if let Some(transition) = &mut self.transition {
+                    transition.duration_ticks = crate::timeline::ticks(value);
+                }
+            }
             Property::TrackGain(index) => {
                 if let Some(track) = self.mixer.get_mut(index) {
                     track.gain_db = value;
@@ -255,6 +293,15 @@ impl Inspected {
                 clip,
                 mask: self.mask,
             },
+            Property::Effect(effect, parameter) => TimelineCommandDto::ChangeEffects {
+                clip,
+                change: EffectChangeDto::SetValue {
+                    effect,
+                    parameter,
+                    value: self.shown(LookProperty::Effect(effect, parameter), playhead),
+                },
+            },
+            Property::TransitionLength => self.transition_command(self.transition),
             Property::TrackGain(index) => self.mixer.get(index)?.command(),
             Property::LutStrength => TimelineCommandDto::SetLut {
                 clip,
@@ -365,21 +412,21 @@ impl Inspected {
             1.0,
         ));
         if self.is_mask_animated() {
-            content = content.push(self.keyframes(language, playhead, current, true));
+            content = content.push(self.keyframes(language, playhead, current, Group::Mask));
         }
         let label = language.pick("Invertir", "Invert");
         content.push(choice(label, mask.inverted, inverted)).into()
     }
 
     fn is_mask_animated(&self) -> bool {
-        self.keyframes_shown(true).next().is_some()
+        self.keyframes_shown(Group::Mask).next().is_some()
     }
 
-    fn keyframes_shown(&self, of_mask: bool) -> impl Iterator<Item = &KeyframeDto> {
+    fn keyframes_shown(&self, group: Group) -> impl Iterator<Item = &KeyframeDto> {
         self.source
             .keyframes
             .iter()
-            .filter(move |keyframe| keyframe.property.is_of_mask() == of_mask)
+            .filter(move |keyframe| Group::of(keyframe.property) == group)
     }
 
     fn face_mask(&self, language: Language, playhead: i64) -> Element<'_, Message> {
@@ -560,9 +607,7 @@ impl Inspected {
                 .push(self.shaping(language))
                 .push(self.masking(language, playhead));
         }
-        if self.track == TrackType::Video {
-            content = content.push(self.transition(language));
-        }
+        content = content.extend(self.worked(language, playhead));
         scrollable(content).height(Fill).into()
     }
 
@@ -609,8 +654,8 @@ impl Inspected {
                 .align_y(Center),
             );
         }
-        if self.keyframes_shown(false).next().is_some() {
-            content = content.push(self.keyframes(language, playhead, current, false));
+        if self.keyframes_shown(Group::Picture).next().is_some() {
+            content = content.push(self.keyframes(language, playhead, current, Group::Picture));
         }
         content.into()
     }
@@ -642,11 +687,11 @@ impl Inspected {
         language: Language,
         playhead: i64,
         current: Option<KeyframeDto>,
-        of_mask: bool,
+        group: Group,
     ) -> Element<'_, Message> {
         let at = playhead - self.source.start_ticks;
         let times = || {
-            self.keyframes_shown(of_mask)
+            self.keyframes_shown(group)
                 .map(|keyframe| keyframe.at_ticks)
                 .filter(|at| (0..=self.source.duration_ticks).contains(at))
         };
@@ -659,7 +704,7 @@ impl Inspected {
                 .style(style::quiet)
                 .on_press_maybe(to.map(|to| Message::JumpedTo(self.source.start_ticks + to)))
         };
-        let mut content = row![
+        let content = row![
             text(language.pick("Fotogramas clave", "Keyframes"))
                 .size(12)
                 .style(style::muted)
@@ -669,34 +714,36 @@ impl Inspected {
         ]
         .spacing(6)
         .align_y(Center);
+        let mut content = column![content].spacing(6);
         if let Some(keyframe) = current {
-            for (label, curve) in [
-                (language.pick("Suave", "Smooth"), Curve::Smooth),
-                (language.pick("Lineal", "Linear"), Curve::Linear),
-                (language.pick("Fija", "Hold"), Curve::Hold),
-            ] {
-                content = content.push(
-                    button(text(label).size(12))
-                        .padding([4, 8])
-                        .style(style::toggle(keyframe.curve == curve))
-                        .on_press(Message::CurveChosen(curve, of_mask)),
-                );
+            content = content.push(effects::curve_choices(keyframe.curve, language, |curve| {
+                Message::CurveChosen(curve, group)
+            }));
+            if matches!(keyframe.curve, Curve::Custom(_)) {
+                let curve = self.drawn_or(keyframe.curve);
+                content = content.push(easing::editor(curve, group, language));
             }
         }
-        content.wrap().into()
+        content.into()
     }
 
     pub(crate) fn curves(
         &self,
         curve: Curve,
-        of_mask: bool,
+        group: Group,
         playhead: i64,
     ) -> Vec<TimelineCommandDto> {
+        if group == Group::Transition {
+            let changed = self
+                .transition
+                .map(|known| TransitionDto { curve, ..known });
+            return vec![self.transition_command(changed)];
+        }
         let Some(at) = self.moment(playhead) else {
             return Vec::new();
         };
         let near = |keyframe: &&KeyframeDto| (keyframe.at_ticks - at).abs() * 2 < self.frame_ticks;
-        self.keyframes_shown(of_mask)
+        self.keyframes_shown(group)
             .filter(near)
             .map(|keyframe| TimelineCommandDto::SetKeyframe {
                 clip: self.clip,
@@ -949,47 +996,6 @@ impl Inspected {
         }
         content.into()
     }
-
-    fn transition(&self, language: Language) -> Element<'_, Message> {
-        let current = self.transition.map(|transition| transition.style);
-        let choice = |label, style: Option<TransitionStyle>| {
-            let transition = style.map(|style| TransitionDto {
-                style,
-                duration_ticks: TICKS_PER_SECOND / 2,
-            });
-            button(text(label).size(12))
-                .padding([4, 8])
-                .style(style::toggle(current == style))
-                .on_press(Message::Edit(TimelineCommandDto::SetTransition {
-                    clip: self.clip,
-                    transition,
-                }))
-        };
-        let styles = column![
-            heading(language.pick("Transición de entrada", "Transition in")),
-            row![
-                choice(language.pick("Corte", "Cut"), None),
-                choice(
-                    language.pick("Fundido", "Dissolve"),
-                    Some(TransitionStyle::Dissolve)
-                ),
-            ]
-            .spacing(6),
-            row![
-                choice(
-                    language.pick("A negro", "Through black"),
-                    Some(TransitionStyle::FadeThroughBlack)
-                ),
-                choice(
-                    language.pick("Deslizar", "Slide"),
-                    Some(TransitionStyle::SlideLeft)
-                ),
-            ]
-            .spacing(6),
-        ]
-        .spacing(6);
-        choices(styles).into()
-    }
 }
 
 pub(crate) fn heading(label: &str) -> Element<'_, Message> {
@@ -1029,7 +1035,7 @@ mod tests {
 
     const FRAME: i64 = TICKS_PER_SECOND / 30;
 
-    fn zooming() -> Inspected {
+    pub(super) fn zooming() -> Inspected {
         let keyframe = |at_ticks, value| KeyframeDto {
             property: LookProperty::Scale,
             at_ticks,
@@ -1079,7 +1085,7 @@ mod tests {
         Simulator::with_size(iced::Settings::default(), size, view)
     }
 
-    fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {
+    pub(super) fn pressed(inspected: &Inspected, playhead: i64, label: &str) -> Vec<Message> {
         let mut screen = tall(inspected, playhead);
         screen.click(label).unwrap();
         screen.into_messages().collect()
@@ -1133,7 +1139,7 @@ mod tests {
         assert_eq!(keyframe.property, LookProperty::MaskX);
         assert_eq!(keyframe.at_ticks, second);
         assert!((keyframe.value - 0.3).abs() < 1e-4);
-        assert_eq!(inspected.curves(Curve::Hold, true, start).len(), 1);
+        assert_eq!(inspected.curves(Curve::Hold, Group::Mask, start).len(), 1);
         let stopped = pressed(&inspected, start + second, "Dejar de seguir");
         assert!(matches!(
             stopped[..],
@@ -1161,9 +1167,12 @@ mod tests {
         let curve = pressed(&inspected, start, "Fija");
         assert!(matches!(
             curve[..],
-            [Message::CurveChosen(Curve::Hold, false)]
+            [Message::CurveChosen(Curve::Hold, Group::Picture)]
         ));
-        assert_eq!(inspected.curves(Curve::Hold, false, start).len(), 1);
+        assert_eq!(
+            inspected.curves(Curve::Hold, Group::Picture, start).len(),
+            1
+        );
         assert!(pressed(&inspected, 0, "◇").is_empty());
     }
 }

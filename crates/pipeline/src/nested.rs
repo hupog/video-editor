@@ -2,9 +2,9 @@ use crate::exporter::common::{flashing_source, ms, request};
 use crate::mixer::{Mixer, Unreadable};
 use crate::painter::Painter;
 use domain::{
-    Animated, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, ExportRequest,
-    Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition,
-    TransitionKind, Word, apply,
+    Animated, BlendMode, CancelFlag, Clip, ClipId, ColorAdjust, Content, EditCommand, Effect,
+    EffectKind, ExportRequest, Placement, SequenceId, StyleId, TimeCode, Timeline, Title, TrackId,
+    TrackKind, Transition, TransitionKind, Word, apply,
 };
 use render::headless_gpu;
 use std::path::PathBuf;
@@ -286,4 +286,41 @@ fn a_faster_or_quieter_nested_clip_changes_as_a_whole() {
     };
     let (slow, fast) = (loudness(&plain), loudness(&fast));
     assert!((slow - fast).abs() < slow * 0.2, "{slow} {fast}");
+}
+
+#[test]
+fn effects_blend_modes_and_transitions_look_the_same_inside_a_nested_clip() {
+    let mut montage = montage();
+    let pictures = media(&montage.timeline, TrackKind::Video);
+    let joined = pictures.iter().find(|clip| clip.transition_in.is_some());
+    let layer = pictures
+        .iter()
+        .find(|clip| clip.content == Content::Adjustment);
+    let (joined, layer) = (joined.unwrap().id, layer.unwrap().id);
+    let effects = |kinds: &[EffectKind]| kinds.iter().copied().map(Effect::new).collect();
+    let commands = [
+        EditCommand::SetTransition {
+            clip: joined,
+            transition: Some(Transition::new(TransitionKind::WhipPan, ms(400))),
+        },
+        EditCommand::SetEffects {
+            clip: joined,
+            effects: effects(&[
+                EffectKind::BackgroundFill,
+                EffectKind::Glow,
+                EffectKind::Shake,
+            ]),
+        },
+        EditCommand::SetEffects {
+            clip: layer,
+            effects: effects(&[EffectKind::Vignette, EffectKind::Grain]),
+        },
+        EditCommand::SetBlend {
+            clip: joined,
+            blend: BlendMode::Screen,
+        },
+    ];
+    montage.timeline = Arc::new(edited(&montage.request, &montage.timeline, &commands));
+    montage.assert_same(&montage.nested(&montage.inside), 0);
+    montage.assert_same(&montage.nested(&montage.everything()), 0);
 }

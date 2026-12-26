@@ -4,8 +4,9 @@ mod common;
 
 use common::{flashing_source, ms, request, sized_source};
 use domain::{
-    Animated, AssetCatalog, CancelFlag, Clip, ClipId, Content, EditCommand, LightCopies, Placement,
-    PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, VideoExporter, apply,
+    Animated, AssetCatalog, CancelFlag, Clip, ClipId, Content, EditCommand, Effect, EffectKind,
+    LightCopies, Placement, PlaybackEngine, Speed, TimeCode, TrackId, TrackKind, VideoExporter,
+    apply,
 };
 use pipeline::{GpuExporter, Player};
 use render::headless_gpu;
@@ -194,5 +195,57 @@ fn a_light_copy_of_a_4k_video_is_quick_to_make_and_plays_without_losing_frames()
         let expected = player.state().position.as_millis() * 30 / 1000;
         let drawn = sequence(&player) - first;
         println!("{name}: {drawn} of {expected} frames");
+    }
+}
+
+#[test]
+#[ignore = "measures time; run it with --release --ignored --nocapture"]
+fn full_hd_video_with_several_effects_plays_without_losing_frames() {
+    let folder = TempDir::new().unwrap();
+    let source = sized_source(folder.path(), 9, (1920, 1080));
+    let request = request(&source, folder.path().join("unused.mp4"), &[(0, 9000)]);
+    let clip = request.timeline.tracks()[0].clips[0].id;
+    let asset = request.assets.values().next().unwrap();
+    let catalog = AssetCatalog::from([(asset.id, asset.facts())]);
+    let four = [
+        EffectKind::BackgroundFill,
+        EffectKind::Glow,
+        EffectKind::Grain,
+        EffectKind::ChromaticAberration,
+    ];
+    let every = [
+        EffectKind::BackgroundFill,
+        EffectKind::GaussianBlur,
+        EffectKind::DirectionalBlur,
+        EffectKind::ZoomBlur,
+        EffectKind::Glow,
+        EffectKind::Glitch,
+        EffectKind::Tile,
+        EffectKind::DropShadow,
+        EffectKind::Shake,
+        EffectKind::LightLeak,
+        EffectKind::Grain,
+        EffectKind::Duotone,
+    ];
+    for kinds in [&[][..], &four, &every] {
+        let effects = kinds.iter().copied().map(Effect::new).collect();
+        let command = EditCommand::SetEffects { clip, effects };
+        let timeline = apply(&request.timeline, &[command], &catalog).unwrap();
+        let player = Player::default();
+        player.attach(headless_gpu().unwrap());
+        player.show(
+            Arc::new(timeline),
+            request.assets.clone(),
+            LightCopies::new(),
+        );
+        wait_for(Duration::from_secs(10), || sequence(&player) > 0);
+        sleep(Duration::from_millis(1000));
+        let first = sequence(&player);
+        player.play();
+        sleep(Duration::from_secs(6));
+        let expected = player.state().position.as_millis() * 30 / 1000;
+        let drawn = i64::try_from(sequence(&player) - first).unwrap();
+        println!("{} effects: {drawn} of {expected} frames", kinds.len());
+        assert!(drawn * 100 >= expected * 98, "{drawn} of {expected} frames");
     }
 }
