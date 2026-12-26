@@ -1,4 +1,4 @@
-use crate::{failed, open, origin, seek, to_time};
+use crate::{failed, next_packet, open, origin, seek, to_time};
 use domain::{CancelFlag, MediaError, TICKS_PER_SECOND, TimeCode, TimeRange};
 use ffmpeg::ChannelLayout;
 use ffmpeg::format::sample::{Sample, Type};
@@ -54,16 +54,15 @@ pub fn read_audio(
         format,
         resampler: None,
     };
-    let mut packet = ffmpeg::Packet::empty();
     let mut frame = ffmpeg::frame::Audio::empty();
     let mut finished = false;
     while !finished {
         if cancel.is_cancelled() {
             return Err(MediaError::Cancelled);
         }
-        match packet.read(&mut input) {
-            Ok(()) if packet.stream() != index => continue,
-            Ok(()) => match decoder.send_packet(&packet) {
+        match next_packet(&mut input) {
+            Ok(packet) if packet.stream() != index => continue,
+            Ok(packet) => match decoder.send_packet(&packet) {
                 Ok(()) => {}
                 Err(ffmpeg::Error::InvalidData) => continue,
                 Err(error) => return Err(failed("decode the audio")(error)),
