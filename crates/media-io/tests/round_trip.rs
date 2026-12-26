@@ -256,7 +256,7 @@ fn thumbnails_of_one_reader_are_the_ones_of_a_new_reader() {
     let mut fresh = VideoReader::open(&path).unwrap();
     let expected = fresh.thumbnail_at(at(4850), 72).unwrap().unwrap();
     assert!(again.rgba == expected.rgba, "after playing backwards");
-    drop(reader);
+    drop((reader, fresh));
     std::fs::remove_dir_all(folder).unwrap();
 }
 
