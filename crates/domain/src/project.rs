@@ -1,6 +1,6 @@
 use crate::history::{Delta, Origin, Revision};
-use crate::ids::ProjectId;
-use crate::time::TimeRange;
+use crate::ids::{ProjectId, VersionId};
+use crate::time::{TimeCode, TimeRange};
 use crate::timeline::Timeline;
 use serde::{Deserialize, Serialize};
 
@@ -82,4 +82,13 @@ pub struct DraftRecord {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub latency_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub id: VersionId,
+    pub name: String,
+    pub saved_ms: u64,
+    pub duration: TimeCode,
+    pub clips: usize,
 }

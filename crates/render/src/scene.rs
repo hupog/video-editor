@@ -132,15 +132,12 @@ impl<'a> Scope<'a> {
         let clips = self.tracks.iter().flat_map(|track| &track.clips);
         for clip in clips.filter(|clip| clip.start <= to && from <= clip.end()) {
             found.insert(self.key(clip));
-            if let Content::Nested {
-                sequence,
-                source_start,
-                speed,
-            } = &clip.content
+            if let Content::Nested { sequence, .. } = &clip.content
                 && let Some((inner, _)) = self.inside(clip, *sequence)
             {
-                let within = |at| *source_start + speed.timeline_to_source(at - clip.start);
-                inner.gather(within(from), within(to), found);
+                let within = |at| clip.source_at(at - clip.start).unwrap_or_default();
+                let (from, to) = (within(from), within(to));
+                inner.gather(from.min(to), from.max(to), found);
             }
         }
     }
@@ -224,24 +221,18 @@ impl<'a> Scope<'a> {
 
     fn layer(&self, clip: &'a Clip, time: TimeCode) -> Layer<'a> {
         let elapsed = time - clip.start;
+        let frame = self.timeline.canvas().frame_rate.frame_duration();
+        let moment = |elapsed| clip.shown_at(elapsed, frame).unwrap_or_default();
         let source = match &clip.content {
-            Content::Asset {
-                asset_id,
-                source_start,
-                speed,
-            } => LayerSource::Media {
+            Content::Asset { asset_id, .. } => LayerSource::Media {
                 asset: *asset_id,
-                time: *source_start + speed.timeline_to_source(elapsed),
-                from: *source_start,
+                time: moment(elapsed),
+                from: moment(TimeCode::ZERO),
             },
-            Content::Nested {
-                sequence,
-                source_start,
-                speed,
-            } => {
+            Content::Nested { sequence, .. } => {
                 let inner = self.inside(clip, *sequence);
                 LayerSource::Nested(inner.map_or_else(Vec::new, |(inner, length)| {
-                    let time = *source_start + speed.timeline_to_source(elapsed);
+                    let time = moment(elapsed);
                     let last = length - TimeCode::from_ticks(1);
                     let shown = if elapsed < clip.duration {
                         time

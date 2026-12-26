@@ -137,6 +137,7 @@ mod tests {
             lut: None,
             mask: None,
             keyframes: Vec::new(),
+            details: contracts::ClipDetailsDto::default(),
         };
         TrackDto {
             id: Uuid::now_v7(),

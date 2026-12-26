@@ -2,6 +2,8 @@
 
 #[path = "workflow/examples.rs"]
 mod examples;
+#[path = "workflow/montage.rs"]
+mod montage;
 #[path = "workflow/nesting.rs"]
 mod nesting;
 #[path = "workflow/voice.rs"]

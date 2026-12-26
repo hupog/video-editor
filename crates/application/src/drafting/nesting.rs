@@ -26,7 +26,7 @@ impl Drafting {
         Ok(())
     }
 
-    fn name_new_clips(&mut self) {
+    pub(super) fn name_new_clips(&mut self) {
         let main = self.timeline.track(self.main);
         let clips: Vec<_> = main
             .into_iter()

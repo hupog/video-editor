@@ -1,11 +1,11 @@
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
-use crate::ids::{AssetId, ExampleId, ProjectId};
+use crate::ids::{AssetId, ExampleId, ProjectId, VersionId};
 use crate::media::{Analysis, Asset, MediaInfo};
 use crate::project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
-    Project, StoredProject, VoiceScript,
+    Project, StoredProject, Version, VoiceScript,
 };
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
@@ -56,6 +56,15 @@ pub trait SettingsRepository: Send + Sync {
     fn save_brand(&self, brand: &TextStyle) -> Result<(), StorageError>;
     fn last_draft(&self, project: ProjectId) -> Result<Option<Timeline>, StorageError>;
     fn save_last_draft(&self, project: ProjectId, draft: &Timeline) -> Result<(), StorageError>;
+    fn versions(&self, project: ProjectId) -> Result<Vec<Version>, StorageError>;
+    fn version(&self, id: VersionId) -> Result<Option<Timeline>, StorageError>;
+    fn save_version(
+        &self,
+        project: ProjectId,
+        version: &Version,
+        timeline: &Timeline,
+    ) -> Result<(), StorageError>;
+    fn forget_version(&self, project: ProjectId, id: VersionId) -> Result<(), StorageError>;
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>, StorageError>;
     fn save_credit(&self, content_hash: &str, credit: &Credit) -> Result<(), StorageError>;
     fn voice_script(&self, project: ProjectId) -> Result<Option<VoiceScript>, StorageError>;

@@ -1,6 +1,7 @@
 pub(crate) mod examples;
 pub(crate) mod web;
 
+use crate::montage;
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
     ColorDto, Curve, EditorialProfileDto, HabitDto, KeyDto, KeyframeDto, LookDto, LookProperty,
@@ -340,6 +341,7 @@ fn clip(clip: &Clip) -> ClipDto {
             duration_ticks: transition.duration.ticks(),
         }),
         keyframes: keyframes(clip),
+        details: montage::details(clip),
     }
 }
 
@@ -384,6 +386,8 @@ fn marker(marker: &Marker) -> MarkerDto {
         id: *marker.id.as_uuid(),
         at_ticks: marker.at.ticks(),
         label: marker.label.clone(),
+        note: marker.note.clone(),
+        tint: marker.tint.map(montage::tint_to),
     }
 }
 

@@ -110,6 +110,48 @@ impl Animated {
         }
     }
 
+    pub(crate) fn map_times(&mut self, moved: impl Fn(TimeCode) -> TimeCode) {
+        if let Self::Keyframes(frames) = self {
+            for frame in frames.iter_mut() {
+                frame.at = moved(frame.at);
+            }
+            frames.dedup_by_key(|frame| frame.at);
+        }
+    }
+
+    pub(crate) fn mirrored(&self, length: TimeCode) -> Self {
+        let Self::Keyframes(frames) = self else {
+            return self.clone();
+        };
+        let instant = TimeCode::from_ticks(1);
+        let mut turned: Vec<Keyframe> = Vec::with_capacity(frames.len());
+        for (index, frame) in frames.iter().enumerate().rev() {
+            let before = index.checked_sub(1).and_then(|index| frames.get(index));
+            let easing = before.map_or(Easing::Linear, |before| before.easing);
+            let at = length - frame.at;
+            if let Some(held) = before.filter(|before| before.easing == Easing::Hold) {
+                turned.push(Keyframe {
+                    at: at - instant,
+                    easing: Easing::Hold,
+                    ..*frame
+                });
+                turned.push(Keyframe {
+                    at,
+                    value: held.value,
+                    easing,
+                });
+            } else {
+                turned.push(Keyframe {
+                    at,
+                    easing,
+                    ..*frame
+                });
+            }
+        }
+        turned.dedup_by_key(|frame| frame.at);
+        Self::Keyframes(turned)
+    }
+
     pub(crate) fn shift(&mut self, delta: TimeCode) {
         if let Self::Keyframes(frames) = self {
             for frame in frames {

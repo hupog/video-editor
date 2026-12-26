@@ -3,6 +3,7 @@ use crate::facade::catalog;
 use crate::framing::{Shown, follow, reframed};
 use crate::mapping::{self, edit, internal, invalid, media, transition_kind};
 use crate::masking;
+use crate::montage;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use contracts::{
@@ -11,12 +12,12 @@ use contracts::{
 };
 use domain::{
     Animated, Asset, AssetCatalog, AssetId, CancelFlag, Canvas, Clip, ClipId, ColorAdjust, Content,
-    Easing, Edge, EditCommand, EditError, FaceFinder, KeyScreen, Keyframe, LinkId, Lut, Marker,
-    MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title, Track,
-    TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
+    Easing, Edge, EditCommand, EditError, FaceFinder, GroupId, KeyScreen, Keyframe, LinkId, Lut,
+    Marker, MarkerId, Placement, SequenceId, Sound, Speed, StyleId, TimeCode, Timeline, Title,
+    Track, TrackId, TrackKind, TrackState, Transcript, Transform, Transition, TrimMode, Word,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 use uuid::Uuid;
 
@@ -27,6 +28,7 @@ const CROPPED: f32 = 1.3;
 const FACE_STEP: TimeCode = TimeCode::from_millis(125);
 const FACE_LIMIT: i64 = 600;
 const USUAL_RATES: RangeInclusive<u32> = 1..=240;
+const PIECE_JOINT: TimeCode = TimeCode::from_millis(1);
 const STILL: TimeCode = TimeCode::from_millis(5000);
 
 fn ids(clips: Vec<Uuid>) -> Vec<ClipId> {
@@ -57,10 +59,24 @@ pub(crate) fn commands(
     assets: &[Asset],
     transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
-    let single = match request {
+    match request {
         TimelineCommandDto::InNested { sequence, commands } => {
-            return inside(sequence, commands, timeline, assets, transcripts);
+            inside(sequence, commands, timeline, assets, transcripts)
         }
+        TimelineCommandDto::Montage { edit } => {
+            montage::commands(edit, timeline, assets, transcripts)
+        }
+        other => direct(other, timeline, assets, transcripts),
+    }
+}
+
+fn direct(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+    transcripts: &Transcripts,
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
         TimelineCommandDto::PlaceAsset {
             asset,
             source_start_ticks,
@@ -317,6 +333,8 @@ fn property(request: TimelineCommandDto) -> EditCommand {
                 id: MarkerId::generate(),
                 at: time(at_ticks),
                 label,
+                note: String::new(),
+                tint: None,
             },
         },
         TimelineCommandDto::RemoveMarker { marker } => EditCommand::RemoveMarker {
@@ -450,7 +468,7 @@ pub(crate) fn caption_style(track: Option<&Track>) -> StyleId {
         .unwrap_or_else(|| StyleId::new("block"))
 }
 
-fn main_track(timeline: &Timeline) -> Option<&Track> {
+pub(crate) fn main_track(timeline: &Timeline) -> Option<&Track> {
     timeline
         .tracks()
         .iter()
@@ -477,15 +495,22 @@ fn placed_captions(
     placed: &[EditCommand],
     transcripts: &Transcripts,
 ) -> Vec<EditCommand> {
-    let Some(track) = caption_track(timeline).filter(|track| !track.clips.is_empty()) else {
-        return Vec::new();
-    };
     let main = main_track(timeline).map(|track| track.id);
     let added = placed.iter().find_map(|command| match command {
         EditCommand::AddClips { clips, .. } => clips.iter().find(|(id, _)| Some(*id) == main),
         _ => None,
     });
-    let Some((_, clip)) = added else {
+    added.map_or_else(Vec::new, |(_, clip)| {
+        captions_under(timeline, clip, transcripts)
+    })
+}
+
+pub(crate) fn captions_under(
+    timeline: &Timeline,
+    clip: &Clip,
+    transcripts: &Transcripts,
+) -> Vec<EditCommand> {
+    let Some(track) = caption_track(timeline).filter(|track| !track.clips.is_empty()) else {
         return Vec::new();
     };
     let clips = spoken_captions(transcripts, clip, &caption_style(Some(track)));
@@ -597,10 +622,10 @@ fn place_above(
 }
 
 #[derive(Deserialize, Serialize)]
-struct Copied {
-    track: TrackId,
-    kind: TrackKind,
-    clip: Clip,
+pub(crate) struct Copied {
+    pub(crate) track: TrackId,
+    pub(crate) kind: TrackKind,
+    pub(crate) clip: Clip,
 }
 
 pub(crate) fn copy(timeline: &Timeline, clips: &[Uuid]) -> Result<String> {
@@ -635,6 +660,7 @@ fn paste(
     let first = copied.iter().map(|copied| copied.clip.start).min();
     let first = first.ok_or_else(|| invalid("nothing to paste"))?;
     let mut links = HashMap::new();
+    let mut groups = HashMap::new();
     let mut created = HashMap::new();
     let mut commands = Vec::new();
     let mut clips = Vec::with_capacity(copied.len());
@@ -655,10 +681,14 @@ fn paste(
         let link = clip
             .link
             .map(|link| *links.entry(link).or_insert_with(LinkId::generate));
+        let group = clip
+            .group
+            .map(|group| *groups.entry(group).or_insert_with(GroupId::generate));
         let copy = Clip {
             id: ClipId::generate(),
             start: clip.start - first + at,
             link,
+            group,
             ..clip
         };
         clips.push((track, copy));
@@ -755,12 +785,7 @@ pub(crate) fn framed_on_face(
 ) -> Result<Option<Transform>> {
     let no_picture = || invalid("only video clips can follow a face");
     let (track, found) = find(timeline, *clip.as_uuid())?;
-    let Content::Asset {
-        asset_id,
-        source_start,
-        speed,
-    } = &found.content
-    else {
+    let Content::Asset { asset_id, .. } = &found.content else {
         return Err(no_picture());
     };
     let asset = assets
@@ -773,10 +798,7 @@ pub(crate) fn framed_on_face(
         .map(|index| TimeCode::from_ticks(step.ticks() * index))
         .take_while(|at| *at < found.duration)
         .collect();
-    let sources: Vec<_> = times
-        .iter()
-        .map(|at| *source_start + speed.timeline_to_source(*at))
-        .collect();
+    let sources: Vec<_> = times.iter().filter_map(|at| found.source_at(*at)).collect();
     let faces = finder.faces(asset, &sources, cancel).map_err(media)?;
     let canvas = (timeline.canvas().width, timeline.canvas().height);
     let scale = found.transform.scale.sample(TimeCode::ZERO);
@@ -793,6 +815,39 @@ fn is_placed(transform: &Transform) -> bool {
     transform.x != centered.x || transform.y != centered.y
 }
 
+fn pieces(before: &Timeline, after: &Timeline) -> HashSet<ClipId> {
+    let mut known = HashSet::new();
+    for track in after.tracks() {
+        let mut previous: Option<&Clip> = None;
+        for clip in &track.clips {
+            let goes_on = previous.is_some_and(|previous| {
+                known.contains(&previous.id)
+                    && previous.end() == clip.start
+                    && previous.transform == clip.transform
+                    && follows_in_source(previous, clip)
+            });
+            if goes_on || before.clip(clip.id).is_some() {
+                known.insert(clip.id);
+            }
+            previous = Some(clip);
+        }
+    }
+    known
+}
+
+fn follows_in_source(previous: &Clip, clip: &Clip) -> bool {
+    let (Content::Asset { asset_id, .. }, Content::Asset { asset_id: next, .. }) =
+        (&previous.content, &clip.content)
+    else {
+        return false;
+    };
+    let joint = previous
+        .source_at(previous.duration)
+        .zip(clip.source_at(TimeCode::ZERO))
+        .map(|(end, start)| end - start);
+    asset_id == next && joint.is_some_and(|gap| gap.max(-gap) <= PIECE_JOINT)
+}
+
 pub(crate) fn frame_new_clips(
     before: &Timeline,
     after: &Timeline,
@@ -806,6 +861,7 @@ pub(crate) fn frame_new_clips(
         .tracks()
         .iter()
         .filter(|track| track.kind == TrackKind::Video);
+    let pieces = pieces(before, after);
     for clip in pictures.flat_map(|track| &track.clips) {
         let Content::Asset { asset_id, .. } = &clip.content else {
             continue;
@@ -813,7 +869,7 @@ pub(crate) fn frame_new_clips(
         let cropped = assets.iter().any(|asset| {
             asset.id == *asset_id && Shown::covering(upright(asset), canvas, 1.0).width > CROPPED
         });
-        if !cropped || before.clip(clip.id).is_some() || is_placed(&clip.transform) {
+        if !cropped || pieces.contains(&clip.id) || is_placed(&clip.transform) {
             continue;
         }
         match framed_on_face(after, clip.id, assets, finder, cancel) {
@@ -829,7 +885,7 @@ pub(crate) fn frame_new_clips(
     Ok(commands)
 }
 
-const fn easing(curve: Curve) -> Easing {
+pub(crate) const fn easing(curve: Curve) -> Easing {
     match curve {
         Curve::Linear => Easing::Linear,
         Curve::Smooth => Easing::Smooth,

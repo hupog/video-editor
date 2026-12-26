@@ -8,6 +8,7 @@ mod jobs;
 mod manual;
 mod mapping;
 mod masking;
+mod montage;
 mod multicam;
 mod narration;
 mod script;

@@ -2,12 +2,15 @@ mod animated;
 mod cube;
 mod edit;
 mod examples;
+mod fence;
 mod fingerprint;
 mod habits;
 mod history;
 mod ids;
 mod media;
+mod montage;
 mod nesting;
+mod pace;
 mod ports;
 mod project;
 mod time;
@@ -18,15 +21,18 @@ pub use animated::{Animated, Easing, Keyframe};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
 pub use examples::{Example, closest, resembling};
+pub use fence::{Fence, Trespass};
 pub use fingerprint::{Analyses, CaptionUse, Fingerprint, spoken};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
 pub use history::{Delta, History, Origin, Revision};
 pub use ids::{
-    AssetId, ClipId, ExampleId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
+    AssetId, ClipId, ExampleId, GroupId, LinkId, MarkerId, ProjectId, SequenceId, StyleId, TrackId,
+    VersionId,
 };
 pub use media::{
     Analysis, Asset, MediaInfo, MediaKind, Span, Transcript, TranscriptSegment, TranscriptWord,
 };
+pub use pace::{Direction, Pace, RatePoint};
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
     Dictation, ExampleRepository, ExportRequest, Face, FaceFinder, LightCopies, MediaAnalyzer,
@@ -36,12 +42,12 @@ pub use ports::{
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
-    Project, StoredProject, VoiceScript,
+    Project, StoredProject, Version, VoiceScript,
 };
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Lut, Marker,
-    Mask, MaskShape, Sequence, Sound, TextStyle, Timeline, Title, Track, TrackKind, TrackState,
-    Transform, Transition, TransitionKind, Violation, Word,
+    Mask, MaskShape, Sequence, Sound, TextStyle, Timeline, Tint, Title, Track, TrackKind,
+    TrackState, Transform, Transition, TransitionKind, Violation, Word,
 };
 pub use web::{Credit, LicenseTerms, WebError, WebItem, WebLibrary, WebPage, WebQuery, WebSource};

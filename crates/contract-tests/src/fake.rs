@@ -55,6 +55,7 @@ impl Default for FakeServices {
             lut: None,
             mask: None,
             keyframes: Vec::new(),
+            details: contracts::ClipDetailsDto::default(),
         };
         let timeline = TimelineDto {
             project_id: project,
@@ -238,6 +239,10 @@ impl TimelineService for FakeServices {
         }
         let mut tracks = state.timeline.tracks.clone();
         for command in commands {
+            if let TimelineCommandDto::Montage { edit } = command {
+                self.studio.montage.lock().unwrap().push(edit);
+                continue;
+            }
             edit(&mut tracks, command)?;
         }
         let before = std::mem::replace(&mut state.timeline.tracks, tracks);

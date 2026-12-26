@@ -21,6 +21,7 @@ fn clip(start: i64, length: i64) -> ClipDto {
         lut: None,
         mask: None,
         keyframes: Vec::new(),
+        details: contracts::ClipDetailsDto::default(),
     }
 }
 
@@ -110,6 +111,8 @@ fn the_menu_opens_beside_the_chosen_clip_or_the_playhead() {
         id: marker,
         at_ticks: 0,
         label: String::new(),
+        note: String::new(),
+        tint: None,
     });
     let (spot, _) = menu(&timeline, &HashSet::new(), 0, &view);
     let marker = Some(marker);

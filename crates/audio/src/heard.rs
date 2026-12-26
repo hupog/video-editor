@@ -94,8 +94,8 @@ impl<'a> Around<'a> {
                     Content::Nested {
                         sequence,
                         source_start,
-                        speed,
-                    } if speed.num() == speed.den() && clip.sound.duck_db <= 0.0 => {
+                        ..
+                    } if clip.is_plain() && clip.sound.duck_db <= 0.0 => {
                         if let Some(sequence) = timeline.sequence(sequence) {
                             let inner = self.inside(clip, source_start, level);
                             inner.gather(timeline, sequence.tracks(), found);

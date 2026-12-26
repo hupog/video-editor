@@ -2,11 +2,12 @@ use crate::fake::{FakeServices, missing};
 use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
-    DictationService, ExportDto, ExportService, JobId, JobOutcome, JobState, MediaLibraryService,
-    PlaybackService, PlaybackStateDto, Result, TICKS_PER_SECOND, ThumbnailDto, VoiceScriptDto,
-    VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
+    DictationService, ExportDto, ExportService, JobId, JobOutcome, JobState, LimitDto,
+    MediaLibraryService, MomentDto, MontageDto, MontageService, PlaybackService, PlaybackStateDto,
+    ProjectSummary, Result, TICKS_PER_SECOND, ThumbnailDto, TimelineDto, TimelineService,
+    VersionDto, VoiceScriptDto, VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
 };
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -15,6 +16,8 @@ pub struct Studio {
     pub briefs: Mutex<Vec<String>>,
     pub exports: Mutex<Vec<ExportDto>>,
     pub playback: Mutex<PlaybackStateDto>,
+    pub montage: Mutex<Vec<MontageDto>>,
+    pub versions: Mutex<Vec<VersionDto>>,
 }
 
 impl FakeServices {
@@ -184,5 +187,55 @@ impl WebMediaService for FakeServices {
 
     async fn credits(&self, _: Uuid) -> Result<Vec<CreditDto>> {
         Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl MontageService for FakeServices {
+    async fn split_scenes(&self, project: Uuid, _: Uuid) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
+    async fn source_moment(&self, _: Uuid, _: Uuid, _: i64) -> Result<MomentDto> {
+        Err(missing("source"))
+    }
+
+    async fn moments_of(&self, _: Uuid, _: Uuid, _: i64) -> Result<Vec<MomentDto>> {
+        Ok(Vec::new())
+    }
+
+    async fn refine_within(&self, _: Uuid, request: String, _: LimitDto) -> Result<JobId> {
+        Ok(self.edited(request))
+    }
+
+    async fn versions(&self, _: Uuid) -> Result<Vec<VersionDto>> {
+        Ok(self.studio.versions.lock().unwrap().clone())
+    }
+
+    async fn save_version(&self, project: Uuid, name: String) -> Result<VersionDto> {
+        let timeline = self.snapshot(project).await?;
+        let version = VersionDto {
+            id: Uuid::now_v7(),
+            name,
+            saved_ms: 0,
+            duration_ticks: timeline.duration_ticks,
+            clips: timeline.tracks.iter().map(|track| track.clips.len()).sum(),
+        };
+        self.studio.versions.lock().unwrap().push(version.clone());
+        Ok(version)
+    }
+
+    async fn open_version(&self, project: Uuid, _: Uuid) -> Result<Arc<TimelineDto>> {
+        self.snapshot(project).await
+    }
+
+    async fn forget_version(&self, _: Uuid, version: Uuid) -> Result<()> {
+        let mut versions = self.studio.versions.lock().unwrap();
+        versions.retain(|known| known.id != version);
+        Ok(())
+    }
+
+    async fn duplicate(&self, project: Uuid, name: String) -> Result<ProjectSummary> {
+        Ok(ProjectSummary { id: project, name })
     }
 }

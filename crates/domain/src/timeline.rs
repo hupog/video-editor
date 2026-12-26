@@ -1,6 +1,7 @@
 use crate::animated::Animated;
-use crate::ids::{AssetId, ClipId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::nesting::{MAX_DEPTH, check_nesting};
+use crate::pace::{Direction, Pace};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -284,7 +285,7 @@ pub enum Content {
 }
 
 impl Content {
-    const fn source(&self) -> Option<(TimeCode, Speed)> {
+    pub(crate) const fn source(&self) -> Option<(TimeCode, Speed)> {
         match self {
             Self::Asset {
                 source_start,
@@ -300,7 +301,7 @@ impl Content {
         }
     }
 
-    const fn source_mut(&mut self) -> Option<(&mut TimeCode, &mut Speed)> {
+    pub(crate) const fn source_mut(&mut self) -> Option<(&mut TimeCode, &mut Speed)> {
         match self {
             Self::Asset {
                 source_start,
@@ -349,6 +350,14 @@ pub struct Clip {
     pub sound: Sound,
     #[serde(default)]
     pub transition_in: Option<Transition>,
+    #[serde(default)]
+    pub pace: Pace,
+    #[serde(default)]
+    pub group: Option<GroupId>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub tint: Option<Tint>,
 }
 
 impl Clip {
@@ -366,6 +375,10 @@ impl Clip {
             mask: None,
             sound: Sound::default(),
             transition_in: None,
+            pace: Pace::default(),
+            group: None,
+            name: None,
+            tint: None,
         }
     }
 
@@ -373,74 +386,60 @@ impl Clip {
         self.start + self.duration
     }
 
-    pub fn source_range(&self) -> Option<TimeRange> {
-        let (start, speed) = self.content.source()?;
-        let length = speed.timeline_to_source(self.duration);
-        TimeRange::new(start, start + length).ok()
-    }
-
     pub(crate) fn trim_start(&mut self, delta: TimeCode) {
+        let played = self.consumed(delta);
         self.start += delta;
         self.duration = self.duration - delta;
-        match &mut self.content {
-            Content::Asset {
-                source_start,
-                speed,
-                ..
-            }
-            | Content::Nested {
-                source_start,
-                speed,
-                ..
-            } => *source_start += speed.timeline_to_source(delta),
-            Content::Title { .. } | Content::Adjustment => {}
-            Content::Caption { words, .. } => {
-                for word in words.iter_mut() {
-                    word.start = (word.start - delta).max(TimeCode::ZERO);
-                    word.end = word.end - delta;
-                }
-                words.retain(|word| word.end > word.start);
-            }
+        if self.pace.direction == Direction::Forward
+            && let Some((source_start, _)) = self.content.source_mut()
+        {
+            *source_start += played;
         }
+        if let Content::Caption { words, .. } = &mut self.content {
+            for word in words.iter_mut() {
+                word.start = (word.start - delta).max(TimeCode::ZERO);
+                word.end = word.end - delta;
+            }
+            words.retain(|word| word.end > word.start);
+        }
+        self.pace.shift(-delta);
         for property in self.animated_mut() {
             property.shift(-delta);
         }
     }
 
-    fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
+    pub(crate) fn animated_mut(&mut self) -> impl Iterator<Item = &mut Animated> {
         let masked = self.mask.iter_mut().flat_map(Mask::properties_mut);
         let look = self.transform.properties_mut().into_iter().chain(masked);
         look.chain([&mut self.sound.gain_db])
     }
 
-    pub(crate) fn change_speed(&mut self, to: Speed) -> bool {
-        let Some((_, speed)) = self.content.source_mut() else {
-            return false;
-        };
-        let before = self.duration;
-        self.duration = to.source_to_timeline(speed.timeline_to_source(before));
-        *speed = to;
-        let after = self.duration;
-        for property in self.animated_mut() {
-            property.rescale(after, before);
-        }
-        true
-    }
-
     pub(crate) fn slip(&mut self, delta: TimeCode) -> bool {
+        let before = self.clone();
         let Some((source_start, speed)) = self.content.source_mut() else {
             return false;
         };
         *source_start += delta;
         let shown = speed.source_to_timeline(delta);
         for property in self.mask.iter_mut().flat_map(Mask::properties_mut) {
-            property.shift(-shown);
+            if before.pace.is_steady() {
+                property.shift(-shown);
+            } else {
+                property.map_times(|at| before.elapsed_before_slip(at, delta));
+            }
         }
         true
     }
 
     pub(crate) fn trim_end(&mut self, delta: TimeCode) {
-        self.duration += delta;
+        let longer = self.duration + delta;
+        if self.pace.direction == Direction::Backward {
+            let more = self.consumed(longer) - self.consumed(self.duration);
+            if let Some((source_start, _)) = self.content.source_mut() {
+                *source_start = *source_start - more;
+            }
+        }
+        self.duration = longer;
         if let Content::Caption { words, .. } = &mut self.content {
             for word in words.iter_mut() {
                 word.end = word.end.min(self.duration);
@@ -456,6 +455,7 @@ impl Clip {
             .into_iter()
             .chain([&self.sound.gain_db])
             .all(Animated::is_valid)
+            && self.pace.is_valid()
             && (0.0..=1.0).contains(&color.pixelate)
             && [
                 color.exposure,
@@ -522,11 +522,28 @@ impl Track {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Tint {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Marker {
     pub id: MarkerId,
     pub at: TimeCode,
     pub label: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub tint: Option<Tint>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -800,7 +817,7 @@ fn length(tracks: &[Track]) -> TimeCode {
     tracks.iter().map(Track::end).max().unwrap_or_default()
 }
 
-fn validate_tracks(tracks: &[Track]) -> Result<(), Violation> {
+pub(crate) fn validate_tracks(tracks: &[Track]) -> Result<(), Violation> {
     let mut seen = HashSet::new();
     for track in tracks {
         if !seen.insert(*track.id.as_uuid()) {
@@ -841,7 +858,8 @@ fn validate_clip(kind: TrackKind, clip: &Clip) -> Result<(), Violation> {
     if is_nested && !clip.source_range().is_some_and(is_sensible) {
         return Err(Violation::OutsideSource(clip.id));
     }
-    if !clip.content.fits(kind) {
+    let is_silent_still = clip.pace.direction == Direction::Still && kind == TrackKind::Audio;
+    if !clip.content.fits(kind) || is_silent_still {
         return Err(Violation::WrongTrackKind(clip.id));
     }
     if !clip.has_valid_values() {

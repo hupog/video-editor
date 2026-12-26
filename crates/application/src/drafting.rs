@@ -1,11 +1,15 @@
+mod limits;
+mod montage;
 mod nesting;
+
+pub(crate) use limits::Limit;
 
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
     Analysis, Animated, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Easing, Edge,
-    EditCommand, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId, TimeCode,
-    TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
+    EditCommand, Fence, FrameRate, Keyframe, LinkId, Placement, SequenceId, Speed, StyleId,
+    TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform, Transition,
     TransitionKind, TrimMode, apply,
 };
 use schemars::{JsonSchema, schema_for};
@@ -237,7 +241,7 @@ fn remove_number_formats(schema: &mut Value) {
 }
 
 pub(crate) fn tools() -> Vec<ToolSpec> {
-    vec![
+    let mut tools = vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
             "add_clip",
@@ -302,7 +306,9 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "finish_draft",
             "Validates and closes the edit. Call it last.",
         ),
-    ]
+    ];
+    tools.extend(montage::tools());
+    tools
 }
 
 pub(crate) struct Source {
@@ -330,6 +336,8 @@ pub(crate) struct Drafting {
     limits: Option<TimeRange>,
     read_back: bool,
     summary: Option<String>,
+    fence: Option<Fence>,
+    prepared: usize,
 }
 
 impl Drafting {
@@ -364,6 +372,8 @@ impl Drafting {
             limits: brief.map(|brief| brief.duration),
             read_back: false,
             summary: None,
+            fence: None,
+            prepared: 0,
         };
         if brief.is_some() {
             draft.clear()?;
@@ -393,7 +403,7 @@ impl Drafting {
             self.timeline
                 .tracks()
                 .iter()
-                .filter(|track| track.kind == kind)
+                .filter(|track| track.kind == kind && !track.state.locked)
                 .nth(position)
                 .map(|track| track.id)
         };
@@ -436,6 +446,9 @@ impl Drafting {
     }
 
     pub(crate) fn into_commands(self) -> Vec<EditCommand> {
+        if self.fence.is_some() && self.commands.len() == self.prepared {
+            return Vec::new();
+        }
         self.commands
     }
 
@@ -489,11 +502,12 @@ impl Drafting {
                 .map_or("?", |(name, _)| name.as_str());
             let _ = writeln!(
                 text,
-                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms, says: {}",
+                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms{}, says: {}",
                 range.start().as_millis(),
                 range.end().as_millis(),
                 clip.start.as_millis(),
                 clip.end().as_millis(),
+                montage::notes(clip),
                 self.spoken(clip)
             );
             for id in self.titles_over(clip) {
@@ -519,6 +533,14 @@ impl Drafting {
     }
 
     pub(crate) fn call(&mut self, name: &str, input: &Value) -> Result<String, String> {
+        if self.fence.is_some() {
+            self.call_within_limits(name, input)
+        } else {
+            self.call_tool(name, input)
+        }
+    }
+
+    fn call_tool(&mut self, name: &str, input: &Value) -> Result<String, String> {
         match name {
             "set_plan" => {
                 let plan: SetPlan = parse(input)?;
@@ -587,7 +609,7 @@ impl Drafting {
                 self.close_nested()
             }
             "finish_draft" => self.finish(parse(input)?),
-            _ => Err(format!("unknown tool {name}")),
+            _ => self.call_montage(name, input),
         }
     }
 
@@ -814,6 +836,9 @@ impl Drafting {
             at,
         )?;
         self.clips.insert(request.r#ref, id);
+        if let Some(next) = self.first_protected_after() {
+            self.reorder(id, Some(next))?;
+        }
         Ok(self.status())
     }
 
@@ -1023,6 +1048,9 @@ impl Drafting {
         else {
             return Err("only media clips can change".into());
         };
+        if !clip.pace.is_steady() {
+            return Err("this clip has its own speed ramp, still or backwards playback; put its speed back to normal with copy_settings first".into());
+        }
         let speed = *speed;
         let asset_ref = self
             .sources

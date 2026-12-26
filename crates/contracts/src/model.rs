@@ -1,5 +1,6 @@
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
+use crate::montage::{ClipDetailsDto, LimitDto, MontageDto, TintDto};
 use crate::nesting::NestedDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
@@ -64,6 +65,7 @@ pub enum AiRequestDto {
     Draft { brief: BriefDto },
     Change { request: String },
     Script { brief: BriefDto },
+    ChangeWithin { request: String, limit: LimitDto },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +214,7 @@ pub struct ClipDto {
     pub volume: VolumeDto,
     pub transition: Option<TransitionDto>,
     pub keyframes: Vec<KeyframeDto>,
+    pub details: ClipDetailsDto,
 }
 
 impl ClipDto {
@@ -517,6 +520,8 @@ pub struct MarkerDto {
     pub id: Uuid,
     pub at_ticks: i64,
     pub label: String,
+    pub note: String,
+    pub tint: Option<TintDto>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -716,6 +721,9 @@ pub enum TimelineCommandDto {
     InNested {
         sequence: Uuid,
         commands: Vec<TimelineCommandDto>,
+    },
+    Montage {
+        edit: MontageDto,
     },
 }
 
