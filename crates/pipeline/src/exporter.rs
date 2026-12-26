@@ -53,6 +53,7 @@ impl VideoExporter for GpuExporter {
                 width: canvas.width,
                 height: canvas.height,
                 frame_rate: rate,
+                encoding: request.encoding,
             },
         )?;
         let gpu = headless_gpu().map_err(graphics)?;

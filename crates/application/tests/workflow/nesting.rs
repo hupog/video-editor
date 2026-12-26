@@ -175,6 +175,7 @@ async fn an_open_nested_clip_is_played_and_changed_by_the_assistant() {
     let chosen = AiSettingsDto {
         drafts: Some(model.clone()),
         changes: Some(model),
+        posts: None,
     };
     core.save_ai_settings(chosen).await.unwrap();
     let project = core.create("Demo".into()).await.unwrap().id;

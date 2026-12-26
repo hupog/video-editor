@@ -1,6 +1,7 @@
 mod animated;
 mod cube;
 mod edit;
+mod encoding;
 mod examples;
 mod fingerprint;
 mod habits;
@@ -10,6 +11,7 @@ mod media;
 mod nesting;
 mod ports;
 mod project;
+mod publishing;
 mod time;
 mod timeline;
 mod web;
@@ -17,6 +19,7 @@ mod web;
 pub use animated::{Animated, Easing, Keyframe};
 pub use cube::Cube;
 pub use edit::{Edge, EditCommand, EditError, Placement, TrimMode, apply};
+pub use encoding::{Container, Encoding, VideoCodec};
 pub use examples::{Example, closest, resembling};
 pub use fingerprint::{Analyses, CaptionUse, Fingerprint, spoken};
 pub use habits::{EXPORTS_TO_LEARN, Habit, Preference, corrections, habitual_edits, learn};
@@ -38,6 +41,7 @@ pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
     Project, StoredProject, VoiceScript,
 };
+pub use publishing::{Platform, Post, PostLanguage, Rating, Ratings};
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{
     AssetCatalog, AssetFacts, Canvas, Clip, ColorAdjust, Content, Fit, KeyScreen, Lut, Marker,

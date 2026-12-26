@@ -4,9 +4,9 @@ use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, BoxStream, CONTRACT_VERSION, ClipDto, ClipKind,
     ColorDto, EditorialProfileDto, EventEnvelope, EventStream, ExampleDto, ExampleService,
     HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobState, JobStatusDto,
-    LookDto, PreferenceDto, ProjectService, ProjectSummary, Result, ServiceError, SettingsService,
-    TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto, TimelineService, TrackDto,
-    TrackType, VolumeDto,
+    LookDto, PreferenceDto, ProjectService, ProjectSummary, RatingDto, Result, ServiceError,
+    SettingsService, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TimelineDto,
+    TimelineService, TrackDto, TrackType, VolumeDto,
 };
 use futures_util::StreamExt;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -298,7 +298,7 @@ impl TimelineService for FakeServices {
 #[async_trait]
 impl ExampleService for FakeServices {
     async fn examples(&self) -> Result<Vec<ExampleDto>> {
-        Ok(Vec::new())
+        Ok(self.studio.examples.lock().unwrap().clone())
     }
 
     async fn add_example(&self, _: String) -> Result<JobId> {
@@ -307,6 +307,13 @@ impl ExampleService for FakeServices {
 
     async fn forget_example(&self, _: Uuid) -> Result<()> {
         Err(missing("example"))
+    }
+
+    async fn rate_example(&self, id: Uuid, rating: Option<RatingDto>) -> Result<()> {
+        let mut known = self.studio.examples.lock().unwrap();
+        let example = known.iter_mut().find(|example| example.id == id);
+        example.ok_or_else(|| missing("example"))?.rating = rating;
+        Ok(())
     }
 }
 

@@ -1,6 +1,8 @@
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
 use crate::nesting::NestedDto;
+use crate::platforms::PlatformDto;
+use crate::posts::PostDto;
 use crate::voice::VoiceScriptDto;
 use crate::web::CreditDto;
 use serde::{Deserialize, Serialize};
@@ -61,9 +63,19 @@ pub struct BriefDto {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AiRequestDto {
-    Draft { brief: BriefDto },
-    Change { request: String },
-    Script { brief: BriefDto },
+    Draft {
+        brief: BriefDto,
+    },
+    Change {
+        request: String,
+    },
+    Script {
+        brief: BriefDto,
+    },
+    Post {
+        platform: PlatformDto,
+        language: LanguageDto,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,6 +108,8 @@ pub struct AiModelDto {
 pub struct AiSettingsDto {
     pub drafts: Option<AiModelDto>,
     pub changes: Option<AiModelDto>,
+    #[serde(default)]
+    pub posts: Option<AiModelDto>,
 }
 
 impl AiSettingsDto {
@@ -281,6 +295,8 @@ pub struct ExportDto {
     pub output: String,
     pub formats: Vec<FormatDto>,
     pub social_loudness: bool,
+    #[serde(default)]
+    pub platform: Option<PlatformDto>,
 }
 
 impl FormatDto {
@@ -737,6 +753,7 @@ pub enum JobKind {
     Voice,
     Multicam,
     Example,
+    Post,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -770,6 +787,9 @@ pub enum JobOutcome {
     },
     ExampleAdded {
         id: Uuid,
+    },
+    PostWritten {
+        post: PostDto,
     },
 }
 

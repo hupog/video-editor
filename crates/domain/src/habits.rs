@@ -1,5 +1,6 @@
 use crate::edit::EditCommand;
 use crate::ids::{ClipId, ProjectId, StyleId};
+use crate::publishing::{Rating, Ratings};
 use crate::time::TimeCode;
 use crate::timeline::{Clip, Content, Timeline, TrackKind, Transition, TransitionKind, Word};
 use serde::{Deserialize, Serialize};
@@ -27,8 +28,17 @@ pub struct Preference {
 }
 
 impl Preference {
-    pub fn is_active(&self) -> bool {
-        self.chosen || self.seen.len() >= EXPORTS_TO_LEARN
+    pub fn times(&self, ratings: &Ratings) -> usize {
+        let weight = |project| match ratings.get(project) {
+            Some(Rating::Liked) => 2,
+            Some(Rating::Disliked) => 0,
+            None => 1,
+        };
+        self.seen.iter().map(weight).sum()
+    }
+
+    pub fn is_active(&self, ratings: &Ratings) -> bool {
+        self.chosen || self.times(ratings) >= EXPORTS_TO_LEARN
     }
 }
 
@@ -266,15 +276,32 @@ mod tests {
         for _ in 0..3 {
             learn(&mut known, ProjectId::generate(), vec![style("karaoke")]);
         }
-        assert!(!known[0].is_active());
+        assert!(!known[0].is_active(&Ratings::new()));
         learn(&mut known, ProjectId::generate(), vec![style("karaoke")]);
-        assert!(known[0].is_active());
+        assert!(known[0].is_active(&Ratings::new()));
         learn(&mut known, ProjectId::generate(), vec![style("block")]);
         assert_eq!(known.len(), 1);
         assert_eq!(
-            (&known[0].habit, known[0].is_active()),
+            (&known[0].habit, known[0].is_active(&Ratings::new())),
             (&style("block"), false)
         );
+    }
+
+    #[test]
+    fn liked_exports_teach_twice_and_disliked_ones_teach_nothing() {
+        let mut known = Vec::new();
+        let projects = [(); 4].map(|()| ProjectId::generate());
+        for project in projects {
+            learn(&mut known, project, vec![style("karaoke")]);
+        }
+        let mut ratings = Ratings::from([(projects[0], Rating::Liked)]);
+        assert_eq!(known[0].times(&ratings), 5);
+        assert!(known[0].is_active(&ratings));
+        ratings.insert(projects[1], Rating::Disliked);
+        assert_eq!(known[0].times(&ratings), 4);
+        assert!(!known[0].is_active(&ratings));
+        known[0].chosen = true;
+        assert!(known[0].is_active(&ratings));
     }
 
     #[test]

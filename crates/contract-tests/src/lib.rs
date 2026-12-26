@@ -124,6 +124,7 @@ async fn settings(services: &impl SettingsService) {
             model: "sonnet".into(),
         }),
         changes: None,
+        posts: None,
     };
     services.save_ai_settings(chosen.clone()).await.unwrap();
     assert_eq!(services.ai_settings().await.unwrap(), chosen);

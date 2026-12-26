@@ -77,6 +77,7 @@ async fn moving_painting(core: &Core, output: &Path) {
         output: output.to_string_lossy().into_owned(),
         formats: Vec::new(),
         social_loudness: false,
+        platform: None,
     };
     let job = core.export(project, options).await.unwrap();
     finished(core, job).await;

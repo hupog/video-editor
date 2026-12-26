@@ -1,3 +1,4 @@
+use crate::encoding::Encoding;
 use crate::examples::Example;
 use crate::habits::Preference;
 use crate::history::Revision;
@@ -7,6 +8,7 @@ use crate::project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
     Project, StoredProject, VoiceScript,
 };
+use crate::publishing::Post;
 use crate::time::TimeCode;
 use crate::timeline::{TextStyle, Timeline};
 use crate::web::Credit;
@@ -64,6 +66,8 @@ pub trait SettingsRepository: Send + Sync {
         project: ProjectId,
         script: &VoiceScript,
     ) -> Result<(), StorageError>;
+    fn posts(&self, project: ProjectId) -> Result<Vec<Post>, StorageError>;
+    fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<(), StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
@@ -132,6 +136,7 @@ pub struct ExportRequest {
     pub assets: HashMap<AssetId, Asset>,
     pub output: PathBuf,
     pub loudness: Option<f64>,
+    pub encoding: Encoding,
 }
 
 pub trait VideoExporter: Send + Sync {
@@ -281,5 +286,8 @@ pub trait AiProvider: Send + Sync {
 #[async_trait]
 pub trait AiConnections: Send + Sync {
     fn connect(&self, choice: &ModelChoice) -> Result<Arc<dyn AiProvider>, AiError>;
+    fn lighter(&self, choice: ModelChoice) -> ModelChoice {
+        choice
+    }
     async fn models(&self, connection: Connection) -> Result<Vec<String>, AiError>;
 }

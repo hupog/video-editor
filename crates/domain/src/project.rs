@@ -40,6 +40,8 @@ pub struct ModelChoice {
 pub struct AiChoices {
     pub drafts: Option<ModelChoice>,
     pub changes: Option<ModelChoice>,
+    #[serde(default)]
+    pub posts: Option<ModelChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

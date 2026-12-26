@@ -2,9 +2,10 @@ use crate::fake::{FakeServices, missing};
 use async_trait::async_trait;
 use contracts::{
     AiEditService, AiRequestDto, AnalysisDto, AnalysisService, AssetDto, BriefDto, CreditDto,
-    DictationService, ExportDto, ExportService, JobId, JobOutcome, JobState, MediaLibraryService,
-    PlaybackService, PlaybackStateDto, Result, TICKS_PER_SECOND, ThumbnailDto, VoiceScriptDto,
-    VoiceService, WebItemDto, WebMediaService, WebPageDto, WebQueryDto,
+    DictationService, ExampleDto, ExportDto, ExportService, JobId, JobOutcome, JobState,
+    LanguageDto, MediaLibraryService, PlatformDto, PlaybackService, PlaybackStateDto, PostDto,
+    PostService, Result, TICKS_PER_SECOND, ThumbnailDto, VoiceScriptDto, VoiceService, WebItemDto,
+    WebMediaService, WebPageDto, WebQueryDto,
 };
 use std::sync::Mutex;
 use uuid::Uuid;
@@ -14,6 +15,8 @@ pub struct Studio {
     pub assets: Mutex<Vec<AssetDto>>,
     pub briefs: Mutex<Vec<String>>,
     pub exports: Mutex<Vec<ExportDto>>,
+    pub examples: Mutex<Vec<ExampleDto>>,
+    pub posts: Mutex<Vec<PostDto>>,
     pub playback: Mutex<PlaybackStateDto>,
 }
 
@@ -132,8 +135,53 @@ impl AiEditService for FakeServices {
 }
 
 #[async_trait]
+impl PostService for FakeServices {
+    async fn write_post(
+        &self,
+        project: Uuid,
+        platform: PlatformDto,
+        language: LanguageDto,
+    ) -> Result<JobId> {
+        let post = PostDto {
+            title: "Cierra antes".into(),
+            description: "Así lo hace Laura.".into(),
+            hashtags: vec!["finanzas".into()],
+            ..PostDto::empty(platform, language)
+        };
+        self.save_post(project, post.clone()).await?;
+        Ok(self.finish(JobOutcome::PostWritten { post }))
+    }
+
+    async fn posts(&self, _: Uuid) -> Result<Vec<PostDto>> {
+        Ok(self.studio.posts.lock().unwrap().clone())
+    }
+
+    async fn save_post(&self, _: Uuid, post: PostDto) -> Result<()> {
+        let mut posts = self.studio.posts.lock().unwrap();
+        posts.retain(|known| known.platform != post.platform);
+        posts.push(post);
+        Ok(())
+    }
+}
+
+#[async_trait]
 impl ExportService for FakeServices {
-    async fn export(&self, _: Uuid, options: ExportDto) -> Result<JobId> {
+    async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId> {
+        self.studio.examples.lock().unwrap().push(ExampleDto {
+            id: project,
+            name: "Demo".into(),
+            brief: String::new(),
+            is_project: true,
+            seconds: 5.0,
+            shots: 1,
+            shot_seconds: 5.0,
+            cuts_per_minute: 0.0,
+            captions: None,
+            titles: None,
+            transitions: None,
+            words_per_minute: None,
+            rating: None,
+        });
         let paths = vec![options.output.clone()];
         self.studio.exports.lock().unwrap().push(options);
         Ok(self.finish(JobOutcome::Exported { paths }))

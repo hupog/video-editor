@@ -16,6 +16,7 @@ fn example(name: &str) -> Example {
         profile: EditorialProfile::default(),
         spoken: "Hola a todos".into(),
         fingerprint: Fingerprint::of_video(TimeCode::from_millis(9000), &cuts, None),
+        rating: None,
     }
 }
 

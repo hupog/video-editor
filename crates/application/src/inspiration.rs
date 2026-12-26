@@ -70,6 +70,7 @@ mod tests {
             profile: EditorialProfile::default(),
             spoken: spoken.into(),
             fingerprint: Fingerprint::of_video(TimeCode::from_millis(10_000), &cuts, None),
+            rating: None,
         }
     }
 

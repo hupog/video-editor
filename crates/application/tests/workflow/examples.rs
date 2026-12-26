@@ -1,7 +1,7 @@
 use super::*;
 use contracts::{ExampleDto, ExampleService};
 
-async fn ready(script: Arc<Script>, exporter: Arc<dyn VideoExporter>) -> Setup {
+pub(super) async fn ready(script: Arc<Script>, exporter: Arc<dyn VideoExporter>) -> Setup {
     let Setup {
         project, folder, ..
     } = setup(script.clone()).await;
@@ -21,14 +21,14 @@ async fn add(setup: &Setup, name: &str) -> JobState {
     finish(&setup.core, job).await
 }
 
-async fn draft(setup: &Setup, project: Uuid, example: ExampleChoiceDto) {
+pub(super) async fn draft(setup: &Setup, project: Uuid, example: ExampleChoiceDto) {
     let brief = BriefDto { example, ..brief() };
     let job = setup.core.generate_draft(project, brief).await.unwrap();
     let state = finish(&setup.core, job).await;
     assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
 }
 
-async fn export(setup: &Setup, project: Uuid) {
+pub(super) async fn export(setup: &Setup, project: Uuid) {
     let output = setup.folder.path().join("out.mp4");
     let output = options(output.to_string_lossy().into_owned());
     let job = setup.core.export(project, output).await.unwrap();
@@ -36,7 +36,7 @@ async fn export(setup: &Setup, project: Uuid) {
     assert!(matches!(state, JobState::Succeeded { .. }), "{state:?}");
 }
 
-async fn another_project(setup: &Setup) -> Uuid {
+pub(super) async fn another_project(setup: &Setup) -> Uuid {
     let project = setup.core.create("Otro".into()).await.unwrap().id;
     let source = setup.folder.path().join("talk.mp4");
     let paths = vec![source.to_string_lossy().into_owned()];
@@ -45,7 +45,7 @@ async fn another_project(setup: &Setup) -> Uuid {
     project
 }
 
-fn first_message(script: &Script, request: usize) -> String {
+pub(super) fn first_message(script: &Script, request: usize) -> String {
     let seen = script.seen.lock().unwrap();
     let starts: Vec<_> = seen
         .iter()

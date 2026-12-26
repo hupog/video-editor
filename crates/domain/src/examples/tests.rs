@@ -13,6 +13,7 @@ fn example(name: &str, brief: &str, spoken: &str) -> Example {
         profile: EditorialProfile::default(),
         spoken: spoken.into(),
         fingerprint: Fingerprint::of_video(TimeCode::from_millis(10_000), &[], None),
+        rating: None,
     }
 }
 
@@ -47,6 +48,21 @@ fn library() -> Vec<Example> {
         ),
         example("video.mp4", "", "El cierre contable ya no es una pesadilla"),
     ]
+}
+
+#[test]
+fn a_liked_work_goes_first_and_a_disliked_one_is_not_used() {
+    let mut library = library();
+    library.push(example("other", "receta de tortilla para la cena", ""));
+    let find = |library: &[Example]| {
+        let request = "receta de tortilla para la cena";
+        names(&closest(library, request, &EditorialProfile::default(), 3))
+    };
+    assert_eq!(find(&library), ["other", "recipe"]);
+    library[0].rating = Some(Rating::Liked);
+    assert_eq!(find(&library), ["recipe", "other"]);
+    library[0].rating = Some(Rating::Disliked);
+    assert_eq!(find(&library), ["other"]);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use domain::{
-    Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, Content, EditCommand, ExportRequest,
-    FrameRate, LinkId, MediaProbe, Placement, SequenceId, Speed, TimeCode, Timeline, TrackId,
-    TrackKind, apply,
+    Asset, AssetCatalog, AssetId, Canvas, Clip, ClipId, Content, EditCommand, Encoding,
+    ExportRequest, FrameRate, LinkId, MediaProbe, Placement, SequenceId, Speed, TimeCode, Timeline,
+    TrackId, TrackKind, apply,
 };
 use media_io::{Mp4Writer, Nv12, Probe, VideoFormat};
 use std::collections::HashMap;
@@ -26,6 +26,7 @@ pub(crate) fn sized_source(
         width: u32::try_from(width).unwrap(),
         height: u32::try_from(height).unwrap(),
         frame_rate: FrameRate::FPS_30,
+        encoding: Encoding::default(),
     };
     let mut writer = Mp4Writer::create(&path, format).unwrap();
     let chroma = vec![128_u8; width * height / 2];
@@ -99,5 +100,6 @@ pub(crate) fn request(source: &Path, output: PathBuf, cuts: &[(i64, i64)]) -> Ex
         assets: HashMap::from([(asset.id, asset)]),
         output,
         loudness: None,
+        encoding: Encoding::default(),
     }
 }

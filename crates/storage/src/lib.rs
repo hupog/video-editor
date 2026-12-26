@@ -1,8 +1,8 @@
 use domain::{
     AiChoices, Analysis, Asset, AssetId, Brief, Credit, Delta, DraftRecord, EditorialProfile,
-    Example, ExampleId, ExampleRepository, HistoryChange, Origin, Preference, Project, ProjectId,
-    ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject, TextStyle,
-    Timeline, VoiceScript,
+    Example, ExampleId, ExampleRepository, HistoryChange, Origin, Post, Preference, Project,
+    ProjectId, ProjectRepository, Revision, SettingsRepository, StorageError, StoredProject,
+    TextStyle, Timeline, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -213,6 +213,15 @@ impl SettingsRepository for SqliteRepository {
 
     fn save_voice_script(&self, project: ProjectId, script: &VoiceScript) -> Result<()> {
         self.write_setting(&format!("voice_script/{project}"), script)
+    }
+
+    fn posts(&self, project: ProjectId) -> Result<Vec<Post>> {
+        let posts = self.read_setting(&format!("posts/{project}"))?;
+        Ok(posts.unwrap_or_default())
+    }
+
+    fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<()> {
+        self.write_setting(&format!("posts/{project}"), &posts)
     }
 }
 
