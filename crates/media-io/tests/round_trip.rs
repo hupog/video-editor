@@ -156,5 +156,6 @@ fn playing_backwards_shows_the_same_frames_as_forwards() {
         let expected = forwards[usize::try_from(frame).unwrap()];
         assert_eq!(level(frame), expected, "frame {frame}");
     }
+    drop(reader);
     std::fs::remove_dir_all(folder).unwrap();
 }
