@@ -492,3 +492,10 @@ fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
     );
     assert_eq!(draft.scope(), None);
 }
+
+#[test]
+fn every_tool_says_its_properties_even_without_any() {
+    for tool in tools() {
+        assert!(tool.input_schema["properties"].is_object(), "{}", tool.name);
+    }
+}
