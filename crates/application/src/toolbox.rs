@@ -100,6 +100,49 @@ const NEEDS: &[(&[&str], &[&str])] = &[
     (&["sombra", "shadow"], &["effect.shadow"]),
     (&["borde"], &["effect.border", "effect.rounded-corners"]),
     (&["fusión", "fusion", "blend"], &["effect.blend"]),
+    (
+        &[
+            "srt",
+            "vtt",
+            "webvtt",
+            "archiv subt",
+            "ficher subt",
+            "import subt",
+            "export subt",
+            "file subt",
+            "file capt",
+            "import capt",
+            "export capt",
+        ],
+        &["title.import-subtitles", "export.subtitles"],
+    ),
+    (&["crédito", "credito", "credits"], &["title.credits"]),
+    (
+        &["rótulo", "rotulo", "lower third", "nombre cargo"],
+        &["title.lower-third"],
+    ),
+    (
+        &["emoji", "emotic", "títul anim", "titul anim", "title anim"],
+        &["title.motion"],
+    ),
+    (
+        &[
+            "formas", "shape", "flecha", "arrow", "rectáng", "rectang", "círculo", "circulo",
+            "circle", "elips", "ellips",
+        ],
+        &["title.shape"],
+    ),
+    (
+        &[
+            "contador",
+            "countdown",
+            "counter",
+            "cuenta atrás",
+            "cuenta atras",
+        ],
+        &["title.counter"],
+    ),
+    (&["barra progres", "progress bar"], &["title.progress-bar"]),
 ];
 
 #[derive(Clone, Copy, Deserialize, JsonSchema)]
@@ -125,9 +168,12 @@ struct ChooseOptions {
 }
 
 fn mentions(text: &str, stems: &[&str]) -> bool {
-    text.to_lowercase()
-        .split(|letter: char| !letter.is_alphanumeric())
-        .any(|word| stems.iter().any(|stem| word.starts_with(stem)))
+    let text = text.to_lowercase();
+    let has = |stem: &str| {
+        text.split(|letter: char| !letter.is_alphanumeric())
+            .any(|word| word.starts_with(stem))
+    };
+    stems.iter().any(|stem| stem.split(' ').all(has))
 }
 
 fn start_for(text: &str) -> Option<StartSetDto> {
@@ -256,6 +302,35 @@ mod tests {
         let named = NEEDS.iter().flat_map(|(_, ids)| *ids);
         for id in named {
             assert!(option(id).is_some(), "{id}");
+        }
+    }
+
+    #[test]
+    fn the_rule_knows_subtitle_files_credits_name_labels_emoji_and_shapes() {
+        let cases: &[(&str, &[&str])] = &[
+            (
+                "Quiero los subtítulos en un archivo aparte",
+                &["export.subtitles", "title.import-subtitles"],
+            ),
+            ("Give me an SRT too", &["export.subtitles"]),
+            ("Con créditos al final", &["title.credits"]),
+            ("Un rótulo con mi nombre", &["title.lower-third"]),
+            ("Add a lower third for Ana", &["title.lower-third"]),
+            ("Pon emojis", &["title.add", "title.motion"]),
+            ("Señala el botón con una flecha", &["title.shape"]),
+            ("Draw some shapes", &["title.shape"]),
+            ("Una cuenta atrás", &["title.counter"]),
+            ("With a progress bar", &["title.progress-bar"]),
+        ];
+        for (request, ids) in cases {
+            let view = by_rule(request, None);
+            for id in *ids {
+                assert!(view.shows(id), "{request}: {id}");
+            }
+        }
+        let plain = by_rule("Subtítulos en formato vertical y baja la música", None);
+        for id in ["export.subtitles", "title.shape", "title.lower-third"] {
+            assert!(!plain.shows(id), "{id}");
         }
     }
 

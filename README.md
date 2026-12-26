@@ -108,7 +108,7 @@ En **Exportar**, además del formato y la plataforma (si no ves algún ajuste, p
 
 - **Tipo de archivo:** H.264, H.265 (de 8 o 10 bits), ProRes (Proxy, LT, 422, HQ, 4444) y DNxHR (LB, SQ, HQ, HQX, 444) en MOV con sonido PCM de 24 bits, solo sonido (WAV o AAC), secuencia de imágenes PNG o la imagen del punto en el que estás. Solo aparecen los que funcionan en tu ordenador: el programa abre cada codificador para comprobarlo. H.265 de 10 bits necesita una tarjeta gráfica que lo admita.
 - **Tamaño, fotogramas, calidad y sonido:** de 720p a 4K; 23,976, 24, 25, 29,97, 30, 50, 59,94 o 60 fotogramas por segundo; calidad normal, alta o en kb/s; y 44,1, 48 o 96 kHz. Cambian solo el archivo, no el proyecto.
-- **Parte:** exporta entre dos puntos del montaje.
+- **Parte:** exporta entre dos puntos del montaje. Los subtítulos en archivo se ajustan a esa parte.
 - **Preparar otro después:** deja el panel abierto para poner varios archivos en cola. Arriba se ve el avance de cada uno.
 
 Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás.
@@ -117,7 +117,7 @@ Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva 
 
 **Lienzo y fotogramas:** en **Más opciones…**, *Lienzo y fotogramas* cambia el proyecto a 16:9, 9:16, 1:1, 4:5, 4:3, 1.85:1, 2.39:1 o las medidas que escribas, y sus fotogramas por segundo. Se deshace en un paso y cada clip sigue en su segundo exacto. La IA también puede hacerlo.
 
-**Otros editores:** *Llevar a otro editor* guarda los cortes, velocidades, títulos y marcadores en FCPXML 1.9 (DaVinci Resolve, Final Cut y, convertido, Premiere) o los cortes en EDL CMX3600. *Traer un montaje* abre esos dos formatos, enseña antes qué falta y lo añade al final del montaje. En los dos sentidos se dice lo que no se ha podido llevar: color, efectos, animaciones, transiciones y subtítulos se quedan fuera.
+**Otros editores:** *Llevar a otro editor* guarda los cortes, velocidades, títulos y marcadores en FCPXML 1.9 (DaVinci Resolve, Final Cut y, convertido, Premiere) o los cortes en EDL CMX3600. *Traer un montaje* abre esos dos formatos, enseña antes qué falta y lo añade al final del montaje. En los dos sentidos se dice lo que no se ha podido llevar: color, efectos, formas, diseño de los títulos, animaciones, transiciones y subtítulos se quedan fuera.
 
 - Los vídeos se buscan por su nombre entre los del proyecto y en las carpetas que elijas. Las rutas escritas dentro del archivo no se abren nunca. Si falta uno, sus clips quedan marcados y se arreglan al importar un vídeo con ese nombre.
 - Un EDL no dice sus fotogramas por segundo: se usan los del proyecto, así que ajústalos antes.
@@ -177,6 +177,22 @@ Un kit guarda los colores, las letras, los logos, la entrada, el cierre y las pl
 Los archivos se guardan en `brand`, dentro de la carpeta de los proyectos. **No borres esa carpeta:** al cambiar o vaciar el kit, los vídeos ya hechos siguen usando sus archivos.
 
 Por línea de comandos: `brand show`, `brand import <kit>`, `brand export <kit>`, `brand apply <proyecto>`, `brand remove <proyecto>`.
+
+## Títulos, formas y subtítulos
+**Títulos.** Un título usa el diseño de todo el vídeo hasta que eliges **Propio** en el inspector. A partir de ahí cambias solo ese: letra, color, tamaño, contorno, sombra, fondo, alineación y espacios. En el texto, Intro guarda y Mayús + Intro añade una línea. Win + punto abre los emojis de Windows, que salen en color con la letra del sistema.
+
+**Entradas y salidas.** Fundido, deslizar en cuatro direcciones, máquina de escribir, por palabras, rebote y acercar, con su duración. Sirven para títulos, subtítulos y formas. En los subtítulos cambian todos los de la pista.
+
+**Listos para usar.** Con el clic derecho en la línea de tiempo añades un rótulo con nombre y cargo, créditos que suben, una cuenta atrás, un contador, una barra de progreso o una forma (rectángulo, elipse, línea y flecha). Son clips normales: se mueven, se cortan y se editan como los demás. Una forma queda por encima o por debajo del vídeo según su pista, y admite máscara, fotogramas clave, efectos, modos de fusión, transiciones y movimientos listos.
+
+**Subtítulos.** La pestaña **Subtítulos**, junto a Medios, los enseña en una lista para corregir textos y tiempos, dividir, unir y saltar a cada uno.
+- **Importar** trae un archivo SRT o VTT (hasta 5 MB y 5000 subtítulos) y sustituye los que haya. Avisa de los que no se pueden usar.
+- **Limitar las letras por línea** reparte en varios los subtítulos demasiado largos.
+- Al exportar, los subtítulos van en el vídeo, en un archivo aparte con el mismo nombre o en los dos sitios.
+
+En la línea de comandos: `video-editor title --help` y `video-editor export <proyecto> video.mp4 --subtitles srt`.
+
+Límites: los créditos caben hasta unos 8000 píxeles de alto (unas 140 líneas); para más, usa dos clips seguidos.
 
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).

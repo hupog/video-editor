@@ -1,11 +1,11 @@
 use super::effects::{Movement, Pace};
-use super::{Drafting, parse, spec};
+use super::{Drafting, parse, spec, titles};
 use crate::effects::curve;
 use crate::formats;
 use crate::manual::{self, Transcripts};
 use contracts::{
-    ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError,
-    TimelineCommandDto, TrackType, TrimStyle,
+    ClipEdge, Curve, FormatDto, KeyframeDto, LookProperty, PlaceMode, ServiceError, ShapeDto,
+    ShapeKindDto, TimelineCommandDto, TrackType, TrimStyle,
 };
 use domain::{
     Animated, Asset, BlendMode, Clip, ClipId, ColorAdjust, Content, EditCommand, KeyScreen, Mask,
@@ -141,7 +141,7 @@ struct SetMask {
 
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-enum Action {
+pub(super) enum Action {
     Split,
     SplitAll,
     Duplicate,
@@ -155,6 +155,14 @@ enum Action {
     FollowFace,
     SetText,
     AddAdjustmentLayer,
+    AddRectangle,
+    AddEllipse,
+    AddLine,
+    AddArrow,
+    AddLowerThird,
+    AddCredits,
+    AddCounter,
+    AddProgressBar,
     AddMarker,
     RemoveMarker,
     CreateCaptions,
@@ -172,7 +180,6 @@ struct Arrange {
     action: Action,
     #[serde(default)]
     refs: Vec<String>,
-    #[schemars(description = "Time in the edit.")]
     #[serde(default)]
     at_ms: Option<i64>,
     #[serde(default)]
@@ -212,7 +219,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time of the edit. add_adjustment_layer goes from at_ms to until_ms and its colors change everything below. move_to works on the other clips (x1, x2) and until_ms sets their new end. set_canvas takes text such as 1920x804@23.976.",
+            "Does one editing action on clips or at a time. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
@@ -364,7 +371,7 @@ impl Drafting {
         done
     }
 
-    fn request(&mut self, command: TimelineCommandDto) -> Result<(), String> {
+    pub(super) fn request(&mut self, command: TimelineCommandDto) -> Result<(), String> {
         let library = &self.library;
         let commands = manual::commands(
             command,
@@ -446,6 +453,7 @@ impl Drafting {
                         || "media".into(),
                         |name| name.to_string_lossy().into_owned(),
                     ),
+                Content::Shape { shape } => format!("shape {:?}", shape.kind),
                 Content::Caption { .. } => continue,
             };
             let _ = writeln!(
@@ -621,6 +629,30 @@ impl Drafting {
             Action::AddAdjustmentLayer => TimelineCommandDto::PlaceAdjustment {
                 at_ticks: at()?.ticks(),
                 duration_ticks: (self.until(request)? - at()?).ticks(),
+            },
+            Action::AddRectangle | Action::AddEllipse | Action::AddLine | Action::AddArrow => {
+                let shape = ShapeDto::new(match request.action {
+                    Action::AddEllipse => ShapeKindDto::Ellipse,
+                    Action::AddLine => ShapeKindDto::Line,
+                    Action::AddArrow => ShapeKindDto::Arrow,
+                    _ => ShapeKindDto::Rectangle,
+                });
+                TimelineCommandDto::PlaceShape {
+                    shape,
+                    at_ticks: at()?.ticks(),
+                    duration_ticks: (self.until(request)? - at()?).ticks(),
+                }
+            }
+            Action::AddLowerThird
+            | Action::AddCredits
+            | Action::AddCounter
+            | Action::AddProgressBar => TimelineCommandDto::PlaceGraphic {
+                graphic: titles::ready(request.action, request.text.as_deref().unwrap_or(""))?,
+                at_ticks: match request.action {
+                    Action::AddCredits => self.main_end().ticks(),
+                    Action::AddProgressBar => 0,
+                    _ => at()?.ticks(),
+                },
             },
             Action::CreateCaptions => TimelineCommandDto::CreateCaptions,
             Action::AddVideoTrack => TimelineCommandDto::AddTrack {

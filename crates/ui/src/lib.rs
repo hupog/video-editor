@@ -1,6 +1,7 @@
 mod app;
 mod assistants;
 mod brand;
+mod captions;
 mod delivery;
 mod easing;
 mod editor;
@@ -36,7 +37,8 @@ use contracts::{
     AiEditService, AnalysisService, BrandService, DictationService, EffectPresetService,
     EventStream, ExampleService, ExchangeService, ExportService, JobService, MediaLibraryService,
     PlaybackService, PostService, ProjectService, RhythmService, SettingsService, SetupService,
-    SupportService, TimelineService, ToolboxService, VoiceService, WebMediaService,
+    SubtitleService, SupportService, TimelineService, ToolboxService, VoiceService,
+    WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -63,6 +65,7 @@ pub trait Services:
     + PostService
     + EffectPresetService
     + ExchangeService
+    + SubtitleService
 {
 }
 
@@ -88,6 +91,7 @@ impl<T> Services for T where
         + PostService
         + EffectPresetService
         + ExchangeService
+        + SubtitleService
 {
 }
 

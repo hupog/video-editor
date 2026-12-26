@@ -217,6 +217,34 @@ fn an_effect_and_a_blend_that_stay_behind_are_reported() {
 }
 
 #[test]
+fn a_shape_stays_behind_and_is_reported() {
+    let Sample { timeline, assets } = sample(canvas(24, 1));
+    let shape = domain::Shape {
+        kind: domain::ShapeKind::Rectangle,
+        width: 0.5,
+        height: 0.5,
+        roundness: 0.0,
+        fill: Some([255; 3]),
+        outline: None,
+        fills_up: false,
+    };
+    let track = TrackId::generate();
+    let second = TimeCode::from_millis(1000);
+    let content = Content::Shape { shape };
+    let clip = Clip::new(ClipId::generate(), TimeCode::ZERO, second, content);
+    let commands = [
+        crate::manual::add_track(track, TrackKind::Video, "formas"),
+        EditCommand::AddClips {
+            clips: vec![(track, clip)],
+            placement: Placement::Strict,
+        },
+    ];
+    let montage = taken("Escena", &edited(&timeline, &commands, &assets), &assets);
+    let losses = montage.losses.listed();
+    assert!(losses.iter().any(|loss| loss.kind == LossKindDto::Shapes));
+}
+
+#[test]
 fn every_time_of_the_fcpxml_is_a_whole_frame_and_every_reference_exists() {
     let Sample { timeline, assets } = sample(canvas(24_000, 1001));
     let mut montage = taken("Escena", &timeline, &assets);

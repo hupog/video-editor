@@ -7,6 +7,7 @@ mod options;
 mod publishing;
 mod rhythm;
 mod support;
+mod titles;
 mod web;
 
 pub use brand::BrandAction;
@@ -16,9 +17,9 @@ use contracts::{
     BriefDto, ClipKind, EditorialProfileDto, EffectPresetService, ExampleChoiceDto, ExampleService,
     ExchangeService, ExportDto, ExportService, ExportSettingsDto, FormatDto, JobId, JobOutcome,
     JobService, JobState, LanguageDto, MediaLibraryService, PostService, ProjectService,
-    RhythmService, ServiceError, SettingsService, SupportService, TICKS_PER_SECOND,
-    TimelineCommandDto, TimelineDto, TimelineService, ToolboxService, TrackDto, VoiceService,
-    WebMediaService,
+    RhythmService, ServiceError, SettingsService, SubtitleOutputDto, SubtitleService,
+    SupportService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
+    ToolboxService, TrackDto, VoiceService, WebMediaService,
 };
 pub use effects::{EffectAction, Target};
 pub use examples::ExampleAction;
@@ -31,6 +32,7 @@ use std::io::Write;
 use std::time::Instant;
 pub use support::SpaceAction;
 use thiserror::Error;
+pub use titles::{Figure, Movement, Subtitles, TitleAction};
 use uuid::Uuid;
 
 pub trait Services:
@@ -52,6 +54,7 @@ pub trait Services:
     + PostService
     + EffectPresetService
     + ExchangeService
+    + SubtitleService
 {
 }
 
@@ -74,6 +77,7 @@ impl<T> Services for T where
         + PostService
         + EffectPresetService
         + ExchangeService
+        + SubtitleService
 {
 }
 
@@ -302,6 +306,13 @@ pub enum Command {
             help = "Ajusta el vídeo a una plataforma; con --format se cambia solo el formato"
         )]
         platform: Option<Platform>,
+        #[arg(
+            long,
+            value_enum,
+            default_value_t = Subtitles::Video,
+            help = "Dónde van los subtítulos: en el vídeo, en un archivo aparte o en los dos"
+        )]
+        subtitles: Subtitles,
         #[command(flatten)]
         file: formats::File,
     },
@@ -314,6 +325,11 @@ pub enum Command {
         about = "Di si te gusta el último vídeo exportado de un proyecto, para que la IA aprenda"
     )]
     Rate { project: Uuid, opinion: Opinion },
+    #[command(about = "Añade rótulos, formas y créditos, y trae o guarda subtítulos")]
+    Title {
+        #[command(subcommand)]
+        action: TitleAction,
+    },
     #[command(about = "Texto para publicar: título, descripción y hashtags")]
     Post {
         #[command(subcommand)]
@@ -391,6 +407,7 @@ pub enum Command {
     Diagnostics { file: Option<String> },
 }
 
+#[expect(clippy::too_many_lines, reason = "each command has one short arm")]
 pub async fn run<S: Services>(
     services: &S,
     command: Command,
@@ -446,8 +463,10 @@ pub async fn run<S: Services>(
             keep_loudness,
             platform,
             file,
+            subtitles,
         } => {
             let options = ExportDto {
+                subtitles: subtitles.into(),
                 platform: platform.map(Into::into),
                 ..export_options(output, &formats, !keep_loudness)
             };
@@ -480,6 +499,7 @@ pub async fn run<S: Services>(
         } => web::add(services, project, number, search, out).await?,
         Command::Credits { project } => web::credits(services, project, out).await?,
         Command::Rate { project, opinion } => publishing::rate(services, project, opinion).await?,
+        Command::Title { action } => titles::run(services, action, out).await?,
         Command::Post { action } => publishing::run(services, action, out).await?,
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
@@ -571,6 +591,7 @@ fn export_options(output: String, formats: &[String], social_loudness: bool) -> 
         social_loudness,
         platform: None,
         settings: ExportSettingsDto::default(),
+        subtitles: SubtitleOutputDto::InVideo,
     }
 }
 
@@ -719,6 +740,7 @@ async fn make<S: Services>(
         social_loudness: true,
         platform: None,
         settings: ExportSettingsDto::default(),
+        subtitles: SubtitleOutputDto::InVideo,
     };
     export(services, project, options, out).await
 }
@@ -889,6 +911,7 @@ fn show_tracks(
                 } => format!("origen {}", clock(*source_start_ticks)),
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => text.clone(),
                 ClipKind::Adjustment => "capa de ajuste".into(),
+                ClipKind::Shape { .. } => "forma".into(),
                 ClipKind::Nested { sequence, .. } => {
                     format!("anidado {}", timeline.nested_number(*sequence))
                 }

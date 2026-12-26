@@ -4,6 +4,7 @@ mod effects;
 mod formats;
 mod publishing;
 mod rhythm;
+mod titles;
 mod used;
 mod view;
 
@@ -19,6 +20,7 @@ const TABLES: &[&[ToolOption]] = &[
     formats::OPTIONS,
     publishing::OPTIONS,
     rhythm::OPTIONS,
+    titles::OPTIONS,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -55,6 +57,7 @@ pub enum ClipType {
     Caption,
     Adjustment,
     Nested,
+    Shape,
 }
 
 impl ClipType {
@@ -66,8 +69,9 @@ impl ClipType {
         Self::Caption,
         Self::Adjustment,
         Self::Nested,
+        Self::Shape,
     ];
-    pub const PICTURE: &[Self] = &[Self::Video, Self::Title, Self::Nested];
+    pub const PICTURE: &[Self] = &[Self::Video, Self::Title, Self::Nested, Self::Shape];
     pub const GRADED: &[Self] = &[Self::Video, Self::Adjustment, Self::Nested];
     pub const PLAYED: &[Self] = &[Self::Video, Self::Sound, Self::Nested];
     pub const HEARD: &[Self] = &[Self::Sound, Self::Nested];

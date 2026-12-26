@@ -48,6 +48,13 @@ fn shown_size(timeline: &Timeline, clip: &Clip, assets: &[Asset]) -> [f32; 2] {
     let canvas = timeline.canvas();
     let canvas = [canvas.width as f32, canvas.height as f32];
     let picture = match &clip.content {
+        Content::Shape { shape } => {
+            let short = canvas[0].min(canvas[1]);
+            return [
+                shape.width * short / canvas[0],
+                shape.height * short / canvas[1],
+            ];
+        }
         Content::Asset { asset_id, .. } => assets.iter().find(|asset| asset.id == *asset_id),
         _ => None,
     };
@@ -187,7 +194,7 @@ pub(crate) fn applied(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::{Canvas, ClipId, SequenceId, StyleId, Title};
+    use domain::{Canvas, ClipId, SequenceId, Shape, ShapeKind, StyleId, Title};
 
     const fn ms(value: i64) -> TimeCode {
         TimeCode::from_millis(value)
@@ -209,6 +216,20 @@ mod tests {
             style: StyleId::new("title"),
         };
         let content = Content::Title { title };
+        Clip::new(ClipId::generate(), TimeCode::ZERO, ms(4000), content)
+    }
+
+    fn line() -> Clip {
+        let shape = Shape {
+            kind: ShapeKind::Line,
+            width: 0.4,
+            height: 0.01,
+            roundness: 0.0,
+            fill: Some([255; 3]),
+            outline: None,
+            fills_up: false,
+        };
+        let content = Content::Shape { shape };
         Clip::new(ClipId::generate(), TimeCode::ZERO, ms(4000), content)
     }
 
@@ -235,6 +256,16 @@ mod tests {
         assert!(near(&both, 0, -1.0) && near(&both, 500, 0.0));
         assert!(near(&both, 3500, 0.0) && near(&both, 4000, 1.0));
         assert!(both.sample(ms(100)) > -0.8);
+    }
+
+    #[test]
+    fn a_shape_enters_from_just_outside_and_can_zoom_and_shake() {
+        let shape = line();
+        let sideways = moved(&shape, MoveDto::EnterRight, 0).x;
+        let (start, end) = (sideways.sample(ms(0)), sideways.sample(ms(500)));
+        assert!(start > 0.5 && start < 0.75 && end.abs() < 1e-3, "{start}");
+        assert!(near(&moved(&shape, MoveDto::ZoomIn, 0).scale, 4000, 1.15));
+        assert!(!near(&moved(&shape, MoveDto::Shake, 0).x, 50, 0.0));
     }
 
     #[test]

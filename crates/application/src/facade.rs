@@ -6,6 +6,7 @@ mod exports;
 mod following;
 mod posts;
 mod rhythm;
+mod subtitles;
 mod support;
 mod toolbox;
 mod voice;

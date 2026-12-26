@@ -184,6 +184,7 @@ async fn a_kit_from_another_computer_is_seen_in_the_exported_video() {
         social_loudness: false,
         platform: None,
         settings: ExportSettingsDto::default(),
+        subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();
     finished(&core, job).await;

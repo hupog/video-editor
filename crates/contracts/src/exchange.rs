@@ -53,6 +53,7 @@ pub enum LossKindDto {
     OtherVersions,
     FrameRate,
     Nested,
+    Shapes,
 }
 
 impl LossKindDto {
@@ -91,8 +92,8 @@ impl LossKindDto {
                 "transitions, kept as cuts",
             ),
             Self::Looks => (
-                "clips con color, efectos, máscara, posición o animación, que no se llevan",
-                "clips with color, effects, mask, position or animation, which are not carried over",
+                "clips con color, efectos, diseño, máscara, posición o animación, que no se llevan",
+                "clips with color, effects, design, mask, position or animation, which are not carried over",
             ),
             Self::SoundLevels => (
                 "clips con volumen, fundidos o limpieza de voz, que no se llevan",
@@ -121,6 +122,10 @@ impl LossKindDto {
             Self::Overlaps => (
                 "clips cambiados de pista, porque coincidían con otro",
                 "clips moved to another track, because they were on top of another one",
+            ),
+            Self::Shapes => (
+                "formas, que no se llevan",
+                "shapes, which are not carried over",
             ),
             Self::Unsupported => (
                 "elementos que este editor no conoce",

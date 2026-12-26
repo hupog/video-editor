@@ -1,3 +1,5 @@
+mod titles;
+
 use crate::editor::Message;
 use crate::focus::{self, button};
 use crate::keys::{Keys, Shortcut};
@@ -39,6 +41,8 @@ pub(crate) enum Choice {
     ExportMore,
     Canvas,
     Exchange,
+    Captions,
+    ImportSubtitles,
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -301,6 +305,7 @@ impl Context<'_> {
             )
             .of("export.platform"),
         ];
+        entries.extend(titles::files(self));
         let is_branded =
             self.timeline.has_brand_clips || self.has_brand && self.timeline.is_branded;
         entries.extend([
@@ -502,6 +507,7 @@ impl Context<'_> {
             entries.push(self.transition(clip));
         }
         entries.extend(self.rhythm(track, clip));
+        entries.extend(titles::on_caption(self, clip, at));
         entries
     }
 
@@ -659,9 +665,9 @@ impl Context<'_> {
         .of("transition.start")
     }
 
-    fn insertions(&self, at: i64) -> [Entry; 4] {
+    fn insertions(&self, at: i64) -> Vec<Entry> {
         let pick = |spanish, english| self.language.pick(spanish, english);
-        [
+        let mut entries = vec![
             item(
                 pick("Añadir título aquí", "Add title here"),
                 "",
@@ -692,7 +698,10 @@ impl Context<'_> {
                 edit(TimelineCommandDto::SplitAll { at_ticks: at }),
             )
             .of("edit.split-all"),
-        ]
+        ];
+        entries.extend(titles::ready(self, at));
+        entries.extend(titles::shapes(self.language, at));
+        entries
     }
 
     fn lane(&self, id: Uuid, at: i64) -> Vec<Entry> {
@@ -728,7 +737,7 @@ impl Context<'_> {
     }
 
     fn ruler(&self, marker: Option<Uuid>, at: i64) -> Vec<Entry> {
-        let mut entries = self.insertions(at).to_vec();
+        let mut entries = self.insertions(at);
         if let Some(marker) = marker {
             entries.insert(
                 0,

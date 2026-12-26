@@ -76,6 +76,7 @@ fn moves_or_differs(clip: &Clip) -> bool {
         || clip.lut.is_some()
         || clip.mask.is_some()
         || !clip.effects.is_empty()
+        || !clip.graphic.is_plain()
         || clip.blend != BlendMode::Normal
 }
 
@@ -141,6 +142,10 @@ impl Taking<'_> {
                 TimeCode::ZERO,
                 Speed::NORMAL,
             ),
+            Content::Shape { .. } => {
+                self.losses.add(LossKindDto::Shapes);
+                return None;
+            }
             Content::Adjustment | Content::Caption { .. } | Content::Nested { .. } => return None,
         };
         if clip.transition_in.is_some() {

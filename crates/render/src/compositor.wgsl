@@ -265,7 +265,8 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
 @fragment
 fn pixels(in: Varying) -> @location(0) vec4<f32> {
     let color = textureSample(first, linear_sampler, in.uv);
-    return color * layer.opacity;
+    let shown = srgb_to_linear(color.rgb / max(color.a, 0.001));
+    return vec4<f32>(shown * color.a, color.a) * layer.opacity * mask_amount(in.shown);
 }
 
 @vertex

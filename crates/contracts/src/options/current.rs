@@ -6,11 +6,18 @@ const SOUND: &[ClipType] = &[ClipType::Sound];
 const CAPTION: &[ClipType] = &[ClipType::Caption];
 const TEXT: &[ClipType] = &[ClipType::Title, ClipType::Caption];
 const MASKED: &[ClipType] = &[ClipType::Video, ClipType::Adjustment];
+const MASKABLE: &[ClipType] = &[
+    ClipType::Video,
+    ClipType::Adjustment,
+    ClipType::Nested,
+    ClipType::Shape,
+];
 const PICTURED: &[ClipType] = &[
     ClipType::Video,
     ClipType::Title,
     ClipType::Adjustment,
     ClipType::Nested,
+    ClipType::Shape,
 ];
 
 pub(super) const OPTIONS: &[ToolOption] = &[
@@ -314,7 +321,7 @@ pub(super) const OPTIONS: &[ToolOption] = &[
     ToolOption::new(
         "effect.mask",
         Level::Cinema,
-        ClipType::GRADED,
+        MASKABLE,
         ("Máscara", "Mask"),
         (
             "Limita el clip a un rectángulo o una elipse.",

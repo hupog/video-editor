@@ -88,7 +88,7 @@ Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición
 | Efectos y transiciones | Pila ordenada de efectos por clip y capa de ajuste, modos de fusión, recorte, sombra y borde, estabilización, más transiciones y curvas de animación |
 | Color de cine | Corrección por tono concreto, curvas por canal y de tono, igualar color entre clips, ajustes guardados y comparación con una imagen fija |
 | Sonido | Ecualizador, compresor, puerta de ruido, reducción de eses, reverberación, panorama, efectos por pista y medidores |
-| Títulos y gráficos | Títulos animados, rótulos, formas, créditos, pegatinas, e importar y exportar subtítulos SRT |
+| Títulos y gráficos | Títulos animados, rótulos, formas, créditos, pegatinas, e importar y exportar subtítulos SRT y VTT. **Hecho el 26-12-2026**; de pegatinas, solo los emojis dentro de un título |
 | Formatos de cine | H.265, ProRes, secuencia de imágenes, solo sonido, 23,976 a 60 fps, 4K, e intercambio de montajes con otros editores |
 
 **Formatos de cine:** hecho el 26-12-2026. Falta abrir los archivos en DaVinci Resolve, Final Cut y Premiere.

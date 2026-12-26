@@ -80,6 +80,7 @@ async fn moving_painting(core: &Core, output: &Path) {
         social_loudness: false,
         platform: None,
         settings: ExportSettingsDto::default(),
+        subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();
     finished(core, job).await;

@@ -41,6 +41,9 @@ const BY_HAND: &[(&str, &str)] = &[
     ),
     ("export.rating", "the opinion belongs to the person"),
     ("export.post", "it has its own request to the AI"),
+    ("title.caption-list", "set_captions changes the texts"),
+    ("title.import-subtitles", "a person chooses the file"),
+    ("export.subtitles", "a person chooses the file"),
     ("color.scopes", "it only measures the picture on screen"),
 ];
 
@@ -140,7 +143,20 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "effect.duotone",
         ],
     ),
-    ("set_text_design", &["title.design", "title.font"]),
+    (
+        "set_text_design",
+        &[
+            "title.design",
+            "title.font",
+            "title.own-design",
+            "title.outline",
+            "title.shadow",
+            "title.background",
+            "title.layout",
+            "title.motion",
+            "title.caption-limits",
+        ],
+    ),
     ("use_brand_template", &["title.brand-template"]),
     ("set_brand", &["timeline.brand"]),
     ("cut_on_beat", &["edit.cut-on-beat"]),
@@ -167,6 +183,11 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "title.captions",
             "timeline.marker",
             "timeline.adjustment",
+            "title.shape",
+            "title.lower-third",
+            "title.credits",
+            "title.counter",
+            "title.progress-bar",
             "timeline.format",
             "timeline.canvas",
             "track.add-video",
@@ -442,4 +463,79 @@ fn a_look_an_effect_and_its_pace_reach_titles_and_layers_too() {
         {"name": "size", "value": 50},
     ]});
     assert!(draft.call("set_effect", &half).is_err());
+}
+
+#[test]
+fn shapes_and_ready_made_graphics_are_added_and_restyled_alone() {
+    let mut draft = two_clips();
+    let arrow = json!({"action": "add_arrow", "at_ms": 0, "until_ms": 2000});
+    call(&mut draft, "arrange", &arrow);
+    let third = json!({"action": "add_lower_third", "at_ms": 0, "text": "Ana\nDirectora"});
+    let shown = call(&mut draft, "arrange", &third);
+    assert!(shown.contains("x1: shape Arrow"), "{shown}");
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "add_counter", "at_ms": 4000, "text": "5 1"}),
+    );
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "add_progress_bar"}),
+    );
+    let input = json!({
+        "refs": ["x1", "x2"], "text_color": "#0000FF", "outline_color": "#FF0000",
+        "entrance": "pop", "exit": "fade",
+    });
+    call(&mut draft, "set_text_design", &input);
+    let (shape, title) = (draft.target("x1").unwrap(), draft.target("x2").unwrap());
+    let Content::Shape { shape: own } = &shape.content else {
+        panic!("x1 must be a shape");
+    };
+    assert_eq!(
+        (own.fill, own.outline.unwrap().color),
+        (Some([0, 0, 255]), [255, 0, 0])
+    );
+    assert!(shape.graphic.entrance.is_some() && shape.graphic.exit.is_some());
+    let design = title.graphic.design.unwrap();
+    assert_eq!((design.fill, design.rest_size), ([0, 0, 255], 0.6));
+    assert_eq!(draft.timeline.text_style(), &domain::TextStyle::default());
+    let wrong = json!({"action": "add_counter", "at_ms": 0, "text": "mucho"});
+    assert!(draft.call("arrange", &wrong).is_err());
+}
+
+#[test]
+fn a_shape_takes_effects_blend_modes_transitions_and_ready_made_moves() {
+    let mut draft = two_clips();
+    let arrow = json!({"action": "add_arrow", "at_ms": 0, "until_ms": 2000});
+    call(&mut draft, "arrange", &arrow);
+    let glow = json!({"ref": "x1", "effect": "glow"});
+    call(&mut draft, "set_effect", &glow);
+    let input = json!({"refs": ["x1"], "blend": "screen", "movement": "enter_left"});
+    call(&mut draft, "adjust_clips", &input);
+    let iris = json!({"ref": "x1", "style": "iris"});
+    call(&mut draft, "set_transition", &iris);
+    let shape = draft.target("x1").unwrap();
+    assert_eq!(shape.effects[0].kind, domain::EffectKind::Glow);
+    assert_eq!(shape.blend, domain::BlendMode::Screen);
+    assert!(shape.transform.x.sample(TimeCode::ZERO) < -0.5);
+    assert_eq!(
+        shape.transition_in.unwrap().kind,
+        domain::TransitionKind::Iris
+    );
+}
+
+#[test]
+fn every_caption_moves_and_gets_shorter_with_one_call() {
+    let mut draft = two_clips();
+    let before = draft.captions_in_order().len();
+    assert!(before > 0);
+    let input =
+        json!({"entrance": "word_by_word", "background_color": "#102030", "line_letters": 8});
+    call(&mut draft, "set_text_design", &input);
+    let style = draft.timeline.text_style();
+    assert_eq!(style.line_letters, Some(8));
+    assert_eq!(style.background.unwrap().color, [16, 32, 48]);
+    let moves = |clip: &&Clip| clip.graphic.entrance.is_some();
+    assert!(draft.captions_in_order().iter().all(moves));
 }

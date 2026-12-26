@@ -7,8 +7,9 @@ use domain::{
 };
 use render::{
     Compositor, Drawing, Grading, MaskArea, Master, MasterKind, Matrix, Nv12Frame, Pixels, Planes,
-    SampleDepth, TransferCurve, headless_gpu, layers_at,
+    SampleDepth, TextImage, TransferCurve, headless_gpu, layers_at,
 };
+use std::sync::Arc;
 use video_surface::GpuHandle;
 
 const CANVAS: (u32, u32) = (64, 128);
@@ -418,6 +419,19 @@ fn the_picture_is_drawn_on_the_limited_device_of_the_interface() {
     let [level, blue, red, _] = pixels[64 * 64 + 32];
     assert!(level.abs_diff(480) <= 2, "{level}");
     assert!(blue.abs_diff(512) <= 1 && red.abs_diff(512) <= 1);
+    let letters = TextImage {
+        width: 32,
+        height: 32,
+        pixels: Arc::new(vec![255; 32 * 32 * 4]),
+        center_x: 32,
+        center_y: 64,
+    };
+    let title = Drawing {
+        pixels: Pixels::Text(&letters),
+        ..plain.drawing(TransferCurve::Sdr, 0)
+    };
+    let frame = compositor.render(&[title]).unwrap();
+    assert!(close(luma(&frame, 32, 64), 235) && close(luma(&frame, 4, 64), 16));
 }
 
 #[test]
