@@ -210,7 +210,7 @@ fn single(request: MontageDto, timeline: &Timeline) -> Result<EditCommand> {
 fn marker(id: MarkerId, at_ticks: i64, label: &str, note: &str, tint: Option<TintDto>) -> Marker {
     Marker {
         id,
-        at: time(at_ticks).max(TimeCode::ZERO),
+        at: time(at_ticks),
         label: label.trim().to_owned(),
         note: note.trim().to_owned(),
         tint: tint.map(tint_from),

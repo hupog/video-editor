@@ -257,7 +257,17 @@ fn a_marker_can_be_renamed_and_an_old_one_still_loads() {
         tint: Some(Tint::Green),
         ..marker.clone()
     };
-    let add = EditCommand::AddMarker { marker };
+    let add = EditCommand::AddMarker {
+        marker: marker.clone(),
+    };
+    for at in [seconds(-1), seconds(25 * 3600)] {
+        let marker = Marker {
+            at,
+            ..marker.clone()
+        };
+        let away = EditCommand::SetMarker { marker };
+        assert_eq!(edited(&[add.clone(), away]), Err(EditError::MarkerOutside));
+    }
     let set = EditCommand::SetMarker {
         marker: changed.clone(),
     };

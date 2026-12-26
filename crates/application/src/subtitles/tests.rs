@@ -107,3 +107,22 @@ fn what_is_written_is_read_again() {
     assert!(srt.contains("00:00:00,000 --> 00:00:01,500"), "{srt}");
     assert_eq!(read(srt.as_bytes()).unwrap().cues[1].text, "tres -> cuatro");
 }
+
+#[test]
+fn marks_that_are_never_closed_do_not_hold_the_reading() {
+    for mark in ["<a", "{\\"] {
+        let content = format!("00:01.000 --> 00:02.000\n{}\n", mark.repeat(500_000));
+        let started = std::time::Instant::now();
+        let read = read(content.as_bytes()).unwrap();
+        assert_eq!(read.cues[0].text.chars().count(), 1000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+}
+
+#[test]
+fn many_subtitles_at_the_same_moment_do_not_join_into_an_endless_text() {
+    let cue = format!("00:01.000 --> 00:02.000\n{}\n\n", "palabra ".repeat(100));
+    let read = read(cue.repeat(1000).as_bytes()).unwrap();
+    assert_eq!(read.cues.len(), 1);
+    assert!(read.cues[0].text.chars().count() <= 1000);
+}

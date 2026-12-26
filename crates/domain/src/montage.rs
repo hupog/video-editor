@@ -2,7 +2,7 @@ use crate::edit::{EditCommand, EditError, Outcome, carve, is_worth_keeping, spli
 use crate::ids::{ClipId, TrackId};
 use crate::pace::{Direction, Pace, Remap};
 use crate::time::{Speed, TimeCode};
-use crate::timeline::{Clip, Content, Timeline, Track, TrackKind, validate_tracks};
+use crate::timeline::{Clip, Content, LONGEST_EDIT, Timeline, Track, TrackKind, validate_tracks};
 use std::collections::HashSet;
 
 type Span = (TimeCode, TimeCode);
@@ -84,6 +84,9 @@ impl Timeline {
                 }
             }
             EditCommand::SetMarker { marker } => {
+                if !(TimeCode::ZERO..=LONGEST_EDIT).contains(&marker.at) {
+                    return Err(EditError::MarkerOutside);
+                }
                 *self
                     .markers
                     .iter_mut()

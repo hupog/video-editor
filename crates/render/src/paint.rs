@@ -57,9 +57,35 @@ impl Sheet {
         self
     }
 
+    fn edges(&self) -> Vec<Vec<(usize, u8)>> {
+        let (columns, rows) = (self.columns, self.rows());
+        let amount = |column: usize, row: usize| self.pixels[row * columns + column][3];
+        let is_edge = |column: usize, row: usize| {
+            let own = amount(column, row);
+            let is_inside = column > 0
+                && row > 0
+                && column + 1 < columns
+                && row + 1 < rows
+                && amount(column - 1, row) >= own
+                && amount(column + 1, row) >= own
+                && amount(column, row - 1) >= own
+                && amount(column, row + 1) >= own;
+            own > 0 && !is_inside
+        };
+        (0..rows)
+            .map(|row| {
+                (0..columns)
+                    .filter(|column| is_edge(*column, row))
+                    .map(|column| (column, amount(column, row)))
+                    .collect()
+            })
+            .collect()
+    }
+
     fn thickened(&self, radius: usize) -> Vec<u8> {
         let (columns, rows) = (self.columns, self.rows());
         let mut border = vec![0_u8; self.pixels.len()];
+        let edges = self.edges();
         for down in 0..=radius * 2 {
             let distance = down.abs_diff(radius);
             let reach = (radius * radius - distance * distance).isqrt();
@@ -68,12 +94,11 @@ impl Sheet {
                 else {
                     continue;
                 };
-                let line = &self.pixels[row * columns..(row + 1) * columns];
-                for (column, pixel) in line.iter().enumerate().filter(|(_, pixel)| pixel[3] > 0) {
+                for &(column, amount) in &edges[row] {
                     let from = target * columns + column.saturating_sub(reach);
                     let to = target * columns + (column + reach + 1).min(columns);
                     for value in &mut border[from..to] {
-                        *value = (*value).max(pixel[3]);
+                        *value = (*value).max(amount);
                     }
                 }
             }
@@ -285,4 +310,47 @@ pub(crate) fn filled_to(pixels: &[u8], columns: usize, progress: f32) -> Vec<u8>
         row[from..].fill(0);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_outline_covers_the_same_as_when_every_point_is_spread() {
+        const SIDE: usize = 60;
+        let mut seed = 7_u32;
+        let pixels: Vec<_> = (0..SIDE * SIDE)
+            .map(|index| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let (column, row) = (index % SIDE, index / SIDE);
+                let is_solid = (15..40).contains(&column) && (20..45).contains(&row);
+                let noise = seed.to_be_bytes()[0];
+                let alpha = if is_solid {
+                    255
+                } else {
+                    noise.saturating_sub(235) * 9
+                };
+                [alpha; 4]
+            })
+            .collect();
+        for radius in [1, 4, 11] {
+            let spread = |index: usize| {
+                let (column, row) = (index % SIDE, index / SIDE);
+                let near = pixels.iter().enumerate().filter(|(other, _)| {
+                    let across = (other % SIDE).abs_diff(column);
+                    let down = (other / SIDE).abs_diff(row);
+                    across * across + down * down <= radius * radius
+                });
+                near.map(|(_, pixel)| pixel[3]).max().unwrap_or(0)
+            };
+            let sheet = Sheet {
+                columns: SIDE,
+                pixels: pixels.clone(),
+            };
+            let outlined = sheet.outlined([0; 3], radius);
+            let alphas = outlined.pixels.iter().map(|pixel| pixel[3]);
+            assert!(alphas.eq((0..SIDE * SIDE).map(spread)), "{radius}");
+        }
+    }
 }

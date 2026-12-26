@@ -1,16 +1,66 @@
 use crate::mixer::{Mixer, Scene, Unreadable};
 use audio::SoundFeed;
-use domain::{Asset, AssetId, CancelFlag, Timeline};
+use domain::{Asset, AssetId, CancelFlag, MediaError, Timeline};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
 const BLOCKS_AHEAD: usize = 40;
 const BLOCKS_BEHIND: usize = 4;
 const PAUSE: Duration = Duration::from_millis(15);
 
-pub(crate) type SoundRequest = (Arc<Timeline>, Arc<HashMap<AssetId, Asset>>);
+#[derive(Clone)]
+pub(crate) struct SoundRequest {
+    timeline: Arc<Timeline>,
+    assets: Arc<HashMap<AssetId, Asset>>,
+    cancel: CancelFlag,
+}
+
+pub(crate) struct SoundOrders {
+    sender: Sender<SoundRequest>,
+    latest: Option<SoundRequest>,
+}
+
+impl SoundOrders {
+    pub(crate) const fn new(sender: Sender<SoundRequest>) -> Self {
+        Self {
+            sender,
+            latest: None,
+        }
+    }
+
+    pub(crate) fn show(&mut self, timeline: Arc<Timeline>, assets: Arc<HashMap<AssetId, Asset>>) {
+        self.stop();
+        let request = SoundRequest {
+            timeline,
+            assets,
+            cancel: CancelFlag::default(),
+        };
+        if self.sender.send(request.clone()).is_err() {
+            tracing::error!("the sound thread is not running");
+        }
+        self.latest = Some(request);
+    }
+
+    pub(crate) fn again(&mut self) {
+        if let Some(latest) = &self.latest {
+            self.show(Arc::clone(&latest.timeline), Arc::clone(&latest.assets));
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(latest) = &self.latest {
+            latest.cancel.cancel();
+        }
+    }
+}
+
+impl Drop for SoundOrders {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
 
 pub(crate) fn feed_sound(requests: &Receiver<SoundRequest>, mut feed: SoundFeed) {
     let mut request = requests.recv().ok();
@@ -52,6 +102,7 @@ impl<'a> Run<'a> {
         match self.mixer.next_block() {
             Ok(Some(block)) => self.blocks.push_back(Arc::new(block)),
             Ok(None) => self.finished = true,
+            Err(MediaError::Cancelled) => {}
             Err(error) => {
                 tracing::warn!(%error, "the sound could not be prepared");
                 self.finished = true;
@@ -64,16 +115,15 @@ impl<'a> Run<'a> {
 }
 
 fn feed_scene(
-    (timeline, assets): &SoundRequest,
+    request: &SoundRequest,
     requests: &Receiver<SoundRequest>,
     feed: &mut SoundFeed,
 ) -> Option<SoundRequest> {
-    let cancel = CancelFlag::default();
     let scene = Scene {
-        timeline,
-        assets,
+        timeline: &request.timeline,
+        assets: &request.assets,
         unreadable: Unreadable::Silence,
-        cancel: &cancel,
+        cancel: &request.cancel,
     };
     let mut run = Run::starting(scene, feed.block());
     loop {
@@ -86,6 +136,9 @@ fn feed_scene(
             PAUSE
         } else {
             run.extend(playing);
+            if request.cancel.is_cancelled() {
+                return requests.recv().ok();
+            }
             if !run.is_ready(playing) {
                 continue;
             }
@@ -93,7 +146,7 @@ fn feed_scene(
             Duration::ZERO
         };
         match requests.recv_timeout(wait) {
-            Ok(request) => return Some(requests.try_iter().last().unwrap_or(request)),
+            Ok(newer) => return Some(requests.try_iter().last().unwrap_or(newer)),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return None,
         }
@@ -129,6 +182,75 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_request_keeps_what_was_ready_until_the_next_one() {
+        let (mut studio, recordings) = Studio::new(|folder| {
+            let tone = |level| vec![level; 480_000];
+            let quiet = recorded(folder, "quiet.wav", 48_000, 2, &tone(6553));
+            let loud = recorded(folder, "loud.wav", 48_000, 2, &tone(13_106));
+            vec![quiet, loud]
+        });
+        studio.track(
+            TrackState::default(),
+            vec![clip(&recordings[0], 0, 5000, 0, (1, 1))],
+        );
+        let assets = Arc::new(studio.assets.clone());
+        let output = AudioOutput::open();
+        let feed = output.feed();
+        let (sender, requests) = channel();
+        let feeding = std::thread::spawn(move || feed_sound(&requests, feed));
+        let mut orders = SoundOrders::new(sender);
+        orders.show(Arc::new(studio.timeline.clone()), Arc::clone(&assets));
+        wait_for(&output, Some(0.2));
+
+        let track = studio.timeline.tracks()[0].id;
+        let first = studio.timeline.tracks()[0].clips[0].id;
+        studio.edit(&[
+            EditCommand::RemoveClips {
+                clips: vec![first],
+                ripple: false,
+            },
+            EditCommand::AddClips {
+                clips: vec![(track, clip(&recordings[1], 0, 5000, 0, (1, 1)))],
+                placement: domain::Placement::Strict,
+            },
+        ]);
+        let cancelled = SoundRequest {
+            timeline: Arc::new(studio.timeline.clone()),
+            assets,
+            cancel: CancelFlag::default(),
+        };
+        cancelled.cancel.cancel();
+        orders.sender.send(cancelled.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!((output.ready_sample().unwrap()[0] - 0.2).abs() < 0.01);
+        orders.show(cancelled.timeline, cancelled.assets);
+        wait_for(&output, Some(0.4));
+        drop(orders);
+        feeding.join().unwrap();
+    }
+
+    #[test]
+    fn a_newer_order_stops_the_reading_of_the_one_before() {
+        let (studio, _) = Studio::new(|_| Vec::new());
+        let (sender, requests) = channel();
+        let mut orders = SoundOrders::new(sender);
+        let show = |orders: &mut SoundOrders| {
+            let timeline = Arc::new(studio.timeline.clone());
+            orders.show(timeline, Arc::new(studio.assets.clone()));
+            requests.recv().unwrap()
+        };
+        let first = show(&mut orders);
+        let second = show(&mut orders);
+        assert!(first.cancel.is_cancelled() && !second.cancel.is_cancelled());
+        orders.again();
+        let third = requests.recv().unwrap();
+        assert!(second.cancel.is_cancelled() && !third.cancel.is_cancelled());
+        assert!(Arc::ptr_eq(&second.timeline, &third.timeline));
+        drop(orders);
+        assert!(third.cancel.is_cancelled());
+    }
+
+    #[test]
     fn a_seek_and_an_edit_replace_what_was_ready() {
         let (mut studio, recordings) = Studio::new(|folder| {
             let steps: Vec<i16> = (0..60_i16)
@@ -143,9 +265,10 @@ mod tests {
         let (sender, requests) = channel();
         let feeding = std::thread::spawn(move || feed_sound(&requests, feed));
         let assets = Arc::new(studio.assets.clone());
-        let show = |studio: &Studio| {
+        let mut orders = SoundOrders::new(sender);
+        let mut show = |studio: &Studio| {
             let timeline = Arc::new(studio.timeline.clone());
-            sender.send((timeline, Arc::clone(&assets))).unwrap();
+            orders.show(timeline, Arc::clone(&assets));
         };
 
         show(&studio);
@@ -168,7 +291,7 @@ mod tests {
         }]);
         show(&studio);
         wait_for(&output, None);
-        drop(sender);
+        drop(orders);
         feeding.join().unwrap();
     }
 }
