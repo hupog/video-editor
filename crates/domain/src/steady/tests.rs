@@ -32,7 +32,7 @@ fn filmed(
             };
             SeenFrame {
                 at: TimeCode::from_ticks(crate::TICKS_PER_SECOND * index / 30),
-                moved: Some(moved).filter(|_| cut_at != Some(index)),
+                moved: (cut_at != Some(index)).then_some(moved),
             }
         })
         .collect();

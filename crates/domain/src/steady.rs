@@ -85,14 +85,12 @@ impl Timeline {
         let Content::Asset { asset_id, .. } = &clip.content else {
             return None;
         };
-        let mut own = self.paths.iter().filter(|path| path.asset() == *asset_id);
-        let first = own.next()?;
         let range = clip.source_range()?;
-        own.fold(Some(first), |best, path| {
-            best.filter(|best| shared(best, range) >= shared(path, range))
-                .or(Some(path))
-        })
-        .filter(|path| shared(path, range) > TimeCode::ZERO)
+        self.paths
+            .iter()
+            .filter(|path| path.asset() == *asset_id)
+            .max_by_key(|path| shared(path, range))
+            .filter(|path| shared(path, range) > TimeCode::ZERO)
     }
 
     pub fn is_camera_known(&self, clip: &Clip) -> bool {
