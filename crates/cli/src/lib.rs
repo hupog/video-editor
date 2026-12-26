@@ -1,5 +1,6 @@
 mod examples;
 mod messages;
+mod support;
 mod web;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -7,13 +8,14 @@ use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AnalysisService, BriefDto, ClipKind,
     EditorialProfileDto, ExampleChoiceDto, ExampleService, ExportDto, ExportService, FormatDto,
     JobId, JobOutcome, JobService, JobState, LanguageDto, MediaLibraryService, ProjectService,
-    ServiceError, SettingsService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto,
-    TimelineService, TrackDto, VoiceService, WebMediaService,
+    ServiceError, SettingsService, SupportService, TICKS_PER_SECOND, TimelineCommandDto,
+    TimelineDto, TimelineService, TrackDto, VoiceService, WebMediaService,
 };
 pub use examples::ExampleAction;
 use futures_util::StreamExt;
 use std::io::Write;
 use std::time::Instant;
+pub use support::SpaceAction;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -29,6 +31,7 @@ pub trait Services:
     + WebMediaService
     + VoiceService
     + ExampleService
+    + SupportService
 {
 }
 
@@ -44,6 +47,7 @@ impl<T> Services for T where
         + WebMediaService
         + VoiceService
         + ExampleService
+        + SupportService
 {
 }
 
@@ -148,6 +152,8 @@ pub enum AiAction {
     Off { task: Task },
     #[command(about = "Lista los modelos de una conexión")]
     Models { connection: Connection },
+    #[command(about = "Lista las últimas llamadas a la IA, sin sus textos")]
+    Log,
     #[command(about = "Prueba una conexión sin enviar nada de tus vídeos")]
     Test {
         connection: Connection,
@@ -304,6 +310,13 @@ pub enum Command {
         #[arg(value_parser = clap::value_parser!(bool), action = clap::ArgAction::Set)]
         allow: bool,
     },
+    #[command(about = "Muestra y libera el espacio que ocupa la aplicación")]
+    Space {
+        #[command(subcommand)]
+        action: SpaceAction,
+    },
+    #[command(about = "Muestra los datos para buscar un fallo; con un archivo, además los guarda")]
+    Diagnostics { file: Option<String> },
 }
 
 pub async fn run<S: Services>(
@@ -394,6 +407,8 @@ pub async fn run<S: Services>(
         Command::Ai { action } => ai(services, action, out).await?,
         Command::Examples { action } => examples::run(services, action, out).await?,
         Command::Consent { allow } => services.set_cloud_consent(allow).await?,
+        Command::Space { action } => support::space(services, action, out).await?,
+        Command::Diagnostics { file } => support::diagnostics(services, file, out).await?,
     }
     Ok(())
 }
@@ -497,6 +512,7 @@ async fn ai<S: Services>(
             }
             return Ok(());
         }
+        AiAction::Log => return support::log(services, out).await,
         AiAction::Models { connection } => {
             for model in services.ai_models(connection.into()).await? {
                 writeln!(out, "{model}")?;

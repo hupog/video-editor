@@ -1,4 +1,5 @@
 use std::sync::Arc;
+pub use wgpu::DeviceLostReason;
 
 #[derive(Clone, Debug)]
 pub struct GpuHandle {
@@ -26,4 +27,8 @@ pub trait VideoSurface: Send + Sync {
     fn latest_frame(&self) -> Option<SurfaceFrame>;
     fn watch_colors(&self, watching: bool);
     fn latest_sample(&self) -> Option<Arc<SurfaceSample>>;
+
+    fn is_lost(&self) -> bool {
+        false
+    }
 }

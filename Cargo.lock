@@ -216,7 +216,6 @@ dependencies = [
  "clap",
  "cli",
  "tokio",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -224,7 +223,6 @@ name = "app-desktop"
 version = "0.1.0"
 dependencies = [
  "bootstrap",
- "tracing-subscriber",
  "ui",
 ]
 
@@ -766,6 +764,7 @@ dependencies = [
  "domain",
  "media-io",
  "pipeline",
+ "render",
  "serde_json",
  "storage",
  "sys-locale",
@@ -774,6 +773,7 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+ "tracing-subscriber",
  "uuid",
  "video-surface",
  "web-media",
@@ -5812,6 +5812,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "tracing-serde"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ce3ac3b993e76bff41d19cde2460435c03546dccdbf77255452bacf9e768bba"
+dependencies = [
+ "serde",
+ "tracing-core",
+]
+
+[[package]]
 name = "tracing-subscriber"
 version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5821,12 +5831,15 @@ dependencies = [
  "nu-ansi-term",
  "once_cell",
  "regex-automata",
+ "serde",
+ "serde_json",
  "sharded-slab",
  "smallvec",
  "thread_local",
  "tracing",
  "tracing-core",
  "tracing-log",
+ "tracing-serde",
 ]
 
 [[package]]

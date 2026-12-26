@@ -1,17 +1,21 @@
 mod config;
+mod logs;
+mod machine;
 
 pub use application::Core;
 pub use config::{Config, NoSettingsFolder, Setup};
+pub use logs::{LogSource, record};
 
 use ai_providers::Connections;
 use application::Ports;
 use domain::{PlaybackEngine, StorageError};
+use machine::LocalMachine;
 use media_io::Probe;
 use pipeline::{
     GpuExporter, LocalAnalyzer, LocalDictation, LocalFaces, LocalSounds, Player, Preview,
 };
 use std::sync::Arc;
-use storage::SqliteRepository;
+use storage::{DataFolder, SqliteRepository};
 use thiserror::Error;
 use video_surface::VideoSurface;
 use web_media::Library;
@@ -39,11 +43,13 @@ pub fn start_with_player(config: &Config) -> Result<(Core, Arc<dyn VideoSurface>
 fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Core, StartError> {
     std::fs::create_dir_all(&config.data_dir)?;
     let storage = Arc::new(SqliteRepository::open(&config.database())?);
+    let files = Arc::new(DataFolder::open(&config.data_dir));
     let analyzer = Arc::new(LocalAnalyzer::new(config.speech_model.clone()));
-    Ok(Core::new(Ports {
+    let core = Core::new(Ports {
         projects: storage.clone(),
         settings: storage.clone(),
-        examples: storage,
+        examples: storage.clone(),
+        calls: storage,
         probe: Arc::new(Probe),
         analyzer: analyzer.clone(),
         dictation: Arc::new(LocalDictation::new(analyzer)),
@@ -53,8 +59,16 @@ fn build(config: &Config, player: Option<Arc<dyn PlaybackEngine>>) -> Result<Cor
         faces: Arc::new(LocalFaces::default()),
         sounds: Arc::new(LocalSounds),
         player,
-        light_copies: config.data_dir.join("light-copies"),
+        light_copies: files.light_copies_folder(),
         web: Arc::new(Library::new(WEB_AGENT)),
-        web_folder: config.data_dir.join("web-media"),
-    }))
+        web_folder: files.web_folder(),
+        files,
+        light_copies_limit: config.light_copies_limit,
+        machine: Arc::new(LocalMachine {
+            data_dir: config.data_dir.clone(),
+            settings: config.facts,
+        }),
+    });
+    core.tidy();
+    Ok(core)
 }

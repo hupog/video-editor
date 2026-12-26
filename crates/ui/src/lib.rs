@@ -17,6 +17,7 @@ mod setup;
 mod shortcuts;
 mod source;
 mod style;
+mod support;
 mod texts;
 mod timeline;
 mod voice;
@@ -25,7 +26,7 @@ mod web;
 use contracts::{
     AiEditService, AnalysisService, DictationService, EventStream, ExampleService, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
-    SetupService, TimelineService, VoiceService, WebMediaService,
+    SetupService, SupportService, TimelineService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -45,6 +46,7 @@ pub trait Services:
     + EventStream
     + WebMediaService
     + ExampleService
+    + SupportService
 {
 }
 
@@ -63,8 +65,11 @@ impl<T> Services for T where
         + EventStream
         + WebMediaService
         + ExampleService
+        + SupportService
 {
 }
+
+pub type Finished = iced::Result;
 
 pub(crate) type SharedServices = Arc<dyn Services>;
 
@@ -72,12 +77,25 @@ pub fn run(
     services: Arc<dyn Services>,
     surface: Arc<dyn VideoSurface>,
     setup: Arc<dyn SetupService>,
-) -> iced::Result {
-    app::run(services, surface, setup)
+    after_loss: bool,
+) -> Finished {
+    app::run(services, surface, setup, after_loss)
 }
 
 pub fn run_setup(setup: Arc<dyn SetupService>) -> iced::Result {
     setup::run(setup)
+}
+
+pub fn has_no_graphics(finished: &Finished) -> bool {
+    matches!(finished, Err(iced::Error::GraphicsCreationFailed(_)))
+}
+
+pub fn show_graphics_error(setup: &dyn SetupService) {
+    let language = texts::Language::from(setup.current().language);
+    show_start_error(language.pick(
+        "Este equipo no puede dibujar la ventana: la tarjeta gráfica no responde y Windows no ofrece otra forma de hacerlo. Tus proyectos están guardados. Actualiza el controlador de la tarjeta gráfica, reinicia el equipo y vuelve a abrir la aplicación.",
+        "This computer cannot draw the window: the graphics card does not respond and the system offers no other way. Your projects are saved. Update the driver of the graphics card, restart the computer and open the application again.",
+    ));
 }
 
 pub fn show_start_error(message: &str) {

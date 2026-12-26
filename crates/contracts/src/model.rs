@@ -821,6 +821,17 @@ pub struct SetupDto {
     pub shortcuts: BTreeMap<String, String>,
     #[serde(default = "enabled")]
     pub announce_versions: bool,
+    #[serde(default = "usual_light_copies_gb")]
+    pub light_copies_gb: u32,
+}
+
+const fn usual_light_copies_gb() -> u32 {
+    SetupDto::USUAL_LIGHT_COPIES_GB
+}
+
+impl SetupDto {
+    pub const USUAL_LIGHT_COPIES_GB: u32 = 20;
+    pub const MOST_LIGHT_COPIES_GB: u32 = 10_000;
 }
 
 const fn enabled() -> bool {

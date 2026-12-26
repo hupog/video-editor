@@ -6,10 +6,11 @@ use domain::{
     TimeCode, Timeline,
 };
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use video_surface::{GpuHandle, SurfaceFrame, SurfaceSample, VideoSurface};
+use video_surface::{DeviceLostReason, GpuHandle, SurfaceFrame, SurfaceSample, VideoSurface};
 
 const DISPLAY_DELAY_NS: i64 = 16_000_000;
 const PREPARE_AHEAD: TimeCode = TimeCode::from_millis(1000);
@@ -39,6 +40,7 @@ struct Status {
 pub struct Player {
     commands: Mutex<Sender<Command>>,
     status: Arc<Mutex<Status>>,
+    is_lost: Arc<AtomicBool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -55,8 +57,13 @@ impl Default for Player {
         Self {
             commands: Mutex::new(sender),
             status,
+            is_lost: Arc::default(),
         }
     }
+}
+
+fn is_failure(reason: DeviceLostReason) -> bool {
+    reason != DeviceLostReason::Destroyed
 }
 
 impl Player {
@@ -102,6 +109,13 @@ impl PlaybackEngine for Player {
 
 impl VideoSurface for Player {
     fn attach(&self, gpu: GpuHandle) {
+        let is_lost = Arc::clone(&self.is_lost);
+        gpu.device.set_device_lost_callback(move |reason, _| {
+            if is_failure(reason) {
+                tracing::error!("the graphics card stopped responding");
+                is_lost.store(true, Ordering::Release);
+            }
+        });
         self.send(Command::Attach(gpu));
     }
 
@@ -115,6 +129,10 @@ impl VideoSurface for Player {
 
     fn latest_sample(&self) -> Option<Arc<SurfaceSample>> {
         lock(&self.status).sample.clone()
+    }
+
+    fn is_lost(&self) -> bool {
+        self.is_lost.load(Ordering::Acquire)
     }
 }
 

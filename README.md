@@ -36,7 +36,7 @@ Los valores elegidos en la aplicación se guardan en `settings.json`, en la carp
 | `VIDEO_EDITOR_SPEECH_MODEL` | Modelo de Whisper propuesto | se pide |
 | `VIDEO_EDITOR_OLLAMA_URL` | Dirección de Ollama propuesta | la que usa Ollama al instalarse |
 | `ANTHROPIC_API_KEY` | Clave para la conexión `claude-key` | |
-| `VIDEO_EDITOR_LOG` | Nivel de registro; el escritorio lo guarda en `editor.log`, en la carpeta de los proyectos | `error` (órdenes), `warn` (escritorio) |
+| `VIDEO_EDITOR_LOG` | Nivel de registro (ver [Espacio y diagnóstico](#espacio-y-diagnóstico)) | `warn` en el archivo, `error` en la pantalla de las órdenes |
 
 ### Elegir la IA
 
@@ -148,6 +148,20 @@ El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir
 
 ## Vídeos grandes
 Los vídeos de más de 1920 píxeles de lado se ven a través de una copia ligera, guardada en `light-copies`, dentro de la carpeta de los proyectos. La exportación usa siempre el original. Esa carpeta se puede borrar: la aplicación la rehace.
+
+## Espacio y diagnóstico
+En **Ajustes → Espacio y diagnóstico** se ve lo que ocupa cada cosa, las últimas llamadas a la IA y el botón para exportar un diagnóstico.
+
+- **Copias ligeras**: como mucho 20 GB; se cambia en **Ajustes → General**. Al pasar del límite se borran las que llevan más tiempo sin abrirse, nunca las del vídeo abierto. **Vaciar copias ligeras** las borra todas menos esas. Solo se borran archivos que la aplicación reconoce como suyos, sin seguir enlaces, y solo si no hay otra ventana ni otra orden en marcha.
+- **Material de internet**: son originales y no se borra solo. **Ver los que no se usan** enseña los nombres de los que no están en ningún proyecto antes de preguntar si se borran.
+- **Archivos a medias**: los que deje un cierre inesperado en `light-copies`, `web-media` y `models` se borran al abrir, pasados diez minutos. Un `.partial` junto a un vídeo exportado se borra a mano.
+- **Registro**: está en `logs`, dentro de la carpeta de los proyectos: `editor.log` para la aplicación y `commands.log` para las órdenes, con cinco archivos de 1 MB cada uno. Puede llevar rutas de archivos; nunca claves, transcripciones, peticiones ni respuestas de la IA.
+- **Llamadas a la IA**: de las últimas 200 se guarda la tarea, la conexión, el modelo, los tokens si se conocen, la duración y el resultado. Nunca el texto.
+- **Diagnóstico**: versión, sistema, tarjeta gráfica, FFmpeg, ajustes, espacio, llamadas a la IA y avisos recientes, sin rutas ni nombres. Se enseña entero antes de guardarlo y no se envía a ningún sitio.
+
+Sin una tarjeta gráfica que sirva, la aplicación lo dice en la pantalla de inicio y dibuja con el procesador, más despacio. Si la tarjeta deja de responder con la aplicación abierta, esta se cierra y se vuelve a abrir sola: los cambios ya están guardados, pero una exportación en marcha se pierde.
+
+Por línea de comandos: `space show`, `space empty`, `space unused [--delete]`, `ai log`, `diagnostics [archivo]`.
 
 ## Material de internet
 En el panel de medios, **Buscar en internet** encuentra imágenes, vídeos y audios libres y los añade al proyecto. Hay dos fuentes, ninguna pide cuenta:

@@ -1,5 +1,3 @@
-#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
-
 use domain::{AiCall, AiCallLog, AiOutcome, AiPurpose, Connection};
 use storage::SqliteRepository;
 

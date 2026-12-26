@@ -1,7 +1,9 @@
+use crate::machine::is_this_computer;
 use ai_providers::Ollama;
 use contracts::{
     BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService, ThemeDto,
 };
+use domain::SettingsFacts;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,6 +32,7 @@ const BROWSER: &str = if cfg!(windows) {
 } else {
     "xdg-open"
 };
+const GIGABYTE: u64 = 1_000_000_000;
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -41,6 +44,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub speech_model: Option<PathBuf>,
     pub ollama_url: String,
+    pub light_copies_limit: u64,
+    pub facts: SettingsFacts,
 }
 
 impl Config {
@@ -82,6 +87,7 @@ fn suggested(variable: impl Fn(&str) -> Option<String>) -> SetupDto {
         theme: ThemeDto::Dark,
         shortcuts: BTreeMap::new(),
         announce_versions: true,
+        light_copies_gb: SetupDto::USUAL_LIGHT_COPIES_GB,
     }
 }
 
@@ -119,13 +125,34 @@ impl Setup {
         }
     }
 
+    pub fn start_again(&self, arguments: &[&str]) -> Result<(), SetupError> {
+        std::env::current_exe()
+            .and_then(|program| Command::new(program).args(arguments).spawn())
+            .map(drop)
+            .map_err(|error| {
+                tracing::error!(%error, "the application could not restart");
+                SetupError::NotRestarted
+            })
+    }
+
     pub fn is_ready(&self) -> bool {
         self.saved && is_writable(Path::new(&self.current().data_folder))
     }
 
     pub fn config(&self) -> Config {
         let current = self.current();
+        let facts = SettingsFacts {
+            has_speech_model: current
+                .speech_model
+                .as_ref()
+                .is_some_and(|model| Path::new(model).is_file()),
+            is_ollama_local: is_this_computer(&current.ollama_url),
+            announces_versions: current.announce_versions,
+            custom_shortcuts: current.shortcuts.len(),
+        };
         Config {
+            facts,
+            light_copies_limit: u64::from(current.light_copies_gb) * GIGABYTE,
             data_dir: current.data_folder.into(),
             speech_model: current.speech_model.map(PathBuf::from),
             ollama_url: current.ollama_url,
@@ -156,6 +183,9 @@ impl SetupService for Setup {
         {
             return Err(SetupError::OllamaUrl);
         }
+        if !(1..=SetupDto::MOST_LIGHT_COPIES_GB).contains(&setup.light_copies_gb) {
+            return Err(SetupError::LightCopies);
+        }
         let folder = self.file.parent().ok_or(SetupError::NotSaved)?;
         let written = std::fs::create_dir_all(folder).and_then(|()| {
             let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -172,13 +202,7 @@ impl SetupService for Setup {
     }
 
     fn restart(&self) -> Result<(), SetupError> {
-        std::env::current_exe()
-            .and_then(|program| Command::new(program).spawn())
-            .map(drop)
-            .map_err(|error| {
-                tracing::error!(%error, "the application could not restart");
-                SetupError::NotRestarted
-            })
+        self.start_again(&[])
     }
 
     fn speech_model_bytes(&self) -> u64 {
@@ -274,6 +298,7 @@ mod tests {
         assert_eq!(current.data_folder, "/mine");
         assert_eq!(current.theme, ThemeDto::Dark);
         assert!(current.announce_versions);
+        assert_eq!(current.light_copies_gb, 20);
     }
 
     #[test]
@@ -294,8 +319,13 @@ mod tests {
         };
         let no_address = SetupDto {
             ollama_url: "nothing".into(),
+            ..valid.clone()
+        };
+        let no_space = SetupDto {
+            light_copies_gb: 0,
             ..valid
         };
+        assert_eq!(setup.save(no_space), Err(SetupError::LightCopies));
         assert_eq!(setup.save(relative), Err(SetupError::DataFolder));
         assert_eq!(setup.save(no_model), Err(SetupError::SpeechModel));
         assert_eq!(setup.save(no_address), Err(SetupError::OllamaUrl));

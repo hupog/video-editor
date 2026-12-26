@@ -19,6 +19,7 @@ pub(crate) enum Field {
     DataFolder,
     SpeechModel,
     OllamaUrl,
+    LightCopies,
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +72,10 @@ const fn explain(error: SetupError, language: Language) -> &'static str {
             "La dirección de Ollama no es válida. Debe empezar por http.",
             "The Ollama address is not valid. It must start with http.",
         ),
+        SetupError::LightCopies => language.pick(
+            "El espacio para copias ligeras tiene que ser de 1 GB como mínimo.",
+            "The space for light copies must be at least 1 GB.",
+        ),
         SetupError::NotSaved => language.pick(
             "No se han podido guardar los ajustes.",
             "The settings could not be saved.",
@@ -116,6 +121,9 @@ impl Form {
                         self.values.speech_model = Some(value).filter(|value| !value.is_empty());
                     }
                     Field::OllamaUrl => self.values.ollama_url = value,
+                    Field::LightCopies => {
+                        self.values.light_copies_gb = value.parse().unwrap_or_default();
+                    }
                 }
             }
             Message::Browsed(field, Some(path)) => {
@@ -226,6 +234,22 @@ impl Form {
                 Field::OllamaUrl,
                 language,
             ))
+            .push(field(
+                pick(
+                    "Espacio máximo para copias ligeras (GB)",
+                    "Most space for light copies (GB)",
+                ),
+                pick(
+                    "Son copias pequeñas de los vídeos grandes. Al pasar de aquí se borran las menos usadas y se rehacen cuando hacen falta.",
+                    "They are small copies of large videos. Above this, the least used ones are deleted and made again when needed.",
+                ),
+                &Some(self.values.light_copies_gb)
+                    .filter(|limit| *limit > 0)
+                    .map(|limit| limit.to_string())
+                    .unwrap_or_default(),
+                Field::LightCopies,
+                language,
+            ))
             .push(
                 control(
                     checkbox(self.values.announce_versions)
@@ -318,7 +342,7 @@ fn field<'a>(
     ]
     .spacing(8)
     .align_y(Center);
-    if field != Field::OllamaUrl {
+    if matches!(field, Field::DataFolder | Field::SpeechModel) {
         entry = entry.push(
             button(text(language.pick("Elegir…", "Browse…")).size(12))
                 .style(style::quiet)
@@ -377,6 +401,7 @@ mod tests {
                 theme: ThemeDto::Dark,
                 shortcuts: BTreeMap::new(),
                 announce_versions: true,
+                light_copies_gb: 20,
             }
         }
 
@@ -431,6 +456,16 @@ mod tests {
         let saved = fake.0.lock().unwrap().clone().unwrap();
         assert_eq!(saved.data_folder, "mine");
         assert_eq!(saved.speech_model, None);
+    }
+
+    #[test]
+    fn the_space_for_light_copies_is_a_number_of_gigabytes() {
+        let mut form = Form::new(Arc::new(Fake(Mutex::default())), false);
+        drop(form.update(Message::Typed(Field::LightCopies, "50".into())));
+        assert_eq!(form.values.light_copies_gb, 50);
+        assert!(simulator(form.view()).find("50").is_ok());
+        drop(form.update(Message::Typed(Field::LightCopies, "many".into())));
+        assert_eq!(form.values.light_copies_gb, 0);
     }
 
     #[test]

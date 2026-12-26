@@ -1,9 +1,9 @@
 use crate::mixer::{Mixer, Unreadable};
 use crate::painter::{Painter, graphics};
 use audio::{frames, normalize};
-use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
+use domain::{CancelFlag, ExportRequest, MediaError, TimeCode, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
-use render::{Nv12Frame, headless_gpu};
+use render::{Nv12Frame, RenderError, headless_gpu};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -23,6 +23,27 @@ fn turn(cancel: &CancelFlag) -> Result<MutexGuard<'static, ()>, MediaError> {
             }
             Err(TryLockError::WouldBlock) => std::thread::sleep(TURN_CHECK),
         }
+    }
+}
+
+fn is_lost(error: &MediaError) -> bool {
+    matches!(error, MediaError::Failed { source, .. } if source.is::<RenderError>())
+}
+
+fn draw(
+    painter: &mut Painter,
+    request: &ExportRequest,
+    time: TimeCode,
+) -> Result<Nv12Frame, MediaError> {
+    let drawn = painter.render(&request.timeline, &request.assets, time);
+    match drawn {
+        Err(error) if is_lost(&error) => {
+            tracing::warn!("the graphics card was lost and is opened again");
+            let gpu = headless_gpu().map_err(graphics)?;
+            *painter = Painter::new(gpu, painter.size());
+            painter.render(&request.timeline, &request.assets, time)
+        }
+        drawn => drawn,
     }
 }
 
@@ -79,11 +100,8 @@ impl VideoExporter for GpuExporter {
                     outcome = Err(MediaError::Cancelled);
                     break;
                 }
-                let frame = match painter.render(
-                    &request.timeline,
-                    &request.assets,
-                    rate.time_of_frame(index),
-                ) {
+                let time = rate.time_of_frame(index);
+                let frame = match draw(&mut painter, request, time) {
                     Ok(frame) => frame,
                     Err(error) => {
                         outcome = Err(error);
@@ -129,6 +147,7 @@ mod tests {
     use super::common::{flashing_source, ms, request};
     use super::*;
     use media_io::VideoReader;
+    use render::software_gpu;
 
     const STEP: usize = 24;
 
@@ -138,6 +157,41 @@ mod tests {
             .flat_map(|row| (0..size.0 as usize).step_by(STEP).map(move |x| (row, x)))
             .map(|(row, x)| i32::from(luma[row * stride + x]))
             .collect()
+    }
+
+    #[test]
+    fn a_lost_graphics_card_does_not_stop_the_export() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let source = flashing_source(folder.path(), 2);
+        let request = request(&source, folder.path().join("out.mp4"), &[(0, 1000)]);
+        let canvas = *request.timeline.canvas();
+        let gpu = headless_gpu().unwrap();
+        let device = gpu.device.clone();
+        let mut painter = Painter::new(gpu, (canvas.width, canvas.height));
+        let before = draw(&mut painter, &request, ms(500)).unwrap();
+        device.destroy();
+        let after = draw(&mut painter, &request, ms(500)).unwrap();
+        assert!(before.luma == after.luma);
+    }
+
+    #[test]
+    fn the_system_renderer_draws_the_same_picture() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let source = flashing_source(folder.path(), 2);
+        let request = request(&source, folder.path().join("out.mp4"), &[(0, 1000)]);
+        let canvas = *request.timeline.canvas();
+        let size = (canvas.width, canvas.height);
+        let [card, processor] = [headless_gpu(), software_gpu()].map(|gpu| {
+            let mut painter = Painter::new(gpu.unwrap(), size);
+            let frame = draw(&mut painter, &request, ms(500)).unwrap();
+            sampled(&frame.luma, frame.stride, size)
+        });
+        let worst = card
+            .iter()
+            .zip(&processor)
+            .map(|(a, b)| (a - b).abs())
+            .max();
+        assert!(worst <= Some(3), "they differ by {worst:?}");
     }
 
     #[test]

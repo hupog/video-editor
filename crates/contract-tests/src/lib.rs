@@ -5,9 +5,11 @@
 
 mod fake;
 mod studio;
+mod support;
 
 pub use fake::FakeServices;
 pub use studio::Studio;
+pub use support::Storeroom;
 
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, CONTRACT_VERSION, EditorialProfileDto, EventStream,
