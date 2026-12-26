@@ -115,8 +115,8 @@ impl LossKindDto {
                 "adjustment layers, which are not carried over",
             ),
             Self::Tracks => (
-                "pistas que no caben en este formato",
-                "tracks that do not fit in this format",
+                "cortes o pistas que no caben",
+                "cuts or tracks that do not fit",
             ),
             Self::Overlaps => (
                 "clips cambiados de pista, porque coincidían con otro",

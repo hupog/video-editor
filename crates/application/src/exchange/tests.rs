@@ -442,3 +442,31 @@ fn a_part_outside_the_file_is_shortened_and_hours_of_timecode_are_removed() {
     assert_eq!(losses[0].kind, LossKindDto::OutsideMedia);
     assert_eq!(losses[0].count, 2);
 }
+
+#[test]
+fn thousands_of_clips_at_the_same_moment_do_not_fill_the_screen_with_tracks() {
+    let title = Cut {
+        shown: Shown::Title("Hola".into()),
+        name: String::new(),
+        start: TimeCode::ZERO,
+        duration: TimeCode::from_millis(1000),
+        source_start: TimeCode::ZERO,
+        speed: Speed::NORMAL,
+        enabled: true,
+        has_picture: true,
+        has_sound: false,
+        fills: true,
+        gain_db: 0.0,
+    };
+    let montage = Montage {
+        lanes: vec![super::montage::Lane {
+            number: 0,
+            cuts: vec![title; 4000],
+        }],
+        ..Montage::default()
+    };
+    let (timeline, losses) = imported(&montage, &[]);
+    assert_eq!(timeline.tracks().len(), 100);
+    let left = losses.iter().find(|loss| loss.kind == LossKindDto::Tracks);
+    assert_eq!(left.unwrap().count, 3900);
+}

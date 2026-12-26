@@ -38,8 +38,10 @@ fn partial(target: &Path) -> PathBuf {
 
 impl PictureWriter {
     pub fn folder(target: &Path, size: (u32, u32)) -> Result<Self, MediaError> {
-        let writer = Self::open(target, size, true)?;
-        std::fs::create_dir(&writer.partial).map_err(unwritable)?;
+        let mut writer = Self::open(target, size, true)?;
+        let created = std::fs::create_dir(&writer.partial);
+        writer.finished = created.is_err();
+        created.map_err(unwritable)?;
         Ok(writer)
     }
 

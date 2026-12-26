@@ -224,8 +224,11 @@ async fn an_edit_travels_to_another_project_and_missing_files_can_be_imported_la
     let folder = setup.folder.path();
     let output = folder.join("corte").display().to_string();
     let kind = ExchangeKindDto::Fcpxml;
+    let mine = folder.join("corte.partial");
+    std::fs::write(&mine, "mine").unwrap();
     let sent = setup.core.export_edit(setup.project, kind, output, false);
     let sent = sent.await.unwrap();
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
     assert!(sent.path.ends_with("corte.fcpxml"));
     assert_eq!((sent.clips, sent.media.len()), (2, 1));
     let other = setup.core.create("Otro".into()).await.unwrap().id;

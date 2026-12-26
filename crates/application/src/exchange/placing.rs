@@ -8,6 +8,7 @@ use domain::{
 };
 
 const HOUR: TimeCode = TimeCode::from_millis(3_600_000);
+const MOST_TRACKS: usize = 100;
 const TOLERANCE: TimeCode = TimeCode::from_millis(50);
 
 #[derive(Clone, Debug)]
@@ -62,7 +63,7 @@ fn timecode_origin(montage: &Montage, medium: usize, duration: Option<TimeCode>)
 }
 
 impl Placing<'_> {
-    fn track(&mut self, kind: TrackKind, wanted: usize, range: TimeRange) -> TrackId {
+    fn track(&mut self, kind: TrackKind, wanted: usize, range: TimeRange) -> Option<TrackId> {
         let rows = match kind {
             TrackKind::Audio => &mut self.sounds,
             TrackKind::Video | TrackKind::Caption => &mut self.pictures,
@@ -70,6 +71,10 @@ impl Placing<'_> {
         let is_free = |row: &Row| !row.busy.iter().any(|busy| busy.overlaps(&range));
         let later = rows.iter().skip(wanted).position(is_free);
         let found = later.map_or(rows.len().max(wanted), |later| wanted + later);
+        if found >= MOST_TRACKS {
+            self.losses.add(LossKindDto::Tracks);
+            return None;
+        }
         if found != wanted {
             self.losses.add(LossKindDto::Overlaps);
         }
@@ -90,7 +95,7 @@ impl Placing<'_> {
             });
         }
         rows[found].busy.push(range);
-        rows[found].track
+        Some(rows[found].track)
     }
 
     fn place(
@@ -111,7 +116,9 @@ impl Placing<'_> {
         .into_iter()
         .flatten()
         {
-            let track = self.track(kind, row, range);
+            let Some(track) = self.track(kind, row, range) else {
+                continue;
+            };
             let mut clip = Clip::new(ClipId::generate(), cut.start, cut.duration, content.clone());
             clip.link = link;
             clip.disabled = !cut.enabled;

@@ -8,13 +8,14 @@ use contracts::{
 };
 use domain::{Asset, AssetId, EditCommand, MediaInfo, MediaKind, Origin, ProjectId, TimeCode};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
-const MISSING: &str = "missing:";
+const MISSING: &str = "0000000000000000";
+const KEY_DIGITS: usize = 64;
 const MOST_FILES: usize = 20_000;
 
 enum Place {
@@ -64,12 +65,35 @@ fn files_in(folders: &[String]) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
+fn stem(name: &str) -> &str {
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
 fn is_same_name(name: &str, other: &str) -> bool {
-    let stem = |name: &str| {
-        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-        stem.to_lowercase()
-    };
-    name.to_lowercase() == other.to_lowercase() || !name.contains('.') && stem(other) == stem(name)
+    name.to_lowercase() == other.to_lowercase()
+        || !name.contains('.') && stem(other).to_lowercase() == name.to_lowercase()
+}
+
+struct Named<T> {
+    whole: HashMap<String, T>,
+    stems: HashMap<String, T>,
+}
+
+impl<T: Copy> Named<T> {
+    fn of(items: impl Iterator<Item = (String, T)>) -> Self {
+        let (mut whole, mut stems) = (HashMap::new(), HashMap::new());
+        for (name, item) in items {
+            whole.entry(name.to_lowercase()).or_insert(item);
+            stems.entry(stem(&name).to_lowercase()).or_insert(item);
+        }
+        Self { whole, stems }
+    }
+
+    fn find(&self, name: &str) -> Option<T> {
+        let key = name.to_lowercase();
+        let by_stem = || self.stems.get(&key).filter(|_| !name.contains('.'));
+        self.whole.get(&key).or_else(by_stem).copied()
+    }
 }
 
 fn is_placeholder(asset: &Asset) -> bool {
@@ -89,12 +113,14 @@ fn covers(real: &MediaInfo, expected: &MediaInfo) -> bool {
 
 fn placeholder(id: ProjectId, medium: &Medium, montage: &Montage, position: usize) -> Asset {
     let key = format!("{id}/{}/{position}", medium.name);
+    let mut content_hash = format!("{MISSING}{:x}", Sha256::digest(key));
+    content_hash.truncate(KEY_DIGITS);
     let (width, height) = medium.size.or(montage.size).unwrap_or((1920, 1080));
     let until = exchange::used_until(montage, position);
     Asset {
         id: AssetId::generate(),
         path: Path::new("missing").join(&medium.name),
-        content_hash: format!("{MISSING}{:x}", Sha256::digest(key)),
+        content_hash,
         info: MediaInfo {
             kind: if medium.has_picture {
                 MediaKind::Video
@@ -147,6 +173,7 @@ impl Shared {
         let mut montage = exchange::taken(&self.project_name(id)?, &timeline, &assets);
         let text = exchange::written(kind, &mut montage).map_err(invalid)?;
         let partial = path.with_extension("partial");
+        let partial = unused(&partial, "partial", &HashSet::new());
         std::fs::write(&partial, text)
             .and_then(|()| std::fs::rename(&partial, &path))
             .map_err(|error| invalid(format!("the file cannot be written: {error}")))?;
@@ -180,20 +207,13 @@ impl Shared {
         }
         let own = self.assets(id)?;
         let files = files_in(&edit.folders);
+        let usable = own.iter().filter(|asset| asset.path.is_file());
+        let own = Named::of(usable.map(|asset| (file_name(asset), asset)));
+        let near = Named::of(files.iter().map(|(name, path)| (name.clone(), path)));
         let places = montage.media.iter().map(|medium| {
-            let mine = own.iter().filter(|asset| !is_placeholder(asset));
-            let mine = mine
-                .filter(|asset| asset.path.is_file())
-                .find(|asset| is_same_name(&medium.name, &file_name(asset)));
-            let near = || {
-                files
-                    .iter()
-                    .find(|(name, _)| is_same_name(&medium.name, name))
-            };
-            match mine {
-                Some(asset) => Place::Own(asset.clone()),
-                None => near().map_or(Place::Nowhere, |(_, path)| Place::File(path.clone())),
-            }
+            let mine = own.find(&medium.name).cloned().map(Place::Own);
+            let file = || near.find(&medium.name).cloned().map(Place::File);
+            mine.or_else(file).unwrap_or(Place::Nowhere)
         });
         let places = places.collect();
         Ok((montage, places))
@@ -278,12 +298,16 @@ impl Shared {
                 && is_same_name(&file_name(lost), &name)
                 && covers(&asset.info, &lost.info)
         });
-        Ok(match lost {
-            Some(lost) => Asset {
-                content_hash: lost.content_hash,
-                ..asset
-            },
-            None => asset,
+        let Some(lost) = lost else {
+            return Ok(asset);
+        };
+        if let Some(credit) = self.credit(&asset)? {
+            let kept = self.ports.settings.save_credit(&lost.content_hash, &credit);
+            kept.map_err(mapping::storage("asset"))?;
+        }
+        Ok(Asset {
+            content_hash: lost.content_hash,
+            ..asset
         })
     }
 }

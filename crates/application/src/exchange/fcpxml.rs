@@ -25,7 +25,10 @@ fn escaped(text: &str) -> String {
 
 fn address(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
-    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let path = match path.strip_prefix("//?/UNC/") {
+        Some(share) => format!("//{share}"),
+        None => path.strip_prefix("//?/").unwrap_or(&path).to_owned(),
+    };
     let mut address = String::from(if path.starts_with("//") {
         "file:"
     } else if path.starts_with('/') {
@@ -313,4 +316,22 @@ pub(super) fn written(montage: &Montage) -> String {
     writer.line(1, format_args!("</library>"));
     writer.line(0, format_args!("</fcpxml>"));
     writer.text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_on_a_shared_folder_keeps_its_server() {
+        for (path, written) in [
+            (
+                r"\\?\UNC\server\share\a b.mov",
+                "file://server/share/a%20b.mov",
+            ),
+            (r"\\server\share\a.mov", "file://server/share/a.mov"),
+        ] {
+            assert_eq!(address(Path::new(path)), written);
+        }
+    }
 }
