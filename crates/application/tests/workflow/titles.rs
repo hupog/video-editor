@@ -255,6 +255,25 @@ async fn ready_made_graphics_are_normal_clips() {
 }
 
 #[tokio::test]
+async fn the_widest_shape_does_not_stop_a_change_of_format() {
+    let setup = with_video(12).await;
+    let wide = Do::PlaceShape {
+        shape: ShapeDto {
+            width: 8.0,
+            ..ShapeDto::new(ShapeKindDto::Rectangle)
+        },
+        at_ticks: 0,
+        duration_ticks: TICKS_PER_SECOND,
+    };
+    edit(&setup, vec![wide]).await.unwrap();
+    let format = Do::SetFormat {
+        format: FormatDto::Horizontal,
+    };
+    let shape = on_top(&edit(&setup, vec![format]).await.unwrap()).kind;
+    assert!(matches!(shape, ClipKind::Shape { shape } if (shape.width - 8.0).abs() < 1e-3));
+}
+
+#[tokio::test]
 async fn a_title_keeps_the_design_of_the_video_until_it_has_its_own() {
     let setup = with_video(12).await;
     let title = |at: i64| Do::PlaceTitle {
