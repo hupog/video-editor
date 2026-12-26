@@ -1,6 +1,6 @@
-use crate::mixer::{Mixer, Unreadable};
+use crate::mixer::{Mixer, Scene, Unreadable, check_recordings};
 use crate::painter::{Painter, graphics};
-use audio::{frames, normalize};
+use audio::{LoudnessMeter, amplify, frames, gain_for};
 use domain::{CancelFlag, ExportRequest, MediaError, VideoExporter};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use render::{Nv12Frame, headless_gpu};
@@ -26,6 +26,43 @@ fn turn(cancel: &CancelFlag) -> Result<MutexGuard<'static, ()>, MediaError> {
     }
 }
 
+struct Soundtrack<'a> {
+    mixer: Mixer<'a>,
+    gain: Option<f32>,
+    written: usize,
+}
+
+impl<'a> Soundtrack<'a> {
+    fn new(scene: Scene<'a>, gain: Option<f32>) -> Self {
+        Self {
+            mixer: Mixer::starting(scene, 0),
+            gain,
+            written: 0,
+        }
+    }
+
+    fn next_block(&mut self, length: usize) -> Result<Option<Vec<[f32; 2]>>, MediaError> {
+        let Some(mut block) = self.mixer.next_block()? else {
+            return Ok(None);
+        };
+        if let Some(gain) = self.gain {
+            amplify(&mut block, gain);
+        }
+        block.truncate(length.saturating_sub(self.written));
+        self.written += block.len();
+        Ok(Some(block))
+    }
+}
+
+fn level(scene: Scene<'_>, gain: Option<f32>) -> Result<Option<f64>, MediaError> {
+    let mut sound = Soundtrack::new(scene, gain);
+    let mut meter = LoudnessMeter::default();
+    while let Some(block) = sound.next_block(usize::MAX)? {
+        meter.add(&block);
+    }
+    Ok(meter.level())
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GpuExporter;
 
@@ -41,12 +78,17 @@ impl VideoExporter for GpuExporter {
         let canvas = *request.timeline.canvas();
         let rate = canvas.frame_rate;
         let total = rate.nearest_frame(request.timeline.duration()).max(1);
-        let mut sound =
-            Mixer::default().mix(&request.timeline, &request.assets, Unreadable::Fail, cancel)?;
-        if let Some(target) = request.loudness {
-            normalize(&mut sound, target);
-        }
-        let mixed = started.elapsed();
+        let scene = Scene {
+            timeline: &request.timeline,
+            assets: &request.assets,
+            unreadable: Unreadable::Fail,
+            cancel,
+        };
+        check_recordings(scene)?;
+        let target = request.loudness;
+        let gain = target.map(|target| gain_for(target, |gain| level(scene, gain)));
+        let gain = gain.transpose()?.flatten();
+        let measured = started.elapsed();
         let mut writer = Mp4Writer::create(
             &request.output,
             VideoFormat {
@@ -60,16 +102,19 @@ impl VideoExporter for GpuExporter {
         std::thread::scope(|scope| {
             let (sender, receiver) = sync_channel::<Nv12Frame>(QUEUED_FRAMES);
             let encoding = scope.spawn(move || {
-                let mut written = 0;
+                let mut sound = Soundtrack::new(scene, gain);
+                let length = frames(rate.time_of_frame(total));
                 for (frame, index) in receiver.iter().zip(1..) {
                     writer.write_video(&Nv12 {
                         luma: &frame.luma,
                         chroma: &frame.chroma,
                         stride: frame.stride,
                     })?;
-                    let until = frames(rate.time_of_frame(index)).min(sound.len());
-                    writer.write_audio(&sound[written.min(until)..until])?;
-                    written = until;
+                    while sound.written < frames(rate.time_of_frame(index))
+                        && let Some(block) = sound.next_block(length)?
+                    {
+                        writer.write_audio(&block)?;
+                    }
                 }
                 Ok(writer)
             });
@@ -106,7 +151,7 @@ impl VideoExporter for GpuExporter {
             let writer = writer?;
             let encoder = writer.encoder_name();
             writer.finish()?;
-            tracing::info!(encoder, total, ?mixed, elapsed = ?started.elapsed(), "video exported");
+            tracing::info!(encoder, total, ?measured, elapsed = ?started.elapsed(), "video exported");
             Ok(())
         })
     }

@@ -19,8 +19,23 @@ pub enum OutputError {
     Format,
 }
 
+pub const SOUND_BLOCK: usize = 12_000;
+
+#[derive(Default)]
+struct Ready {
+    first: usize,
+    blocks: Vec<Arc<Vec<[f32; 2]>>>,
+}
+
+impl Ready {
+    fn sample(&self, frame: usize) -> Option<&[f32; 2]> {
+        let block = (frame / SOUND_BLOCK).checked_sub(self.first)?;
+        self.blocks.get(block)?.get(frame % SOUND_BLOCK)
+    }
+}
+
 struct Shared {
-    mix: ArcSwap<Vec<[f32; 2]>>,
+    ready: ArcSwap<Ready>,
     playing: AtomicBool,
     position: AtomicI64,
     seek_to: AtomicI64,
@@ -37,7 +52,6 @@ impl Shared {
 
 pub struct AudioOutput {
     shared: Arc<Shared>,
-    retired: Vec<(Instant, Arc<Vec<[f32; 2]>>)>,
     _stream: Option<cpal::Stream>,
 }
 
@@ -45,33 +59,27 @@ const NO_SEEK: i64 = -1;
 
 impl AudioOutput {
     pub fn open() -> Self {
-        let shared = Arc::new(Shared {
-            mix: ArcSwap::from_pointee(Vec::new()),
-            playing: AtomicBool::new(false),
-            position: AtomicI64::new(0),
-            seek_to: AtomicI64::new(NO_SEEK),
-            anchor_wall: AtomicI64::new(0),
-            anchor_position: AtomicI64::new(0),
-            epoch: Instant::now(),
-        });
+        let shared = Arc::new(Shared::new());
         let stream = start(&shared)
             .inspect_err(|error| tracing::warn!(%error, "playback continues without sound"))
             .ok();
         Self {
             shared,
-            retired: Vec::new(),
             _stream: stream,
         }
     }
 
-    pub fn set_mix(&mut self, mix: Vec<[f32; 2]>) {
-        let old = self.shared.mix.swap(Arc::new(mix));
-        self.retired.push((Instant::now(), old));
+    pub fn feed(&self) -> SoundFeed {
+        SoundFeed {
+            shared: Arc::clone(&self.shared),
+            retired: Vec::new(),
+        }
     }
 
-    pub fn release_old_mixes(&mut self) {
-        self.retired
-            .retain(|(since, _)| since.elapsed() < RETIRE_AFTER);
+    pub fn ready_sample(&self) -> Option<[f32; 2]> {
+        let position = self.shared.position.load(Ordering::Acquire);
+        let frame = usize::try_from(position).ok()?;
+        self.shared.ready.load().sample(frame).copied()
     }
 
     pub fn set_playing(&self, playing: bool) {
@@ -97,7 +105,47 @@ impl AudioOutput {
     }
 }
 
+pub struct SoundFeed {
+    shared: Arc<Shared>,
+    retired: Vec<(Instant, Arc<Ready>)>,
+}
+
+impl SoundFeed {
+    pub fn block(&self) -> usize {
+        let wanted = self.shared.seek_to.load(Ordering::Acquire);
+        let position = if wanted == NO_SEEK {
+            self.shared.position.load(Ordering::Acquire)
+        } else {
+            wanted
+        };
+        usize::try_from(position).unwrap_or(0) / SOUND_BLOCK
+    }
+
+    pub fn publish(&mut self, first: usize, blocks: Vec<Arc<Vec<[f32; 2]>>>) {
+        let old = self.shared.ready.swap(Arc::new(Ready { first, blocks }));
+        self.retired.push((Instant::now(), old));
+        self.release_old();
+    }
+
+    pub fn release_old(&mut self) {
+        self.retired
+            .retain(|(since, _)| since.elapsed() < RETIRE_AFTER);
+    }
+}
+
 impl Shared {
+    fn new() -> Self {
+        Self {
+            ready: ArcSwap::default(),
+            playing: AtomicBool::new(false),
+            position: AtomicI64::new(0),
+            seek_to: AtomicI64::new(NO_SEEK),
+            anchor_wall: AtomicI64::new(0),
+            anchor_position: AtomicI64::new(0),
+            epoch: Instant::now(),
+        }
+    }
+
     fn anchor(&self, position: i64, delay: i64) {
         self.anchor_position.store(position, Ordering::Release);
         self.anchor_wall
@@ -127,11 +175,11 @@ impl Shared {
             drift / 10
         };
         self.anchor_position.fetch_add(correction, Ordering::AcqRel);
-        let mix = self.mix.load();
+        let ready = self.ready.load();
         for frame in data.chunks_mut(channels) {
             let sample = usize::try_from(position)
                 .ok()
-                .and_then(|index| mix.get(index));
+                .and_then(|index| ready.sample(index));
             if let Some(sample) = sample {
                 for (output, value) in frame.iter_mut().zip(sample) {
                     *output = *value;
@@ -172,4 +220,43 @@ fn start(shared: &Arc<Shared>) -> Result<cpal::Stream, OutputError> {
     )?;
     stream.play()?;
     Ok(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_callback_plays_the_published_blocks_and_silence_around_them() {
+        let output = AudioOutput {
+            shared: Arc::new(Shared::new()),
+            _stream: None,
+        };
+        let mut feed = output.feed();
+        let block = |value: f32| Arc::new(vec![[value; 2]; SOUND_BLOCK]);
+        feed.publish(1, vec![block(0.25), block(0.5)]);
+        output.set_playing(true);
+        let heard = |frame: usize| {
+            let frame = i64::try_from(frame).unwrap();
+            output.shared.seek_to.store(frame, Ordering::Release);
+            let mut data = [9.0; 4];
+            output.shared.fill(&mut data, 2, 0);
+            [data[0], data[2]]
+        };
+        assert_eq!(heard(SOUND_BLOCK - 1), [0.0, 0.25]);
+        assert_eq!(heard(2 * SOUND_BLOCK - 1), [0.25, 0.5]);
+        assert_eq!(heard(3 * SOUND_BLOCK - 1), [0.5, 0.0]);
+        feed.publish(2, vec![block(-0.5)]);
+        assert_eq!(heard(2 * SOUND_BLOCK - 1), [0.0, -0.5]);
+    }
+
+    #[test]
+    fn a_seek_moves_the_feed_before_the_callback_runs() {
+        let output = AudioOutput {
+            shared: Arc::new(Shared::new()),
+            _stream: None,
+        };
+        output.seek_ns(3 * NANOS);
+        assert_eq!(output.feed().block(), 12);
+    }
 }
