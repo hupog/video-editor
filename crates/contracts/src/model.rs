@@ -1,4 +1,5 @@
 use crate::brand::BrandFileDto;
+use crate::color::{CameraLogDto, ColorChangeDto, ColorStepDto};
 use crate::effects::{BlendDto, EffectChangeDto, EffectDto, EffectParameterDto, MoveDto};
 use crate::error::ServiceError;
 use crate::examples::ExampleChoiceDto;
@@ -232,6 +233,10 @@ pub struct ClipDto {
     pub effects: Vec<EffectDto>,
     #[serde(default)]
     pub blend: BlendDto,
+    #[serde(default)]
+    pub color_steps: Vec<ColorStepDto>,
+    #[serde(default)]
+    pub camera: CameraLogDto,
 }
 
 impl ClipDto {
@@ -821,6 +826,10 @@ pub enum TimelineCommandDto {
     ChangeEffects {
         clip: Uuid,
         change: EffectChangeDto,
+    },
+    ChangeColor {
+        clips: Vec<Uuid>,
+        change: ColorChangeDto,
     },
     SetBlend {
         clip: Uuid,

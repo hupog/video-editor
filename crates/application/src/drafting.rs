@@ -1,4 +1,5 @@
 mod brand;
+pub(crate) mod colors;
 mod effects;
 mod nesting;
 pub(crate) mod options;
@@ -373,6 +374,7 @@ pub(crate) struct Drafting {
     kit: BrandKit,
     brand_choice: Option<bool>,
     presets: Vec<EffectPreset>,
+    palette: colors::Palette,
 }
 
 impl Drafting {
@@ -415,6 +417,7 @@ impl Drafting {
             kit: BrandKit::default(),
             brand_choice: None,
             presets: Vec::new(),
+            palette: colors::Palette::default(),
         };
         if brief.is_some() {
             draft.clear()?;

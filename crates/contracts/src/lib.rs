@@ -1,5 +1,6 @@
 mod angles;
 mod brand;
+mod color;
 mod effects;
 mod error;
 mod events;
@@ -19,6 +20,10 @@ pub use angles::AngleDto;
 pub use brand::{
     BRAND_EXTENSION, BrandColorDto, BrandFileDto, BrandFileKindDto, BrandKitDto, BrandService,
     BrandTemplateDto, CornerDto,
+};
+pub use color::{
+    CameraLogDto, ColorChangeDto, ColorCurvesDto, ColorLineDto, ColorLookDto, ColorService,
+    ColorSourceDto, ColorStepDto, CompareDto, StillDto, ToneDto,
 };
 pub use effects::{
     BlendDto, EffectChangeDto, EffectDto, EffectKindDto, EffectParameterDto, EffectPresetDto,

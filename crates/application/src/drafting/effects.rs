@@ -350,6 +350,10 @@ impl Drafting {
             let state = if effect.enabled { "" } else { " (off)" };
             let _ = writeln!(text, "  effect: {}{state}", name_of(effect.kind));
         }
+        for step in &clip.color_steps {
+            let state = if step.enabled { "" } else { " (off)" };
+            let _ = writeln!(text, "  color step: {} {}{state}", step.name, step.look);
+        }
         if clip.blend != BlendMode::Normal {
             let _ = writeln!(text, "  blend mode: {:?}", clip.blend);
         }

@@ -87,6 +87,9 @@ pub(super) struct AdjustClips {
     #[schemars(description = "Name of saved effects, instead of its own.")]
     #[serde(default)]
     pub(super) saved_effects: Option<String>,
+    #[schemars(description = "Looks, auto, matching, curves, single tones; first send help.")]
+    #[serde(default)]
+    color: Option<String>,
 }
 
 impl AdjustClips {
@@ -96,6 +99,7 @@ impl AdjustClips {
                 && self.blend.is_none()
                 && self.movement.is_none()
                 && self.saved_effects.is_none()
+                && self.color.is_none()
     }
 }
 
@@ -216,7 +220,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
     ]
 }
 
-fn told(error: ServiceError) -> String {
+pub(super) fn told(error: ServiceError) -> String {
     match error {
         ServiceError::Invalid { reason } => reason,
         other => other.to_string(),
@@ -335,6 +339,7 @@ impl Drafting {
 
     pub(super) fn option_call(&mut self, name: &str, input: &Value) -> Result<String, String> {
         let followed = self.followed.len();
+        let asked = self.palette.count();
         let done = match name {
             "adjust_clips" => {
                 let request = parse(input)?;
@@ -358,6 +363,7 @@ impl Drafting {
         };
         if done.is_err() {
             self.followed.truncate(followed);
+            self.palette.forget_after(asked);
         }
         done
     }
@@ -479,6 +485,9 @@ impl Drafting {
                     .map_err(|error| format!("{name} {:?}: {error}", change.property))?;
             }
             self.dress(name, request)?;
+            if let Some(color) = &request.color {
+                self.recolor(name, color)?;
+            }
         }
         Ok(())
     }

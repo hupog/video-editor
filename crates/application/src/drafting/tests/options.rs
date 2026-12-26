@@ -22,6 +22,7 @@ const BY_HAND: &[(&str, &str)] = &[
     ("export.rating", "the opinion belongs to the person"),
     ("export.post", "it has its own request to the AI"),
     ("color.scopes", "it only measures the picture on screen"),
+    ("color.compare", "it only changes what the viewer shows"),
 ];
 
 const USED_WITH: &[(&str, &[&str])] = &[
@@ -45,6 +46,14 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "color.wheels",
             "color.curve",
             "color.lut",
+            "color.steps",
+            "color.curves",
+            "color.hue-curves",
+            "color.tone",
+            "color.balance",
+            "color.match",
+            "color.looks",
+            "color.camera",
             "sound.gain",
             "sound.fades",
             "sound.duck",

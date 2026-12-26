@@ -30,26 +30,35 @@ fn existing(clip: &Clip) -> Result<Mask> {
 }
 
 pub(crate) fn changed(clip: &Clip, mask: Option<MaskDto>) -> EditCommand {
-    let current = clip.mask.as_ref();
+    EditCommand::SetMask {
+        clip: clip.id,
+        mask: mask.map(|mask| masked(clip.mask.as_ref(), mask)),
+    }
+}
+
+pub(crate) fn moves(mask: &Mask) -> bool {
+    [&mask.x, &mask.y, &mask.width, &mask.height]
+        .iter()
+        .any(|part| matches!(part, Animated::Keyframes(_)))
+}
+
+pub(crate) fn masked(current: Option<&Mask>, mask: MaskDto) -> Mask {
     let kept = |property: fn(&Mask) -> &Animated, value| {
         current.map_or(Animated::Fixed(value), |mask| {
             updated(property(mask), value)
         })
     };
-    EditCommand::SetMask {
-        clip: clip.id,
-        mask: mask.map(|mask| Mask {
-            shape: match mask.shape {
-                MaskShapeDto::Rectangle => MaskShape::Rectangle,
-                MaskShapeDto::Ellipse => MaskShape::Ellipse,
-            },
-            x: kept(|mask| &mask.x, mask.x),
-            y: kept(|mask| &mask.y, mask.y),
-            width: kept(|mask| &mask.width, mask.width),
-            height: kept(|mask| &mask.height, mask.height),
-            feather: mask.feather,
-            inverted: mask.inverted,
-        }),
+    Mask {
+        shape: match mask.shape {
+            MaskShapeDto::Rectangle => MaskShape::Rectangle,
+            MaskShapeDto::Ellipse => MaskShape::Ellipse,
+        },
+        x: kept(|mask| &mask.x, mask.x),
+        y: kept(|mask| &mask.y, mask.y),
+        width: kept(|mask| &mask.width, mask.width),
+        height: kept(|mask| &mask.height, mask.height),
+        feather: mask.feather,
+        inverted: mask.inverted,
     }
 }
 
@@ -83,25 +92,23 @@ pub(crate) fn animated(
     Ok(command(clip, mask))
 }
 
-pub(crate) fn placed(clip: &Clip, [x, y, width, height]: [Animated; 4]) -> EditCommand {
-    let (shape, feather, inverted) = clip
-        .mask
-        .as_ref()
-        .map_or((MaskShape::Ellipse, FEATHER, false), |mask| {
-            (mask.shape, mask.feather, mask.inverted)
-        });
-    command(
-        clip,
-        Mask {
-            shape,
-            x,
-            y,
-            width,
-            height,
-            feather,
-            inverted,
-        },
-    )
+pub(crate) fn placed(clip: &Clip, area: [Animated; 4]) -> EditCommand {
+    command(clip, around_face(clip.mask.as_ref(), area))
+}
+
+pub(crate) fn around_face(current: Option<&Mask>, [x, y, width, height]: [Animated; 4]) -> Mask {
+    let (shape, feather, inverted) = current.map_or((MaskShape::Ellipse, FEATHER, false), |mask| {
+        (mask.shape, mask.feather, mask.inverted)
+    });
+    Mask {
+        shape,
+        x,
+        y,
+        width,
+        height,
+        feather,
+        inverted,
+    }
 }
 
 #[expect(

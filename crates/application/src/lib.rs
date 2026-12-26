@@ -2,6 +2,7 @@ mod assistant;
 mod brand_store;
 mod branding;
 mod captions;
+mod colors;
 mod delivery;
 mod drafting;
 mod effects;

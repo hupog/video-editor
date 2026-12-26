@@ -5,6 +5,7 @@ pub(crate) mod support;
 pub(crate) mod toolbox;
 pub(crate) mod web;
 
+use crate::colors;
 use crate::effects::{self, transition_style};
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, AssetDto, BriefDto, CaptionLook, ClipDto, ClipKind,
@@ -239,6 +240,21 @@ fn keyframes(clip: &Clip) -> Vec<KeyframeDto> {
     found
 }
 
+pub(crate) fn mask(mask: &domain::Mask) -> MaskDto {
+    MaskDto {
+        shape: match mask.shape {
+            MaskShape::Rectangle => MaskShapeDto::Rectangle,
+            MaskShape::Ellipse => MaskShapeDto::Ellipse,
+        },
+        x: start_value(&mask.x),
+        y: start_value(&mask.y),
+        width: start_value(&mask.width),
+        height: start_value(&mask.height),
+        feather: mask.feather,
+        inverted: mask.inverted,
+    }
+}
+
 fn clip(clip: &Clip) -> ClipDto {
     let kind = match &clip.content {
         Content::Asset {
@@ -309,18 +325,7 @@ fn clip(clip: &Clip) -> ClipDto {
             path: lut.path.clone(),
             strength: lut.strength,
         }),
-        mask: clip.mask.as_ref().map(|mask| MaskDto {
-            shape: match mask.shape {
-                MaskShape::Rectangle => MaskShapeDto::Rectangle,
-                MaskShape::Ellipse => MaskShapeDto::Ellipse,
-            },
-            x: start_value(&mask.x),
-            y: start_value(&mask.y),
-            width: start_value(&mask.width),
-            height: start_value(&mask.height),
-            feather: mask.feather,
-            inverted: mask.inverted,
-        }),
+        mask: clip.mask.as_ref().map(mask),
         volume: VolumeDto {
             gain_db: start_value(&clip.sound.gain_db),
             fade_in_ticks: clip.sound.fade_in.ticks(),
@@ -336,6 +341,8 @@ fn clip(clip: &Clip) -> ClipDto {
         keyframes: keyframes(clip),
         effects: effects::effects(clip),
         blend: effects::blend(clip.blend),
+        color_steps: colors::steps(clip),
+        camera: colors::camera(clip.camera),
     }
 }
 

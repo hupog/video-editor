@@ -1083,6 +1083,8 @@ mod tests {
                     keyframes: Vec::new(),
                     effects: Vec::new(),
                     blend: contracts::BlendDto::Normal,
+                    color_steps: Vec::new(),
+                    camera: contracts::CameraLogDto::None,
                 })
                 .collect(),
         }
