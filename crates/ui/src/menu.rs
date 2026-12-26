@@ -36,6 +36,9 @@ pub(crate) enum Choice {
     CutOnBeat,
     FindPauses,
     Export,
+    ExportMore,
+    Canvas,
+    Exchange,
 }
 
 pub(crate) type Actions = HashMap<&'static str, Vec<(&'static str, Option<Choice>)>>;
@@ -323,6 +326,32 @@ impl Context<'_> {
             )
             .of("timeline.format")
         }));
+        entries.push(
+            item(
+                pick("Elegir medidas", "Choose the size"),
+                "",
+                Choice::Canvas,
+            )
+            .of("timeline.canvas"),
+        );
+        entries.push(item(pick("Abrir", "Open"), "", Choice::Exchange).of("timeline.import-edit"));
+        let can_export = self.timeline.duration_ticks > 0;
+        entries.extend(
+            [
+                "export.format",
+                "export.quality",
+                "export.range",
+                "export.edit",
+            ]
+            .map(|option| {
+                let choice = if option == "export.edit" {
+                    Choice::Exchange
+                } else {
+                    Choice::ExportMore
+                };
+                item_if(can_export, pick("Abrir", "Open"), "", choice).of(option)
+            }),
+        );
         entries
     }
 

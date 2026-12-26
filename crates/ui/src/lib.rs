@@ -1,8 +1,11 @@
 mod app;
 mod assistants;
 mod brand;
+
+mod delivery;
 mod editor;
 mod examples;
+mod exchange;
 mod focus;
 mod grading;
 mod inspector;
@@ -14,6 +17,7 @@ mod multicam;
 mod nested;
 mod posts;
 mod profile;
+mod project_canvas;
 mod rhythm;
 mod scopes;
 mod setup;
@@ -29,9 +33,9 @@ mod web;
 
 use contracts::{
     AiEditService, AnalysisService, BrandService, DictationService, EventStream, ExampleService,
-    ExportService, JobService, MediaLibraryService, PlaybackService, PostService, ProjectService,
-    RhythmService, SettingsService, SetupService, SupportService, TimelineService, ToolboxService,
-    VoiceService, WebMediaService,
+    ExchangeService, ExportService, JobService, MediaLibraryService, PlaybackService, PostService,
+    ProjectService, RhythmService, SettingsService, SetupService, SupportService, TimelineService,
+    ToolboxService, VoiceService, WebMediaService,
 };
 use std::sync::Arc;
 use video_surface::VideoSurface;
@@ -56,6 +60,7 @@ pub trait Services:
     + SupportService
     + BrandService
     + PostService
+    + ExchangeService
 {
 }
 
@@ -79,6 +84,7 @@ impl<T> Services for T where
         + SupportService
         + BrandService
         + PostService
+        + ExchangeService
 {
 }
 

@@ -476,3 +476,5 @@ fn pauses_are_counted_before_they_are_removed_and_escape_keeps_them() {
     };
     assert_eq!(cleaned, [(0, pauses)]);
 }
+
+mod formats;
