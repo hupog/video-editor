@@ -8,6 +8,11 @@ use contracts::{
 
 const SHAPE_SECONDS: i64 = 5;
 
+pub(super) fn sticker(language: Language, at: i64) -> Entry {
+    let label = language.pick("Añadir pegatina aquí…", "Add sticker here…");
+    item(label, "", Choice::Sticker(at)).of("title.sticker")
+}
+
 pub(super) fn ready(context: &Context<'_>, at: i64) -> Vec<Entry> {
     let pick =
         |spanish: &'static str, english: &'static str| context.language.pick(spanish, english);

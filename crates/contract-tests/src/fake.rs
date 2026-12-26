@@ -176,11 +176,40 @@ fn edit(tracks: &mut [TrackDto], command: TimelineCommandDto) -> Result<()> {
             }
             Ok(())
         }
+        TimelineCommandDto::PlaceSticker {
+            asset,
+            at_ticks,
+            duration_ticks,
+        } => {
+            let clip = tracks.iter().flat_map(|track| &track.clips).next();
+            let clip = ClipDto {
+                id: Uuid::now_v7(),
+                start_ticks: at_ticks,
+                duration_ticks,
+                kind: ClipKind::Asset {
+                    asset_id: asset,
+                    source_start_ticks: 0,
+                },
+                ..clip.cloned().ok_or_else(|| invalid("empty"))?
+            };
+            tracks[0].clips.push(clip);
+            Ok(())
+        }
+        TimelineCommandDto::Unnest { clip } => {
+            for track in tracks {
+                track.clips.retain(|own| own.id != clip);
+            }
+            Ok(())
+        }
         _ => Err(invalid("the fake only splits and removes clips")),
     }
 }
 
 impl FakeServices {
+    pub fn show(&self, timeline: TimelineDto) {
+        self.state().timeline = timeline;
+    }
+
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }

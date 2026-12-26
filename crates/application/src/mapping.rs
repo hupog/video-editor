@@ -60,7 +60,7 @@ pub(crate) fn media(error: MediaError) -> ServiceError {
             retry_after_ms: None,
         },
         MediaError::Unsupported(reason) => invalid(format!("this file is not supported: {reason}")),
-        MediaError::NoSharedSound(_) => invalid(error.to_string()),
+        MediaError::TooLarge | MediaError::NoSharedSound(_) => invalid(error.to_string()),
         failed @ MediaError::Failed { .. } => internal(&failed),
     }
 }
@@ -428,10 +428,19 @@ fn marker(marker: &Marker) -> MarkerDto {
 }
 
 pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
-    let timeline = history.timeline();
     TimelineDto {
         project_id: *project.as_uuid(),
         revision: history.revision().0,
+        can_undo: history.can_undo(),
+        can_redo: history.can_redo(),
+        ..montage_of(history.timeline())
+    }
+}
+
+pub(crate) fn montage_of(timeline: &Timeline) -> TimelineDto {
+    TimelineDto {
+        project_id: Uuid::nil(),
+        revision: 0,
         width: timeline.canvas().width,
         height: timeline.canvas().height,
         duration_ticks: timeline.duration().ticks(),
@@ -440,8 +449,8 @@ pub(crate) fn timeline(project: ProjectId, history: &History) -> TimelineDto {
             .iter()
             .map(|own| track(timeline, own))
             .collect(),
-        can_undo: history.can_undo(),
-        can_redo: history.can_redo(),
+        can_undo: false,
+        can_redo: false,
         text_style: text_style(timeline.text_style()),
         frame_ticks: timeline.canvas().frame_rate.frame_duration().ticks(),
         markers: timeline.markers().iter().map(marker).collect(),

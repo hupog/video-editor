@@ -51,6 +51,8 @@ pub enum StorageError {
     Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
+pub type ListChange<'a, T> = &'a mut dyn FnMut(&mut Vec<T>) -> bool;
+
 pub trait SettingsRepository: Send + Sync {
     fn profile(&self) -> Result<Option<EditorialProfile>, StorageError>;
     fn save_profile(&self, profile: &EditorialProfile) -> Result<(), StorageError>;
@@ -88,11 +90,18 @@ pub trait SettingsRepository: Send + Sync {
     fn posts(&self, project: ProjectId) -> Result<Vec<Post>, StorageError>;
     fn save_posts(&self, project: ProjectId, posts: &[Post]) -> Result<(), StorageError>;
     fn effect_presets(&self) -> Result<Vec<EffectPreset>, StorageError>;
-    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<(), StorageError>;
+    fn change_effect_presets(
+        &self,
+        change: ListChange<'_, EffectPreset>,
+    ) -> Result<bool, StorageError>;
     fn color_looks(&self) -> Result<Vec<ColorLook>, StorageError>;
-    fn save_color_looks(&self, looks: &[ColorLook]) -> Result<(), StorageError>;
+    fn change_color_looks(&self, change: ListChange<'_, ColorLook>) -> Result<bool, StorageError>;
     fn stills(&self, project: ProjectId) -> Result<Vec<Still>, StorageError>;
-    fn save_stills(&self, project: ProjectId, stills: &[Still]) -> Result<(), StorageError>;
+    fn change_stills(
+        &self,
+        project: ProjectId,
+        change: ListChange<'_, Still>,
+    ) -> Result<bool, StorageError>;
 }
 
 pub trait ProjectRepository: Send + Sync {
@@ -132,6 +141,8 @@ pub enum MediaError {
     NoSpeechModel,
     #[error("this file is not supported: {0}")]
     Unsupported(String),
+    #[error("the picture has too many pixels")]
+    TooLarge,
     #[error("no shared sound: {0}")]
     NoSharedSound(String),
     #[error("{context}")]

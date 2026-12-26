@@ -14,6 +14,7 @@ use crate::moves;
 use crate::multicam;
 use crate::narration::{captions_over, voice_clips};
 use crate::steadying;
+use crate::stickers;
 use contracts::{
     ClipEdge, ColorDto, FormatDto, KeyDto, KeyframeDto, LookDto, LookProperty, PlaceMode, Result,
     ServiceError, TimelineCommandDto, TrackType, TransitionDto, TrimStyle, VolumeDto,
@@ -73,6 +74,14 @@ pub(crate) fn commands(
         }
         TimelineCommandDto::Montage { edit } => {
             montage::commands(edit, timeline, assets, transcripts)
+        }
+        TimelineCommandDto::PlaceSticker {
+            asset,
+            at_ticks,
+            duration_ticks,
+        } => {
+            let range = (time(at_ticks), time(duration_ticks));
+            stickers::placed(timeline, assets, asset, range)
         }
         own if graphics::owns(&own) => graphics::commands(own, timeline),
         own if captioning::owns(&own) => captioning::commands(own, timeline),
@@ -680,6 +689,10 @@ pub(crate) fn place_above(
     (at, duration): (TimeCode, TimeCode),
 ) -> Vec<EditCommand> {
     let placed = Clip::new(ClipId::generate(), at, duration, content);
+    above(timeline, placed, "Títulos")
+}
+
+pub(crate) fn above(timeline: &Timeline, placed: Clip, name: &str) -> Vec<EditCommand> {
     let upper: Vec<_> = timeline
         .tracks()
         .iter()
@@ -690,7 +703,7 @@ pub(crate) fn place_above(
         track
             .clips
             .iter()
-            .all(|clip| clip.end() <= at || clip.start >= placed.end())
+            .all(|clip| clip.end() <= placed.start || clip.start >= placed.end())
     };
     let free = upper
         .iter()
@@ -701,7 +714,7 @@ pub(crate) fn place_above(
     let mut commands = Vec::new();
     let track = free.unwrap_or_else(|| {
         let id = TrackId::generate();
-        commands.push(add_track(id, TrackKind::Video, "Títulos"));
+        commands.push(add_track(id, TrackKind::Video, name));
         id
     });
     commands.push(EditCommand::AddClips {

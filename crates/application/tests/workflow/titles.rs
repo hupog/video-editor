@@ -445,3 +445,62 @@ async fn shapes_are_drawn_changed_and_kept_inside_a_nested_clip() {
     };
     assert!(edit(&setup, vec![wrong]).await.is_err());
 }
+
+#[tokio::test]
+async fn a_picture_becomes_a_small_sticker_over_the_video_and_a_video_does_not() {
+    let setup = with_video(20).await;
+    let (core, project) = (&setup.core, setup.project);
+    let path = setup.folder.path().join("cat.png");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\ncat").unwrap();
+    let video = core.assets(project).await.unwrap()[0].id;
+    let paths = vec![path.to_string_lossy().into_owned()];
+    let job = core.import(project, paths).await.unwrap();
+    let state = finish(core, job).await;
+    let JobState::Succeeded {
+        outcome: JobOutcome::AssetsImported { assets },
+    } = state
+    else {
+        panic!("{state:?}");
+    };
+    let place = |asset, at: i64| Do::PlaceSticker {
+        asset,
+        at_ticks: at * TICKS_PER_SECOND,
+        duration_ticks: 5 * TICKS_PER_SECOND,
+    };
+    let refused = edit(&setup, vec![place(video, 0)]).await.unwrap_err();
+    assert!(
+        refused.to_string().contains("must be a picture"),
+        "{refused}"
+    );
+    let one = edit(&setup, vec![place(assets[0], 2)]).await.unwrap();
+    let two = edit(&setup, vec![place(assets[0], 9)]).await.unwrap();
+    let is_video = |track: &&contracts::TrackDto| track.kind == TrackType::Video;
+    assert_eq!(two.tracks.iter().filter(is_video).count(), 2);
+    let track = one.tracks.iter().rfind(is_video).unwrap();
+    let [sticker] = &track.clips[..] else {
+        panic!("{track:?}");
+    };
+    assert_eq!(sticker.start_ticks, 2 * TICKS_PER_SECOND);
+    assert!(
+        (sticker.look.scale - 0.35).abs() < 0.01,
+        "{:?}",
+        sticker.look
+    );
+    assert!(
+        sticker.look.x > 0.1 && sticker.look.y < -0.1,
+        "{:?}",
+        sticker.look
+    );
+    let enter = Do::ApplyMove {
+        clip: sticker.id,
+        style: contracts::MoveDto::EnterRight,
+        at_ticks: 0,
+    };
+    let moved = edit(&setup, vec![enter]).await.unwrap();
+    let moved = moved.tracks.iter().flat_map(|track| &track.clips);
+    let moved = moved
+        .into_iter()
+        .find(|clip| clip.id == sticker.id)
+        .unwrap();
+    assert!(moved.is_animated(LookProperty::X));
+}

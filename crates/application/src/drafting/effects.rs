@@ -11,7 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::fmt::Write;
 
-const KINDS: [EffectKind; 20] = [
+const KINDS: [EffectKind; 21] = [
     EffectKind::BackgroundFill,
     EffectKind::GaussianBlur,
     EffectKind::DirectionalBlur,
@@ -32,6 +32,7 @@ const KINDS: [EffectKind; 20] = [
     EffectKind::LightLeak,
     EffectKind::Flash,
     EffectKind::Duotone,
+    EffectKind::Outline,
 ];
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema)]

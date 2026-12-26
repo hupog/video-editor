@@ -166,6 +166,7 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "effect.light-leak",
             "effect.flash",
             "effect.duotone",
+            "effect.outline",
         ],
     ),
     (
@@ -235,6 +236,7 @@ const USED_WITH: &[(&str, &[&str])] = &[
             "title.credits",
             "title.counter",
             "title.progress-bar",
+            "title.sticker",
             "timeline.format",
             "timeline.canvas",
             "track.add-video",
@@ -694,4 +696,71 @@ fn impossible_moments_never_break_the_edit() {
     ] {
         assert!(draft.call("set_playback", &request).is_err(), "{request}");
     }
+}
+
+#[test]
+fn a_picture_of_the_project_becomes_a_sticker_that_moves_and_has_an_outline() {
+    let (video, picture) = (AssetId::generate(), AssetId::generate());
+    let facts = |duration| AssetFacts {
+        duration,
+        has_video: true,
+        has_audio: duration.is_some(),
+    };
+    let source = |name: &str, duration, analysis| Source {
+        name: name.into(),
+        duration,
+        has_audio: duration.is_some(),
+        analysis,
+    };
+    let length = Some(ms(60_000));
+    let sources = vec![
+        (video, source("talk.mp4", length, Some(analysis()))),
+        (picture, source("cat.png", None, None)),
+    ];
+    let catalog = AssetCatalog::from([(video, facts(length)), (picture, facts(None))]);
+    let asset = domain::Asset {
+        id: picture,
+        path: "cat.png".into(),
+        content_hash: "cat".into(),
+        info: domain::MediaInfo {
+            kind: domain::MediaKind::Image,
+            duration: None,
+            width: 400,
+            height: 400,
+            rotation_degrees: 0,
+            frame_rate: None,
+            has_audio: false,
+            is_hdr: false,
+        },
+    };
+    let library = crate::drafting::options::Library {
+        transcripts: crate::manual::Transcripts::new(),
+        assets: vec![asset],
+    };
+    let mut draft = Drafting::new(&base(), None, Arc::new(catalog), sources, Some(&brief()))
+        .unwrap()
+        .with_library(library);
+    add(&mut draft, "c1", 0, 3000);
+    let place =
+        |text: &str| json!({"action": "add_sticker", "text": text, "at_ms": 500, "until_ms": 2500});
+    call(&mut draft, "arrange", &place("a2"));
+    let is_sticker = |clip: &&Clip| matches!(clip.content, Content::Asset { asset_id, .. } if asset_id == picture);
+    let sticker = |draft: &Drafting| {
+        let clips: Vec<_> = draft.timeline.clips().map(|(_, clip)| clip).collect();
+        clips.into_iter().find(is_sticker).cloned().unwrap()
+    };
+    let placed = sticker(&draft);
+    assert_eq!((placed.start, placed.end()), (ms(500), ms(2500)));
+    let shown = draft.describe_timeline();
+    assert!(shown.contains("x1"), "{shown}");
+    let outline = json!({"ref": "x1", "effect": "outline"});
+    call(&mut draft, "set_effect", &outline);
+    assert_eq!(sticker(&draft).effects[0].kind, domain::EffectKind::Outline);
+    let enter = json!({"refs": ["x1"], "movement": "enter_right"});
+    call(&mut draft, "adjust_clips", &enter);
+    assert!(matches!(
+        sticker(&draft).transform.x,
+        domain::Animated::Keyframes(_)
+    ));
+    assert!(draft.call("arrange", &place("a7")).is_err());
 }

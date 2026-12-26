@@ -2,6 +2,7 @@ use crate::color::{CameraLog, ColorStep};
 use crate::effects::{BlendMode, Effect};
 use crate::graphics::{Graphic, Shape};
 use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
+use crate::limits;
 use crate::pace::Pace;
 use crate::steady::CameraPath;
 use crate::time::{Speed, TimeCode};
@@ -272,6 +273,14 @@ pub enum EditError {
     EmptyRange,
     #[error("the linked clips do not share their edges and speed")]
     UnevenLink,
+    #[error("a title can have at most {0} characters")]
+    LongTitle(usize),
+    #[error("a name can have at most {0} characters")]
+    LongName(usize),
+    #[error("a note can have at most {0} characters")]
+    LongNote(usize),
+    #[error("a variable speed can have at most {0} points")]
+    LongRamp(usize),
     #[error(transparent)]
     Violation(#[from] Violation),
 }
@@ -294,6 +303,7 @@ pub fn apply(
 
 impl Timeline {
     pub(crate) fn edit(&mut self, command: &EditCommand) -> Outcome {
+        limits::check(command)?;
         match command {
             EditCommand::AddTrack {
                 id,

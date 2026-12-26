@@ -1,5 +1,6 @@
 mod assembly;
 mod coloring;
+pub(crate) mod stickers;
 
 use crate::SharedServices;
 use crate::assistants::{Assistants, Job};
@@ -20,7 +21,7 @@ use crate::meters::Meters;
 use crate::monitor::Monitor;
 use crate::montage::{self, Montage};
 use crate::multicam;
-use crate::nested::Nested;
+use crate::nested::{self, Nested, Unnesting};
 use crate::posts::{self, Posts};
 use crate::project_canvas::{self, ProjectCanvas};
 use crate::rhythm::{self, Rhythm};
@@ -135,6 +136,8 @@ pub(crate) enum Message {
     ExportStarted(String, Result<JobId>),
     Delivery(delivery::Message),
     Canvas(project_canvas::Message),
+    UnnestAnswered(nested::Answer),
+    Sticker(stickers::Event),
     Exchange(exchange::Message),
     ExportChosen(Option<PathBuf>),
     ReplaceAnswered(Option<bool>),
@@ -428,6 +431,8 @@ pub(crate) struct Editor {
     rhythm: Rhythm,
     outputs: HashMap<JobId, String>,
     canvas: Option<ProjectCanvas>,
+    unnesting: Option<Unnesting>,
+    stickers: HashMap<JobId, i64>,
     exchange: Exchange,
     kit: Arc<BrandKitDto>,
     presets: Presets,
@@ -571,6 +576,8 @@ impl Editor {
             rhythm: Rhythm::default(),
             outputs: HashMap::new(),
             canvas: None,
+            unnesting: None,
+            stickers: HashMap::new(),
             exchange: Exchange::default(),
             kit: Arc::default(),
             presets: Presets::default(),
@@ -667,6 +674,7 @@ impl Editor {
     }
 
     fn change(&mut self, change: Change) -> Task<Message> {
+        self.unnesting = None;
         self.changes.push_back(change);
         self.next_change()
     }
@@ -822,7 +830,7 @@ impl Editor {
         self.menu = None;
         self.toolbox.close();
         match choice {
-            Choice::Edit(commands) => self.apply(commands),
+            Choice::Edit(commands) => self.edit_from_menu(commands),
             Choice::Copy => self.copy(Afterwards::Nothing),
             Choice::Cut => self.copy(Afterwards::Remove),
             Choice::Duplicate => self.duplicate(),
@@ -835,6 +843,7 @@ impl Editor {
             Choice::More(spot) => self.tools_changed(toolbox::Message::Opened(spot), language),
             Choice::TrackEffects(track) => self.open_track_effects(track, language),
             Choice::Captions => self.captions_changed(captions::Message::Shown(true), language),
+            Choice::Sticker(at) => self.sticker_changed(stickers::Event::Asked(at), language),
             Choice::ImportSubtitles => self.captions_changed(captions::Message::Import, language),
             Choice::Export => self.export(Message::ShowExport(true)),
             Choice::ExportMore => {
@@ -873,6 +882,22 @@ impl Editor {
         }
     }
 
+    fn edit_from_menu(&mut self, commands: Vec<TimelineCommandDto>) -> Task<Message> {
+        let timeline = self.timeline.as_deref();
+        self.unnesting = timeline.and_then(|timeline| Unnesting::of(timeline, &commands));
+        if self.unnesting.is_some() {
+            return Task::none();
+        }
+        self.apply(commands)
+    }
+
+    fn unnest_answered(&mut self, answer: &nested::Answer) -> Task<Message> {
+        match (self.unnesting.take(), answer) {
+            (Some(asked), nested::Answer::Unnest) => self.apply(vec![asked.command()]),
+            _ => Task::none(),
+        }
+    }
+
     fn open_track_effects(&mut self, track: Uuid, language: Language) -> Task<Message> {
         let clips = self.clips().filter(|(own, _)| own.id == track);
         let nearest = clips.min_by_key(|(_, clip)| (clip.start_ticks - self.playhead).abs());
@@ -905,6 +930,7 @@ impl Editor {
     }
 
     fn change_level(&mut self, playhead: i64) -> Task<Message> {
+        self.unnesting = None;
         self.selection.clear();
         self.timeline = self.nested.shown();
         self.look_at(playhead);
@@ -1389,6 +1415,8 @@ impl Editor {
             Message::Tools(message) => return self.tools_changed(message, language),
             Message::Rhythm(message) => return self.rhythm_changed(message, language),
             Message::Canvas(message) => return self.canvas_changed(message),
+            Message::Sticker(event) => return self.sticker_changed(event, language),
+            Message::UnnestAnswered(answer) => return self.unnest_answered(&answer),
             Message::Exchange(message) => return self.exchanged(message, language),
             Message::Posts(message) => return self.posts_changed(message, language),
             Message::Presets(message) => return self.preset_changed(message, language),
@@ -2116,7 +2144,8 @@ impl Editor {
             let done = self.job_finished(status, language);
             return Task::batch([done, suggested.map(Message::Tools)]);
         }
-        self.job_finished(status, language)
+        let placed = self.sticker_imported(&status);
+        Task::batch([self.job_finished(status, language), placed])
     }
 
     fn job_finished(&mut self, status: JobStatusDto, language: Language) -> Task<Message> {
@@ -2422,6 +2451,7 @@ impl Editor {
             Shortcut::Dismiss if self.exporting.is_some() => self.exporting = None,
             Shortcut::Dismiss if self.rhythm.close() => {}
             Shortcut::Dismiss if self.canvas.take().is_some() => {}
+            Shortcut::Dismiss if self.unnesting.take().is_some() => {}
             Shortcut::Dismiss if self.outbound.is_some() => self.outbound = None,
             Shortcut::Dismiss => {
                 self.selection.clear();
@@ -2590,6 +2620,8 @@ impl Editor {
         page = page.push(proposal.map(|bar| bar.map(Message::Rhythm)));
         let canvas = self.canvas.as_ref().map(|canvas| canvas.view(language));
         page = page.push(canvas.map(|bar| bar.map(Message::Canvas)));
+        let unnesting = self.unnesting.as_ref().map(|asked| asked.view(language));
+        page = page.push(unnesting.map(|bar| bar.map(Message::UnnestAnswered)));
         let exchange = self.exchange.view(language);
         page = page.push(exchange.map(|bar| bar.map(Message::Exchange)));
         if let Some(notice) = &self.notice {
@@ -2803,6 +2835,12 @@ impl Editor {
                                 Message::Place(asset.id, PlaceMode::Overwrite)
                             ),
                         ]
+                        .push(self.offers_sticker(asset).then(|| {
+                            small(
+                                language.pick("Pegatina", "Sticker"),
+                                Message::Sticker(stickers::Event::Placed(asset.id)),
+                            )
+                        }))
                         .push(asset.has_audio.then(|| {
                             multicam::choose(&self.recordings, &self.assets, asset, language)
                         }))

@@ -201,6 +201,54 @@ fn crop_corners_border_and_shadow_are_drawn_where_the_picture_ends() {
 }
 
 #[test]
+fn an_outline_and_a_shadow_follow_the_shape_of_a_transparent_picture() {
+    let mut compositor = compositor();
+    let picture = Picture::flat(100);
+    let from_middle = |x: usize, y: usize| {
+        let away = |place: usize| place.abs_diff(SIDE / 2).pow(2);
+        away(x) + away(y)
+    };
+    let round = |index| u8::from(from_middle(index % SIDE, index / SIDE) < 30 * 30) * 255;
+    let alpha: Vec<u8> = (0..SIDE * SIDE).map(round).collect();
+    let mut shown = |kind, values: &[(EffectParameter, f32)]| {
+        let effects = active(kind, values, 0);
+        let mut front = Drawing {
+            effects: &effects,
+            ..picture.drawing()
+        };
+        if let Pixels::Video(planes) = &mut front.pixels {
+            planes.alpha = Some((&alpha, SIDE));
+        }
+        let back = Picture::flat(60);
+        let back = Drawing {
+            fit: Fit::Cover,
+            ..back.drawing()
+        };
+        compositor.render(&[back, front]).unwrap()
+    };
+    let outline = shown(EffectKind::Outline, &[(EffectParameter::Size, 80.0)]);
+    let diagonal = |away: usize| (64 + away * 707 / 1000, MIDDLE - away * 707 / 1000);
+    for (x, y) in [(64 + 35, MIDDLE), (64, MIDDLE - 35), diagonal(35)] {
+        assert!(close(luma(&outline, x, y), 235), "{}", luma(&outline, x, y));
+    }
+    for (x, y) in [(64 + 46, MIDDLE), (64, MIDDLE - 46), diagonal(46)] {
+        assert!(close(luma(&outline, x, y), 60), "{}", luma(&outline, x, y));
+    }
+    assert!(close(luma(&outline, 64, MIDDLE), 100) && close(luma(&outline, 4, 68), 60));
+    let shadow = shown(
+        EffectKind::DropShadow,
+        &[
+            (EffectParameter::Angle, 0.0),
+            (EffectParameter::Softness, 0.0),
+            (EffectParameter::Opacity, 100.0),
+            (EffectParameter::Distance, 40.0),
+        ],
+    );
+    assert!(close(luma(&shadow, 64 + 36, MIDDLE), 16));
+    assert!(close(luma(&shadow, 64 + 36, MIDDLE - 28), 60));
+}
+
+#[test]
 fn a_filled_background_covers_the_gaps_with_the_picture() {
     let mut compositor = compositor();
     let picture = Picture::flat(180);
@@ -526,4 +574,40 @@ fn effects_work_on_the_limited_device_of_the_interface() {
     };
     let frame = compositor.render(&[drawing]).unwrap();
     assert!(close(luma(&frame, 1, MIDDLE), 235) && close(luma(&frame, 64, MIDDLE), 150));
+}
+
+#[test]
+fn every_effect_is_accepted_by_the_limited_device_of_the_interface() {
+    let mut compositor = Compositor::new(interface_gpu(), CANVAS);
+    let picture = Picture::flat(150);
+    for kind in [
+        EffectKind::BackgroundFill,
+        EffectKind::GaussianBlur,
+        EffectKind::DirectionalBlur,
+        EffectKind::ZoomBlur,
+        EffectKind::Sharpen,
+        EffectKind::Glow,
+        EffectKind::Vignette,
+        EffectKind::Grain,
+        EffectKind::ChromaticAberration,
+        EffectKind::Glitch,
+        EffectKind::Mirror,
+        EffectKind::Tile,
+        EffectKind::Crop,
+        EffectKind::RoundedCorners,
+        EffectKind::Border,
+        EffectKind::DropShadow,
+        EffectKind::Shake,
+        EffectKind::LightLeak,
+        EffectKind::Flash,
+        EffectKind::Duotone,
+        EffectKind::Outline,
+    ] {
+        let effects = active(kind, &[], 0);
+        let drawing = Drawing {
+            effects: &effects,
+            ..picture.drawing()
+        };
+        assert!(compositor.render(&[drawing]).is_ok(), "{kind:?}");
+    }
 }

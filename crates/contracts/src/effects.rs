@@ -38,10 +38,11 @@ pub enum EffectKindDto {
     LightLeak,
     Flash,
     Duotone,
+    Outline,
 }
 
 impl EffectKindDto {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::BackgroundFill,
         Self::GaussianBlur,
         Self::DirectionalBlur,
@@ -62,6 +63,7 @@ impl EffectKindDto {
         Self::LightLeak,
         Self::Flash,
         Self::Duotone,
+        Self::Outline,
     ];
 
     pub const fn option_id(self) -> &'static str {
@@ -86,6 +88,7 @@ impl EffectKindDto {
             Self::LightLeak => "effect.light-leak",
             Self::Flash => "effect.flash",
             Self::Duotone => "effect.duotone",
+            Self::Outline => "effect.outline",
         }
     }
 

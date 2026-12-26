@@ -1,9 +1,9 @@
 use crate::editor::Message;
-use crate::focus::button;
+use crate::focus::{self, button};
 use crate::style;
 use crate::texts::Language;
-use contracts::{ClipDto, ClipKind, TimelineDto};
-use iced::widget::{row, text};
+use contracts::{AttributeGroup, ClipDto, ClipKind, TimelineCommandDto, TimelineDto};
+use iced::widget::{container, row, text};
 use iced::{Center, Element, Fill};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -17,6 +17,60 @@ struct Level {
 pub(crate) struct Nested {
     whole: Option<Arc<TimelineDto>>,
     levels: Vec<Level>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Answer {
+    Unnest,
+    Keep,
+}
+
+pub(crate) struct Unnesting {
+    clip: Uuid,
+    lost: Vec<AttributeGroup>,
+}
+
+impl Unnesting {
+    pub(crate) fn of(timeline: &TimelineDto, commands: &[TimelineCommandDto]) -> Option<Self> {
+        let [TimelineCommandDto::Unnest { clip }] = commands else {
+            return None;
+        };
+        let lost = timeline.lost_by_unnesting(*clip);
+        (!lost.is_empty()).then_some(Self { clip: *clip, lost })
+    }
+
+    pub(crate) const fn command(&self) -> TimelineCommandDto {
+        TimelineCommandDto::Unnest { clip: self.clip }
+    }
+
+    pub(crate) fn view<'a>(&self, language: Language) -> Element<'a, Answer> {
+        let names = self.lost.iter().map(|group| group.name(language.into()));
+        let names = names.collect::<Vec<_>>().join(", ");
+        let question = language.pick(
+            "Al desanidar, este clip pierde sus ajustes propios",
+            "Unnesting drops the settings of this clip",
+        );
+        let answers = [
+            (
+                language.pick("Desanidar igualmente", "Unnest anyway"),
+                Answer::Unnest,
+            ),
+            (language.pick("Cancelar", "Cancel"), Answer::Keep),
+        ];
+        let answers = answers.map(|(label, answer)| {
+            let answer = button(text(label).size(12)).on_press(answer);
+            answer.padding([4, 10]).style(style::quiet).into()
+        });
+        let line = row![
+            text(format!("{question}: {names}.")).size(12).width(Fill),
+            iced::widget::Row::with_children(answers).spacing(8),
+        ];
+        container(line.spacing(8).align_y(Center))
+            .id(focus::DIALOG)
+            .padding([6, 10])
+            .style(style::notice)
+            .into()
+    }
 }
 
 pub(crate) const fn sequence_of(clip: &ClipDto) -> Option<Uuid> {
@@ -106,8 +160,8 @@ pub(crate) mod tests {
     use crate::timeline::Spot;
     use crate::toolbox::Visible;
     use contracts::{
-        ColorDto, LookDto, NestedDto, TICKS_PER_SECOND, TextStyleDto, TimelineCommandDto, TrackDto,
-        TrackType, VolumeDto,
+        ColorDto, LookDto, NestedDto, TICKS_PER_SECOND, TextStyleDto, TrackDto, TrackType,
+        VolumeDto,
     };
     use iced_test::simulator;
     use std::collections::HashSet;

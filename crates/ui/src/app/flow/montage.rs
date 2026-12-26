@@ -137,3 +137,49 @@ fn a_project_is_duplicated_from_the_list() {
     assert!(person.look().shows("Demo (copia)"));
     assert!(person.app.editor.is_none());
 }
+
+#[test]
+fn unnesting_a_changed_clip_says_what_is_lost_before_doing_it() {
+    let mut person = editing();
+    let mut timeline = crate::nested::tests::nested_timeline();
+    let holder = &mut timeline.tracks[0].clips[0];
+    holder.speed_percent = 200.0;
+    holder.color.exposure = 0.5;
+    let clip = holder.id;
+    person.services.show(timeline.clone());
+    let loaded = editor::Message::Loaded(Ok(Arc::new(timeline)));
+    person.tell(Message::Editor(loaded));
+    let unnest = || {
+        let commands = vec![contracts::TimelineCommandDto::Unnest { clip }];
+        let choice = crate::menu::Choice::Edit(commands);
+        Message::Editor(editor::Message::Chosen(choice))
+    };
+    let question = "Al desanidar, este clip pierde sus ajustes propios: Color, Velocidad.";
+    person.tell(unnest());
+    assert!(person.look().shows(question));
+    person.press(ESCAPE);
+    assert!(!person.look().shows(question));
+    assert_eq!(person.editor().clip_count(), 1);
+    person.tell(unnest());
+    person.tab_to("Desanidar igualmente");
+    person.press(ENTER);
+    assert!(!person.look().shows(question));
+    assert_eq!(person.editor().clip_count(), 0);
+}
+
+#[test]
+fn a_chosen_picture_is_imported_and_placed_as_a_sticker_where_it_was_asked() {
+    use crate::editor::stickers::Event;
+    let mut person = editing();
+    let before = person.editor().clip_count();
+    let chosen = Event::Chosen(6 * contracts::TICKS_PER_SECOND, Some("cat.png".into()));
+    person.tell(Message::Editor(editor::Message::Sticker(chosen)));
+    assert_eq!(person.editor().clip_count(), before + 1);
+    assert!(!person.look().shows("No se puede hacer"));
+    person.tab_to("Pegatina");
+    person.press(ENTER);
+    assert_eq!(person.editor().clip_count(), before + 2);
+    let cancelled = Event::Chosen(0, None);
+    person.tell(Message::Editor(editor::Message::Sticker(cancelled)));
+    assert_eq!(person.editor().clip_count(), before + 2);
+}

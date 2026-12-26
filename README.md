@@ -185,6 +185,8 @@ Por línea de comandos: `brand show`, `brand import <kit>`, `brand export <kit>`
 
 **Listos para usar.** Con el clic derecho en la línea de tiempo añades un rótulo con nombre y cargo, créditos que suben, una cuenta atrás, un contador, una barra de progreso o una forma (rectángulo, elipse, línea y flecha). Son clips normales: se mueven, se cortan y se editan como los demás. Una forma queda por encima o por debajo del vídeo según su pista, y admite máscara, fotogramas clave, efectos, modos de fusión, transiciones y movimientos listos.
 
+**Pegatinas.** Con el clic derecho en la línea de tiempo, **Añadir pegatina aquí…** pide una imagen (mejor PNG o WebP sin fondo) y la pone encima del vídeo, pequeña y arriba a la derecha, durante 5 segundos. Las imágenes ya importadas tienen el botón **Pegatina** en Medios, que la pone en el cursor. Después se mueve y se cambia como un clip: los movimientos preparados la hacen entrar o salir, **Contorno** dibuja una línea que sigue su forma y **Sombra** la separa del fondo. Con más de 200 megapíxeles, una imagen se rechaza sin abrirla. Por comandos: `title sticker <proyecto> <imagen> --at <ms> --length <ms>`. La IA puede usar las imágenes del proyecto, no buscarlas en tu equipo.
+
 **Subtítulos.** La pestaña **Subtítulos**, junto a Medios, los enseña en una lista para corregir textos y tiempos, dividir, unir y saltar a cada uno.
 - **Importar** trae un archivo SRT o VTT (hasta 5 MB y 5000 subtítulos) y sustituye los que haya. Avisa de los que no se pueden usar.
 - **Limitar las letras por línea** reparte en varios los subtítulos demasiado largos.
@@ -231,7 +233,7 @@ La IA puede usar todo menos **Comparar** y seguir una cara con un paso: por ejem
 ## Efectos, transiciones y movimiento
 Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido, el panel de la derecha tiene:
 
-- **Efectos:** **Añadir un efecto** ofrece fondo desenfocado (el vídeo horizontal entero en un formato vertical), desenfoques, enfocar, resplandor, viñeta, grano, aberración cromática, fallo digital, espejo, mosaico, recortar, esquinas redondeadas, borde, sombra, temblor, fuga de luz, destello y dos tintas. Se aplican de arriba abajo: ▲ y ▼ cambian el orden, el nombre los apaga sin borrarlos y ✕ los quita. En una capa de ajuste actúan sobre todo lo que hay debajo. Máximo, 12 por clip.
+- **Efectos:** **Añadir un efecto** ofrece fondo desenfocado (el vídeo horizontal entero en un formato vertical), desenfoques, enfocar, resplandor, viñeta, grano, aberración cromática, fallo digital, espejo, mosaico, recortar, esquinas redondeadas, borde, sombra, temblor, fuga de luz, destello, dos tintas y contorno. Se aplican de arriba abajo: ▲ y ▼ cambian el orden, el nombre los apaga sin borrarlos y ✕ los quita. En una capa de ajuste actúan sobre todo lo que hay debajo. Máximo, 12 por clip.
 - **Fotogramas clave:** el rombo ◇ de cada valor lo anima, igual que en la imagen y la máscara. Los colores no se animan.
 - **Curvas:** **Lineal**, **Suave**, **Acelera**, **Frena**, **Fija** y **A medida**, con dos puntos que se arrastran o se mueven con las flechas.
 - **Efectos guardados:** guarda con un nombre los efectos de un clip para ponerlos en otros, también de otros proyectos. Sustituyen a los que tenga.
@@ -297,7 +299,7 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Niveles:** un anidado puede contener otros, hasta cuatro niveles, y nunca a sí mismo. En total, 10.000 clips dentro de anidados, y se dibujan a la vez como mucho 32 anidados con cambios propios.
 - **Duración:** no se puede estirar más allá de lo que contiene. Si dentro quitas material, ese trozo queda en negro y en silencio; si lo añades al final, alarga el clip de fuera para verlo.
 - **Sonido añadido después:** si al anidar no había sonido, el que añadas dentro no se oye fuera. Desanida y vuelve a anidar.
-- **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y la posición sí se respetan.
+- **Desanidar pierde los cambios del conjunto:** color, máscara, tamaño, volumen, transición y velocidad del clip anidado no se reparten entre los clips. El recorte y el momento en que empieza sí se respetan. Antes de hacerlo, el editor dice qué ajustes se pierden y pide confirmación.
 - **Transiciones con el exterior:** una transición entre un clip de dentro y uno de fuera solo se conserva si el anidado se queda en la misma pista.
 - **Capas de ajuste y subtítulos de dentro:** al cambiar el color, la máscara, el tamaño o la opacidad del conjunto, dejan de actuar sobre las pistas de fuera: la capa de ajuste solo afecta a lo de dentro y los subtítulos quedan a la altura del clip.
 - **Música que baja con la voz:** con otra velocidad, o si es el propio conjunto el que baja, la música de dentro solo atiende a las voces de dentro.
@@ -305,7 +307,7 @@ Mientras el clip anidado no tenga cambios propios, se ve y suena igual que sus c
 - **Otras pistas:** si había un clip sin elegir entre las pistas elegidas, puede quedar por encima o por debajo del conjunto.
 - **Seguir la cara** y **Crear subtítulos** trabajan con los clips abiertos: para usarlos dentro, abre el clip anidado. La máscara de una capa de ajuste puesta encima de un anidado no se adapta al cambio de formato.
 
-El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
+El cambio de formato reencuadra también lo de dentro. La IA puede anidar, abrir y desanidar cuando se lo pides; con un clip anidado abierto, **Pedir un cambio** actúa dentro, y **Generar borrador** rehace siempre el montaje entero. Por línea de comandos: `nest <proyecto> <clip> <clip>…`, `unnest <proyecto> <clip>` (con `--drop-changes` si el clip tiene ajustes propios) y `--inside <anidado>` para cambiar lo de dentro; `show` enseña los identificadores.
 
 ## Edición profesional
 Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de los clips anidados. La IA dispone de todos los que cambian el montaje. Las opciones están en el clic derecho, en el inspector y en la barra si se dejan a la vista, y siempre en **Más opciones…** y en los atajos.
@@ -338,7 +340,7 @@ Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de lo
 
 **Versiones y copias**
 - **Versiones** guarda el montaje con un nombre. Al abrir una se puede deshacer, así que no pierdes lo que tenías.
-- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje y los medios, pero no las versiones ni el historial de deshacer.
+- **Duplicar**, en la lista de proyectos, copia un proyecto entero. Lleva el montaje, los medios, las opciones elegidas, las imágenes fijas y las versiones, pero no el historial de deshacer.
 
 Un clip anidado con velocidad variable o al revés no se puede desanidar hasta que vuelva a su velocidad normal.
 

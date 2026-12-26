@@ -194,6 +194,7 @@ pub(super) enum Action {
     Ungroup,
     Label,
     SetCanvas,
+    AddSticker,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -245,7 +246,7 @@ pub(super) fn tools() -> [ToolSpec; 4] {
         ),
         spec::<Arrange>(
             "arrange",
-            "Does one editing action on clips or at a time. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976. freeze holds the picture from at_ms to until_ms; lift and extract empty that range and extract closes it. label names and colors clips.",
+            "Does one editing action. An adjustment layer, whose colors change everything below, and a shape go from at_ms to until_ms. move_to works on the other clips (x1, x2) and until_ms sets their new end. The text of a lower third is name and role in two lines; of a counter, 5 1; of set_canvas, 1920x804@23.976. freeze holds the picture from at_ms to until_ms; lift and extract empty that range and extract closes it. label names and colors clips. add_sticker shows the still asset in text (a2) from at_ms to until_ms.",
         ),
         spec::<SetTrack>("set_track", "Changes or removes a whole track."),
     ]
@@ -702,6 +703,11 @@ impl Drafting {
                 at_ticks: at()?.ticks(),
                 duration_ticks: (self.until(request)? - at()?).ticks(),
             },
+            Action::AddSticker => TimelineCommandDto::PlaceSticker {
+                asset: self.picture(request.text.as_deref().unwrap_or_default())?,
+                at_ticks: at()?.ticks(),
+                duration_ticks: (self.until(request)? - at()?).ticks(),
+            },
             Action::AddRectangle | Action::AddEllipse | Action::AddLine | Action::AddArrow => {
                 let shape = ShapeDto::new(match request.action {
                     Action::AddEllipse => ShapeKindDto::Ellipse,
@@ -741,6 +747,11 @@ impl Drafting {
             _ => return self.arrange_clips(request, &clips),
         };
         self.request(command)
+    }
+
+    fn picture(&self, name: &str) -> Result<Uuid, String> {
+        let (asset, _) = self.source(name.trim())?;
+        Ok(*asset.as_uuid())
     }
 
     fn until(&self, request: &Arrange) -> Result<TimeCode, String> {

@@ -12,11 +12,6 @@ impl Shared {
         let saved = self.ports.settings.effect_presets();
         saved.map_err(storage("settings"))
     }
-
-    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<()> {
-        let saved = self.ports.settings.save_effect_presets(presets);
-        saved.map_err(storage("settings"))
-    }
 }
 
 fn is_named(name: &str) -> impl Fn(&EffectPreset) -> bool {
@@ -41,24 +36,32 @@ impl EffectPresetService for Core {
         if effects.is_empty() {
             return Err(invalid("the clip has no effects"));
         }
-        let mut presets = self.shared.effect_presets()?;
-        presets.retain(|known| !is_named(name)(known));
-        presets.push(EffectPreset {
+        let preset = EffectPreset {
             name: name.into(),
             effects,
+        };
+        let settings = &self.shared.ports.settings;
+        let saved = settings.change_effect_presets(&mut |presets| {
+            presets.retain(|known| !is_named(name)(known));
+            presets.push(preset.clone());
+            true
         });
-        self.shared.save_effect_presets(&presets)
+        saved.map(|_| ()).map_err(storage("settings"))
     }
 
     async fn forget_effect_preset(&self, name: String) -> Result<()> {
-        let mut presets = self.shared.effect_presets()?;
-        let before = presets.len();
-        presets.retain(|known| !is_named(&name)(known));
-        if presets.len() == before {
-            return Err(ServiceError::NotFound {
+        let settings = &self.shared.ports.settings;
+        let forgotten = settings.change_effect_presets(&mut |presets| {
+            let before = presets.len();
+            presets.retain(|known| !is_named(&name)(known));
+            presets.len() < before
+        });
+        if forgotten.map_err(storage("settings"))? {
+            Ok(())
+        } else {
+            Err(ServiceError::NotFound {
                 entity: "effects".into(),
-            });
+            })
         }
-        self.shared.save_effect_presets(&presets)
     }
 }

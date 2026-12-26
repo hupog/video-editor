@@ -95,6 +95,10 @@ impl<T> Services for T where
 pub enum CliError {
     #[error("{}", messages::explain(.0))]
     Service(#[from] ServiceError),
+    #[error(
+        "al desanidar se pierden estos ajustes del clip: {0}. Repite la orden con --drop-changes para seguir"
+    )]
+    LosesChanges(String),
     #[error("no se pudo escribir el resultado")]
     Output(#[from] std::io::Error),
 }
@@ -297,6 +301,8 @@ pub enum Command {
         clip: Uuid,
         #[arg(long, help = "Conjunto anidado en el que se hace el cambio")]
         inside: Option<Uuid>,
+        #[arg(long, help = "Desanida aunque se pierdan los ajustes del clip")]
+        drop_changes: bool,
     },
     #[command(about = "Edición profesional: huecos, velocidad, ajustes, marcadores y versiones")]
     Montage {
@@ -573,6 +579,27 @@ async fn preview<S: Services>(
     Ok(())
 }
 
+async fn keep_changes<S: Services>(
+    services: &S,
+    project: Uuid,
+    clip: Uuid,
+    inside: Option<Uuid>,
+) -> Result<(), CliError> {
+    let whole = services.snapshot(project).await?;
+    let opened = inside.and_then(|sequence| whole.opened(sequence));
+    let timeline = opened.as_ref().unwrap_or(&whole);
+    let lost = timeline.lost_by_unnesting(clip);
+    if lost.is_empty() {
+        return Ok(());
+    }
+    let names = lost
+        .into_iter()
+        .map(|group| group.name(LanguageDto::Spanish));
+    Err(CliError::LosesChanges(
+        names.collect::<Vec<_>>().join(", ").to_lowercase(),
+    ))
+}
+
 async fn change_clips<S: Services>(
     services: &S,
     command: Command,
@@ -610,7 +637,13 @@ async fn change_clips<S: Services>(
             project,
             clip,
             inside,
-        } => (project, inside, TimelineCommandDto::Unnest { clip }),
+            drop_changes,
+        } => {
+            if !drop_changes {
+                keep_changes(services, project, clip, inside).await?;
+            }
+            (project, inside, TimelineCommandDto::Unnest { clip })
+        }
         other => unreachable!("{other:?} does not change clips"),
     };
     edit(services, project, inside, vec![command], out).await
@@ -962,3 +995,6 @@ fn show_tracks(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

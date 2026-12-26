@@ -27,6 +27,7 @@ mod recorded;
 mod rhythm;
 mod script;
 mod steadying;
+mod stickers;
 mod subtitles;
 mod toolbox;
 mod tracking;

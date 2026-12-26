@@ -152,19 +152,22 @@ impl Shared {
         if at < TimeCode::ZERO || at >= timeline.duration() {
             return Err(invalid("there is no picture at that time"));
         }
-        let mut stills = self.stills(id)?;
-        let is_same = is_named(name);
-        stills.retain(|still| !is_same(&still.name));
-        if stills.len() >= MOST_STILLS {
-            return Err(invalid("a project keeps up to 30 stills"));
-        }
-        stills.push(Still {
+        let still = Still {
             name: name.into(),
             at: timeline.canvas().frame_rate.snap(at),
             timeline: Timeline::clone(&timeline),
+        };
+        let is_same = is_named(name);
+        let saved = self.ports.settings.change_stills(id, &mut |stills| {
+            stills.retain(|known| !is_same(&known.name));
+            stills.push(still.clone());
+            stills.len() <= MOST_STILLS
         });
-        let saved = self.ports.settings.save_stills(id, &stills);
-        saved.map_err(storage("settings"))
+        if saved.map_err(storage("settings"))? {
+            Ok(())
+        } else {
+            Err(invalid("a project keeps up to 30 stills"))
+        }
     }
 
     fn comparison(&self, id: ProjectId, compared: CompareDto) -> Result<Comparison> {
@@ -253,24 +256,29 @@ impl ColorService for Core {
             .opened(ProjectId::from_uuid(project), clip_id(clip))?;
         let look = ColorLook::of(name, colors::pictured(&opened.timeline, clip)?)
             .ok_or_else(|| invalid("the clip has no color changes"))?;
-        let mut looks = self.shared.color_looks()?;
         let is_same = is_named(name);
-        looks.retain(|known| !is_same(&known.name));
-        looks.push(look);
-        let saved = self.shared.ports.settings.save_color_looks(&looks);
-        saved.map_err(storage("settings"))
+        let settings = &self.shared.ports.settings;
+        let saved = settings.change_color_looks(&mut |looks| {
+            looks.retain(|known| !is_same(&known.name));
+            looks.push(look.clone());
+            true
+        });
+        saved.map(|_| ()).map_err(storage("settings"))
     }
 
     async fn forget_color_look(&self, name: String) -> Result<()> {
-        let mut looks = self.shared.color_looks()?;
-        let before = looks.len();
         let is_same = is_named(&name);
-        looks.retain(|known| !is_same(&known.name));
-        if looks.len() == before {
-            return Err(missing("color look"));
+        let settings = &self.shared.ports.settings;
+        let forgotten = settings.change_color_looks(&mut |looks| {
+            let before = looks.len();
+            looks.retain(|known| !is_same(&known.name));
+            looks.len() < before
+        });
+        if forgotten.map_err(storage("settings"))? {
+            Ok(())
+        } else {
+            Err(missing("color look"))
         }
-        let saved = self.shared.ports.settings.save_color_looks(&looks);
-        saved.map_err(storage("settings"))
     }
 
     async fn tone_at(
@@ -346,15 +354,18 @@ impl ColorService for Core {
 
     async fn forget_still(&self, project: Uuid, name: String) -> Result<()> {
         let id = ProjectId::from_uuid(project);
-        let mut stills = self.shared.stills(id)?;
-        let before = stills.len();
         let is_same = is_named(&name);
-        stills.retain(|known| !is_same(&known.name));
-        if stills.len() == before {
-            return Err(missing("still"));
+        let settings = &self.shared.ports.settings;
+        let forgotten = settings.change_stills(id, &mut |stills| {
+            let before = stills.len();
+            stills.retain(|known| !is_same(&known.name));
+            stills.len() < before
+        });
+        if forgotten.map_err(storage("settings"))? {
+            Ok(())
+        } else {
+            Err(missing("still"))
         }
-        let saved = self.shared.ports.settings.save_stills(id, &stills);
-        saved.map_err(storage("settings"))
     }
 
     async fn compare_color(&self, project: Uuid, compared: Option<CompareDto>) -> Result<()> {

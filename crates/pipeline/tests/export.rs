@@ -106,17 +106,19 @@ fn square_and_horizontal_videos_are_exported_in_their_size() {
 #[test]
 fn a_transparent_image_lets_the_background_through() {
     let folder = TempDir::new().unwrap();
-    let logo = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/half-transparent.png");
-    let output = folder.path().join("logo.mp4");
-    let request = request(&logo, output.clone(), &[(0, 500)]);
-    GpuExporter::default()
-        .export(&request, &CancelFlag::default(), &|_| {})
-        .unwrap();
-    let mut reader = VideoReader::open(&output).unwrap();
-    let picture = reader.next_picture().unwrap().unwrap();
-    let row = &picture.plane(0)[picture.stride(0) * 960..];
-    assert!(row[200].abs_diff(235) <= 3, "white is {}", row[200]);
-    assert!(row[900].abs_diff(16) <= 3, "transparent is {}", row[900]);
+    let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+    for name in ["half-transparent.png", "half-transparent.webp"] {
+        let output = folder.path().join(format!("{name}.mp4"));
+        let request = request(&media.join(name), output.clone(), &[(0, 500)]);
+        GpuExporter::default()
+            .export(&request, &CancelFlag::default(), &|_| {})
+            .unwrap();
+        let mut reader = VideoReader::open(&output).unwrap();
+        let picture = reader.next_picture().unwrap().unwrap();
+        let row = &picture.plane(0)[picture.stride(0) * 960..];
+        assert!(row[200].abs_diff(235) <= 3, "white is {}", row[200]);
+        assert!(row[900].abs_diff(16) <= 3, "transparent is {}", row[900]);
+    }
 }
 
 #[test]
