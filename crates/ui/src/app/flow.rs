@@ -374,3 +374,32 @@ fn a_nested_clip_is_left_with_the_keyboard_and_escape_keeps_it_open() {
     person.press(SPACE);
     assert_eq!(person.clips(), 1);
 }
+
+#[test]
+fn pauses_are_counted_before_they_are_removed_and_escape_keeps_them() {
+    let mut person = Person::new();
+    person.tab_to("Demo");
+    person.press(ENTER);
+    let find = || Message::Editor(editor::Message::Chosen(crate::menu::Choice::FindPauses));
+    person.tell(find());
+    let both = "Muletillas: 1 (eh ×1) · silencios largos: 1 · se quitan 1,5 s";
+    assert!(person.look().shows(both));
+    person.press(ESCAPE);
+    assert!(!person.look().shows(both));
+    assert_eq!(person.services.studio.cleaned.lock().unwrap().len(), 0);
+
+    person.tell(find());
+    person.tab_to("Silencios largos");
+    person.press(ENTER);
+    let fillers = "Muletillas: 1 (eh ×1) · silencios largos: 0 · se quitan 0,5 s";
+    assert!(person.look().shows(fillers));
+    person.tab_to("Quitar y cerrar huecos");
+    person.press(ENTER);
+    assert!(!person.look().shows(fillers));
+    let cleaned = person.services.studio.cleaned.lock().unwrap().clone();
+    let pauses = contracts::PausesDto {
+        fillers: true,
+        silences: false,
+    };
+    assert_eq!(cleaned, [(0, pauses)]);
+}

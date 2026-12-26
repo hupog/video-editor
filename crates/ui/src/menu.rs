@@ -29,6 +29,8 @@ pub(crate) enum Choice {
     SelectFrom(i64),
     Toggle(Uuid, Switch),
     Open(Uuid),
+    CutOnBeat,
+    FindPauses,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -273,6 +275,7 @@ impl Context<'_> {
         if track.kind == TrackType::Video {
             entries.push(self.transition(clip));
         }
+        entries.extend(self.rhythm(track, clip));
         entries
     }
 
@@ -342,6 +345,31 @@ impl Context<'_> {
             ]);
         }
         entries
+    }
+
+    fn rhythm(&self, track: &TrackDto, clip: &ClipDto) -> Vec<Entry> {
+        let is_asset = matches!(clip.kind, ClipKind::Asset { .. });
+        let is_nested = matches!(clip.kind, ClipKind::Nested { .. });
+        let can_cut = track.kind == TrackType::Video && (is_asset || is_nested);
+        let offered = [
+            (can_cut, "edit.cut-on-beat", Choice::CutOnBeat),
+            (is_asset, "edit.remove-pauses", Choice::FindPauses),
+        ];
+        let shown = offered.into_iter().filter(|(offers, ..)| *offers);
+        let entries: Vec<_> = shown
+            .filter_map(|(_, id, choice)| {
+                let name = contracts::option(id)?.name;
+                Some(item(
+                    self.language.pick(name.spanish, name.english),
+                    "",
+                    choice,
+                ))
+            })
+            .collect();
+        if entries.is_empty() {
+            return entries;
+        }
+        std::iter::once(Entry::Separator).chain(entries).collect()
     }
 
     fn speeds(&self, clip: &ClipDto) -> Vec<Entry> {

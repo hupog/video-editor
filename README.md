@@ -95,13 +95,32 @@ Espacio reproduce salvo si el marco está en un botón o escribes en un campo de
 Desde la aplicación o con `export`: `--format 9x16`, `1x1` o `16x9` (se puede repetir) genera un archivo por formato. El sonido sale a −14 LUFS; `--keep-loudness` lo deja como está. Si se piden varios y ya existe un archivo con ese nombre, el nuevo lleva un número detrás: no se borra nada.
 
 ## Vídeos de ejemplo
-Cada vídeo que exportas guarda un resumen de su estilo: duración, planos y su ritmo, subtítulos, títulos, transiciones y palabras por minuto. Los borradores nuevos reciben como guía los tres más parecidos, según la petición y tu perfil. Exportar otra vez el mismo proyecto actualiza su resumen.
+Cada vídeo que exportas guarda un resumen de su estilo: duración, planos y su ritmo, subtítulos, títulos, transiciones, palabras por minuto y tempo de la música. Los borradores nuevos reciben como guía los tres más parecidos, según la petición y tu perfil. Exportar otra vez el mismo proyecto actualiza su resumen.
 
-- **Añadir un vídeo que te guste:** pestaña **Ejemplos** de la pantalla inicial o panel de la IA. Se mide en tu equipo y no se copia. Solo se rellena lo que se puede comprobar: planos, duración y lo que se dice (si hay modelo de voz). Los subtítulos, títulos y transiciones ya grabados en la imagen no se reconocen, y el tempo de la música no se mide.
+- **Añadir un vídeo que te guste:** pestaña **Ejemplos** de la pantalla inicial o panel de la IA. Se mide en tu equipo y no se copia. Solo se rellena lo que se puede comprobar: planos, duración y lo que se dice (si hay modelo de voz). Los subtítulos, títulos y transiciones ya grabados en la imagen no se reconocen. El tempo solo se da si la música se oye con claridad.
 - **Hazlo como este:** en el panel de la IA, **Elegir un ejemplo…**. Si es un proyecto exportado, el borrador toma además su tipo de subtítulos y su transición habitual, por delante de las preferencias aprendidas. Con **Ninguno**, la IA no recibe ejemplos.
 - **Ver y borrar:** todos salen en la pestaña **Ejemplos**. Un proyecto borrado de la lista vuelve si lo exportas otra vez.
 
 Por línea de comandos: `examples list`, `examples add <vídeo>`, `examples remove <ejemplo>`, y `draft` con `--like <ejemplo>` o `--no-examples`.
+
+## Ritmo, muletillas y silencios
+**Ritmo de la música.** Al importar un archivo con sonido se miden sus golpes y su tempo en tu equipo. Los medios analizados antes se miden solos la primera vez que se usan.
+
+- Una canción puesta en una pista de audio, sin vincular a un vídeo, enseña sus golpes como rayas amarillas. El **Imán (S)** se pega también a ellos.
+- **Ajustar cortes al ritmo** (clic derecho sobre los clips elegidos) mueve cada corte que tenga un golpe a menos de 0,3 segundos hasta ese golpe. Solo mueve cortes entre clips que se tocan: no deja huecos ni cambia la duración, y no toca un corte si falta material o si quitaría o añadiría una palabra. Se deshace en un paso.
+- La IA conoce el tempo de tus canciones: pone una bajo el vídeo, la baja con la voz, la acaba con él y ajusta los cortes al ritmo si se lo pides.
+
+Límites: solo se miden los primeros 30 minutos; una canción sin percusión clara, o que cambia mucho de tempo, puede quedar sin golpes; y en canciones muy lentas o rápidas puede contar el doble o la mitad.
+
+**Muletillas y silencios.** **Quitar muletillas y silencios** (clic derecho) busca en los clips elegidos y enseña cuántas hay antes de tocar nada. Puedes dejar solo unas u otros. Al aceptar, quita también su sonido y sus subtítulos y cierra los huecos, en un solo paso de deshacer.
+
+- Muletillas en español: eh, em, ehm, um, uh y mmm. En inglés: uh, um, uhm, erm, ehm y mmm. En otros idiomas solo se buscan silencios.
+- «Este…», «esto…», «bueno…» y «pues…» (y «well», «so» y «like») solo se quitan si quedan en el aire entre dos pausas. «¿Eh?» y «¡eh!» se respetan.
+- Un silencio es largo a partir de un segundo; se deja una pausa de 0,3 segundos.
+
+**Qué esperar:** el modelo de voz muchas veces no escribe las muletillas, y lo que no escribe no se puede encontrar. Los silencios sí se miden en el sonido y no dependen de él. Escucha el resultado antes de publicar: el final de una palabra pegada a una muletilla puede quedar recortado. Si otro clip de encima no deja cerrar el hueco, ese trozo no se quita ni se cuenta.
+
+Por línea de comandos: `rhythm beats <proyecto>`, `rhythm cut <proyecto> [clips]` y `rhythm pauses <proyecto> [clips] [--only-fillers | --only-silences] [--apply]`. Sin clips, trabajan con todo el montaje.
 
 ## Voz en off
 El editor no genera voces: la IA escribe el guion y un prompt para tu IA de voz, y tú adjuntas el audio, grabado por ti o hecho fuera. Está en la sección **Voz en off** del panel de la IA o en las órdenes `script <proyecto> "<petición>" --min 20 --max 40` y `voice <proyecto> <audio> --at <ms>`. Detalles en [docs/voces.md](docs/voces.md).

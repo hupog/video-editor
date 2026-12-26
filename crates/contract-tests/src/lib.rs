@@ -4,6 +4,7 @@
 )]
 
 mod fake;
+mod rhythm;
 mod studio;
 
 pub use fake::FakeServices;
