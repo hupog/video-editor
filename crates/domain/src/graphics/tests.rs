@@ -7,11 +7,11 @@ fn ms(value: i64) -> TimeCode {
     TimeCode::from_millis(value)
 }
 
-fn motion(kind: MotionKind, millis: i64) -> Option<Motion> {
-    Some(Motion {
+fn motion(kind: MotionKind, millis: i64) -> Motion {
+    Motion {
         kind,
         duration: ms(millis),
-    })
+    }
 }
 
 fn placed(content: Content, graphic: Graphic) -> (Timeline, ClipId) {
@@ -59,8 +59,8 @@ fn bar() -> Shape {
 #[test]
 fn a_text_enters_stays_and_leaves() {
     let graphic = Graphic {
-        entrance: motion(MotionKind::SlideLeft, 500),
-        exit: motion(MotionKind::Fade, 1000),
+        entrance: Some(motion(MotionKind::SlideLeft, 500)),
+        exit: Some(motion(MotionKind::Fade, 1000)),
         ..Graphic::default()
     };
     let at = |millis| graphic.pose(ms(millis), ms(4000));
@@ -74,8 +74,8 @@ fn a_text_enters_stays_and_leaves() {
 #[test]
 fn a_short_clip_still_shows_the_whole_entrance_and_exit() {
     let graphic = Graphic {
-        entrance: motion(MotionKind::Typewriter, 5000),
-        exit: motion(MotionKind::SlideDown, 5000),
+        entrance: Some(motion(MotionKind::Typewriter, 5000)),
+        exit: Some(motion(MotionKind::SlideDown, 5000)),
         ..Graphic::default()
     };
     let at = |millis| graphic.pose(ms(millis), ms(1000));
@@ -87,7 +87,7 @@ fn a_short_clip_still_shows_the_whole_entrance_and_exit() {
 #[test]
 fn a_pop_goes_past_its_size_and_comes_back() {
     let graphic = Graphic {
-        entrance: motion(MotionKind::Pop, 1000),
+        entrance: Some(motion(MotionKind::Pop, 1000)),
         ..Graphic::default()
     };
     let scale = |millis| graphic.pose(ms(millis), ms(4000)).scale;
@@ -116,8 +116,8 @@ fn a_count_shows_every_number_the_same_time() {
 #[test]
 fn a_split_continues_the_run_and_keeps_one_entrance_and_one_exit() {
     let graphic = Graphic {
-        entrance: motion(MotionKind::Pop, 300),
-        exit: motion(MotionKind::Fade, 300),
+        entrance: Some(motion(MotionKind::Pop, 300)),
+        exit: Some(motion(MotionKind::Fade, 300)),
         ..Graphic::default()
     };
     let (timeline, clip) = placed(Content::Shape { shape: bar() }, graphic);
@@ -151,7 +151,7 @@ fn wrong_values_and_wrong_clips_are_refused() {
     let (timeline, clip) = placed(title(), Graphic::default());
     let change = |command| apply(&timeline, &[command], &AssetCatalog::new());
     let graphic = Graphic {
-        entrance: motion(MotionKind::Fade, 0),
+        entrance: Some(motion(MotionKind::Fade, 0)),
         ..Graphic::default()
     };
     assert!(change(EditCommand::SetGraphic { clip, graphic }).is_err());

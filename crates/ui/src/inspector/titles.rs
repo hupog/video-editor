@@ -61,6 +61,10 @@ const fn count(value: f32) -> i32 {
     value.round() as i32
 }
 
+#[expect(
+    clippy::float_cmp,
+    reason = "an untouched value is exactly the starting one"
+)]
 pub(super) fn is_in_use(style: &TextStyleDto, option: &str) -> Option<bool> {
     let usual = TextStyleDto::default();
     Some(match option {

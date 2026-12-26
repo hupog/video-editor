@@ -19,6 +19,17 @@ const MINUTE: i32 = 60;
 const LONGEST_COUNTDOWN: i32 = 3600;
 const WHOLE_WIDTH: f32 = 0.98;
 
+pub(crate) const fn owns(request: &TimelineCommandDto) -> bool {
+    matches!(
+        request,
+        TimelineCommandDto::SetGraphic { .. }
+            | TimelineCommandDto::SetMotion { .. }
+            | TimelineCommandDto::SetShape { .. }
+            | TimelineCommandDto::PlaceShape { .. }
+            | TimelineCommandDto::PlaceGraphic { .. }
+    )
+}
+
 pub(crate) fn commands(
     request: TimelineCommandDto,
     timeline: &Timeline,
@@ -88,7 +99,9 @@ fn placed(
     let mut commands = place_above(timeline, content, range);
     for command in &mut commands {
         if let EditCommand::AddClips { clips, .. } = command {
-            clips.iter_mut().for_each(|(_, clip)| change(clip));
+            for (_, clip) in clips {
+                change(clip);
+            }
         }
     }
     commands

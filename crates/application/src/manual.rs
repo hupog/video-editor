@@ -60,10 +60,23 @@ pub(crate) fn commands(
     assets: &[Asset],
     transcripts: &Transcripts,
 ) -> Result<Vec<EditCommand>> {
-    let single = match request {
+    match request {
         TimelineCommandDto::InNested { sequence, commands } => {
-            return inside(sequence, commands, timeline, assets, transcripts);
+            inside(sequence, commands, timeline, assets, transcripts)
         }
+        own if graphics::owns(&own) => graphics::commands(own, timeline),
+        own if captioning::owns(&own) => captioning::commands(own, timeline),
+        other => own_commands(other, timeline, assets, transcripts),
+    }
+}
+
+fn own_commands(
+    request: TimelineCommandDto,
+    timeline: &Timeline,
+    assets: &[Asset],
+    transcripts: &Transcripts,
+) -> Result<Vec<EditCommand>> {
+    let single = match request {
         TimelineCommandDto::PlaceAsset {
             asset,
             source_start_ticks,
@@ -153,17 +166,6 @@ pub(crate) fn commands(
             speed: speed(percent)?,
             ripple: true,
         },
-        own @ (TimelineCommandDto::SetGraphic { .. }
-        | TimelineCommandDto::SetMotion { .. }
-        | TimelineCommandDto::SetShape { .. }
-        | TimelineCommandDto::PlaceShape { .. }
-        | TimelineCommandDto::PlaceGraphic { .. }) => return graphics::commands(own, timeline),
-        own @ (TimelineCommandDto::FitCaptions { .. }
-        | TimelineCommandDto::SplitCaption { .. }
-        | TimelineCommandDto::JoinCaption { .. }
-        | TimelineCommandDto::SetCaptionTimes { .. }) => {
-            return captioning::commands(own, timeline);
-        }
         TimelineCommandDto::SwitchAngle { track, at_ticks } => {
             return multicam::switch(timeline, assets, track, time(at_ticks));
         }

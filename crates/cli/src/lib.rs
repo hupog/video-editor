@@ -386,6 +386,7 @@ pub enum Command {
     Diagnostics { file: Option<String> },
 }
 
+#[expect(clippy::too_many_lines, reason = "each command has one short arm")]
 pub async fn run<S: Services>(
     services: &S,
     command: Command,

@@ -62,6 +62,7 @@ impl TimeCode {
         self.0 < 0
     }
 
+    #[must_use]
     pub fn scaled(self, numerator: i64, denominator: i64) -> Self {
         let wide = i128::from(self.0) * i128::from(numerator);
         let half = i128::from(denominator) / 2;

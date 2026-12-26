@@ -135,7 +135,7 @@ impl Default for Run {
 }
 
 impl Run {
-    fn is_valid(&self) -> bool {
+    fn is_valid(self) -> bool {
         self.from >= 0.0 && self.from <= self.to && self.to <= 1.0
     }
 }

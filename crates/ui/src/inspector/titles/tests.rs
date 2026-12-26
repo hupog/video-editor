@@ -144,8 +144,7 @@ fn enter_saves_a_title_and_shift_enter_adds_a_line() {
         let view = inspected.view(Language::Spanish, 0, None);
         let mut screen: Simulator<'_, Message> =
             Simulator::with_size(iced::Settings::default(), size, view);
-        screen.click("!").ok();
-        let _ = screen.point_at(iced::Point::new(60.0, 60.0));
+        screen.point_at(iced::Point::new(60.0, 60.0));
         let _ = screen.simulate(iced_test::simulator::click());
         let press = iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
             key: Named::Enter.into(),

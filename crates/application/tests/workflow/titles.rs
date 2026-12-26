@@ -323,9 +323,9 @@ async fn captions_move_together_and_new_ones_move_the_same() {
     };
     edit(&setup, vec![moved]).await.unwrap();
     let again = imported(&setup).await;
-    let moves = |clip: &&ClipDto| clip.graphic.entrance == Some(motion);
+    let follows = |clip: &&ClipDto| clip.graphic.entrance == Some(motion);
     let all = clips(&again.timeline, TrackType::Caption);
-    assert_eq!(all.iter().filter(|clip| moves(clip)).count(), 2);
+    assert_eq!(all.iter().filter(|clip| follows(clip)).count(), 2);
 }
 
 #[tokio::test]

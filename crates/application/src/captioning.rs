@@ -8,6 +8,16 @@ use domain::{
 };
 use uuid::Uuid;
 
+pub(crate) const fn owns(request: &TimelineCommandDto) -> bool {
+    matches!(
+        request,
+        TimelineCommandDto::FitCaptions { .. }
+            | TimelineCommandDto::SplitCaption { .. }
+            | TimelineCommandDto::JoinCaption { .. }
+            | TimelineCommandDto::SetCaptionTimes { .. }
+    )
+}
+
 pub(crate) fn commands(
     request: TimelineCommandDto,
     timeline: &Timeline,

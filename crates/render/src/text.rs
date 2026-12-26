@@ -75,11 +75,10 @@ impl Request {
     }
 
     fn text(&self) -> String {
-        self.words
-            .iter()
-            .enumerate()
-            .map(|(index, word)| format!("{}{word}", self.space_before(index)))
-            .collect()
+        let words = self.words.iter().enumerate();
+        words.fold(String::new(), |text, (index, word)| {
+            text + self.space_before(index) + word
+        })
     }
 
     fn space_before(&self, index: usize) -> &'static str {
@@ -146,7 +145,7 @@ pub struct TextEngine {
     fonts: FontSystem,
     glyphs: SwashCache,
     images: Vec<(Request, Arc<TextImage>)>,
-    shapes: Vec<((Shape, (u32, u32)), Arc<TextImage>)>,
+    shapes: Vec<(Shape, (u32, u32), Arc<TextImage>)>,
     kit: KitFonts,
 }
 
@@ -240,7 +239,6 @@ impl TextEngine {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_precision_loss,
-        clippy::cast_possible_wrap,
         reason = "canvas sizes are small positive integers"
     )]
     pub fn layer(
@@ -309,8 +307,8 @@ impl TextEngine {
         let known = self
             .shapes
             .iter()
-            .find(|((known, size), _)| known == shape && *size == canvas);
-        if let Some((_, image)) = known {
+            .find(|(known, size, _)| known == shape && *size == canvas);
+        if let Some((.., image)) = known {
             return Arc::clone(image);
         }
         if self.shapes.len() >= KEPT_SHAPES {
@@ -325,7 +323,7 @@ impl TextEngine {
             center_y: (canvas.1 / 2) as i32,
         });
         self.shapes
-            .push(((shape.clone(), canvas), Arc::clone(&image)));
+            .push((shape.clone(), canvas, Arc::clone(&image)));
         image
     }
 
@@ -495,7 +493,7 @@ impl TextEngine {
         let mut starts = Vec::new();
         if request.letters.is_some() {
             let mut start = 0;
-            for line in buffer.lines.iter() {
+            for line in &buffer.lines {
                 starts.push(start);
                 start += line.text().chars().count() + 1;
             }
