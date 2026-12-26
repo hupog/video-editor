@@ -4,6 +4,7 @@ mod events;
 mod examples;
 mod model;
 mod nesting;
+mod options;
 mod services;
 mod voice;
 mod web;
@@ -14,6 +15,7 @@ pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService};
 pub use model::*;
 pub use nesting::NestedDto;
+pub use options::{Area, ClipType, Level, ToolOption, Words, option, options};
 pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
