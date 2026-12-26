@@ -125,3 +125,47 @@ fn an_enormous_photo_is_reduced_to_what_the_gpu_accepts() {
     let picture = reader.picture_at(TimeCode::ZERO).unwrap().unwrap();
     assert_eq!((picture.width(), picture.height()), (8192, 204));
 }
+
+#[test]
+fn a_sound_of_another_rate_is_read_in_its_place_and_whole() {
+    let folder = tempfile::tempdir().unwrap();
+    for rate in [22_050_u32, 44_100, 96_000] {
+        let path = folder.path().join(format!("{rate}.wav"));
+        let clicks = (0..rate * 4).map(|index| {
+            let is_click = index % rate < rate / 100;
+            if is_click { 16_000_i16 } else { 0 }
+        });
+        let samples: Vec<u8> = clicks.flat_map(i16::to_le_bytes).collect();
+        let size = u32::try_from(samples.len()).unwrap();
+        let mut file = b"RIFF".to_vec();
+        file.extend((size + 36).to_le_bytes());
+        file.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+        file.extend(rate.to_le_bytes());
+        file.extend((rate * 2).to_le_bytes());
+        file.extend(b"\x02\0\x10\0data");
+        file.extend(size.to_le_bytes());
+        file.extend(samples);
+        std::fs::write(&path, file).unwrap();
+        let format = AudioFormat {
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let sound = read_audio(&path, None, format, &CancelFlag::default()).unwrap();
+        assert!(
+            sound.len().abs_diff(192_000) <= 100,
+            "{rate}: {}",
+            sound.len()
+        );
+        for second in 0..4_usize {
+            let from = second * 48_000;
+            let near = &sound[from.saturating_sub(4800)..from + 4800];
+            let start = near.iter().position(|level| *level > 0.2).unwrap();
+            let start = i64::try_from(start + from.saturating_sub(4800)).unwrap();
+            let away = start - i64::try_from(from).unwrap();
+            assert!(
+                away.abs() <= 10,
+                "{rate}: click {second} is {away} samples away"
+            );
+        }
+    }
+}
