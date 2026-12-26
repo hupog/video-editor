@@ -33,15 +33,12 @@ const fn eight(level: u16) -> u8 {
     }
 }
 
-fn rows<'a>(
-    frame: &'a mut ffmpeg::frame::Video,
-    plane: usize,
-) -> impl Iterator<Item = &'a mut [u8]> {
+fn rows(frame: &mut ffmpeg::frame::Video, plane: usize) -> impl Iterator<Item = &mut [u8]> {
     let stride = frame.stride(plane).max(1);
     frame.data_mut(plane).chunks_mut(stride)
 }
 
-fn quads<'a>(pair: &'a [Wide], width: usize, column: usize) -> [&'a [Wide]; 2] {
+fn quads(pair: &[Wide], width: usize, column: usize) -> [&[Wide]; 2] {
     let (first, second) = pair.split_at(width);
     let second = if second.is_empty() { first } else { second };
     [first, second].map(|row| &row[column * HALF..column * HALF + HALF])

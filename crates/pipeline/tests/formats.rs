@@ -158,10 +158,10 @@ fn sound_alone_keeps_its_place_at_every_sample_rate() {
             let alone = !container.has_picture();
             assert_eq!(info.kind == MediaKind::Audio, alone, "{rate} {name}");
             let length = (info.duration.unwrap() - ms(2000)).as_millis().abs();
-            assert!(length <= 45, "{rate} {name}: {length} ms");
+            assert!(length <= 25, "{rate} {name}: {length} ms");
             let sound = read_audio(&output, None, SOUND, &CancelFlag::default()).unwrap();
             let beep = sound.iter().position(|level| level.abs() > 0.05).unwrap() / 48;
-            assert!(beep.abs_diff(500) <= 25, "{rate} {name}: beep at {beep}");
+            assert!(beep.abs_diff(500) <= 5, "{rate} {name}: beep at {beep}");
         }
     }
 }

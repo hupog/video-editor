@@ -1,5 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
+#[expect(dead_code, reason = "each test file uses a part of it")]
 mod common;
 
 use common::{ms, request};
@@ -13,7 +14,7 @@ use std::process::Command;
 use std::sync::Arc;
 use tempfile::TempDir;
 
-const BARS: &str = "smptehdbars=size=640x360:rate=25:duration=1";
+const BARS: &str = "smptehdbars=size=640x360:rate=25:duration=1,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709";
 const PATCHES: [(u32, u32); 6] = [
     (60, 60),
     (160, 60),
@@ -22,15 +23,6 @@ const PATCHES: [(u32, u32); 6] = [
     (400, 60),
     (560, 60),
 ];
-const SDR: [&str; 6] = [
-    "-colorspace",
-    "bt709",
-    "-color_primaries",
-    "bt709",
-    "-color_trc",
-    "bt709",
-];
-
 fn program() -> PathBuf {
     let folder = std::env::var("FFMPEG_DIR").unwrap();
     let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
@@ -92,8 +84,7 @@ fn distance(a: &[[u8; 3]], b: &[[u8; 3]]) -> u8 {
 fn camera_and_master_files_show_the_same_colors_as_a_plain_one() {
     let folder = TempDir::new().unwrap();
     let plain = folder.path().join("plain.mkv");
-    let lossless = [&["-c:v", "ffv1", "-pix_fmt", "yuv444p"][..], &SDR].concat();
-    assert!(made(&plain, BARS, &lossless));
+    assert!(made(&plain, BARS, &["-c:v", "ffv1", "-pix_fmt", "yuv444p"]));
     let expected = shown(&plain, folder.path());
     let kinds: [(&str, &[&str], Depth); 9] = [
         (
@@ -172,7 +163,7 @@ fn camera_and_master_files_show_the_same_colors_as_a_plain_one() {
     ];
     for (name, options, depth) in kinds {
         let path = folder.path().join(name);
-        if !made(&path, BARS, &[options, &SDR].concat()) {
+        if !made(&path, BARS, options) {
             assert_eq!(name, "main10.mp4", "{name} could not be made");
             println!("this computer cannot write {name}");
             continue;
@@ -185,7 +176,7 @@ fn camera_and_master_files_show_the_same_colors_as_a_plain_one() {
         let found = shown(&path, folder.path());
         let worst = distance(&found, &expected);
         println!("{name}: {worst}");
-        assert!(worst <= 6, "{name}: {worst} {found:?} {expected:?}");
+        assert!(worst <= 3, "{name}: {worst} {found:?} {expected:?}");
     }
 }
 
@@ -198,7 +189,7 @@ fn white_of_an_hlg_and_a_pq_file_looks_the_same_and_is_not_washed_out() {
         ("pq", "smpte2084", Transfer::Pq, 573),
     ] {
         let gray = format!(
-            "color=black:size=640x360:rate=25:duration=1,format=yuv422p10le,geq=lum={level}:cb=512:cr=512"
+            "color=black:size=640x360:rate=25:duration=1,format=yuv422p10le,geq=lum={level}:cb=512:cr=512,setparams=color_primaries=bt2020:color_trc={curve}:colorspace=bt2020nc"
         );
         for (kind, options) in [
             ("prores.mov", &["-c:v", "prores_ks", "-profile:v", "hq"][..]),
@@ -208,15 +199,7 @@ fn white_of_an_hlg_and_a_pq_file_looks_the_same_and_is_not_washed_out() {
             ),
         ] {
             let path = folder.path().join(format!("{name}-{kind}"));
-            let tags = [
-                "-colorspace",
-                "bt2020nc",
-                "-color_primaries",
-                "bt2020",
-                "-color_trc",
-                curve,
-            ];
-            if !made(&path, &gray, &[options, &tags].concat()) {
+            if !made(&path, &gray, options) {
                 assert_eq!(kind, "hevc.mp4");
                 continue;
             }
