@@ -1,11 +1,12 @@
 use super::{Script, brief, clip, core_at, done, finish, setup};
 use contracts::{
-    AiEditService, AiSettingsDto, JobState, PickedByDto, ProjectService, ServiceError,
-    SettingsService, StartSetDto, ToolDefaultsDto, ToolViewDto, ToolboxService, option, options,
+    AiEditService, AiSettingsDto, ClipKind, JobState, PickedByDto, ProjectService, ServiceError,
+    SettingsService, StartSetDto, TimelineService, ToolDefaultsDto, ToolViewDto, ToolboxService,
+    is_in_use, option, options,
 };
 use domain::{
-    AiError, AssistantTurn, Canvas, Project, ProjectId, ProjectRepository, SequenceId, Timeline,
-    ToolCall, Usage,
+    AiError, AssistantTurn, Canvas, ChatRequest, Project, ProjectId, ProjectRepository, SequenceId,
+    Timeline, ToolCall, Usage,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -142,4 +143,81 @@ async fn a_project_made_before_this_choice_keeps_every_option() {
     assert_eq!(view.visible().count(), options().count());
     core.generate_draft(id, brief()).await.unwrap_err();
     assert_eq!(core.tool_view(id).await.unwrap(), view);
+}
+
+#[tokio::test]
+async fn the_assistant_uses_an_option_that_the_user_hides() {
+    let pixelate = json!({"refs": ["c1"], "changes": [
+        {"property": "pixelate", "value": [70]},
+        {"property": "lower_under_speech_db", "value": [6]},
+    ]});
+    let turns = vec![
+        vec![clip("c1", 0, 4000)],
+        vec![done()],
+        vec![("adjust_clips", pixelate)],
+        vec![done()],
+    ];
+    let script = Script::new(false, turns);
+    let setup = setup(Arc::clone(&script)).await;
+    let (core, project) = (&setup.core, setup.project);
+    let all = ToolViewDto::of(StartSetDto::All, PickedByDto::User);
+    core.save_tool_view(project, all).await.unwrap();
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(core, job).await;
+    let mut none = ToolViewDto::of(StartSetDto::Basic, PickedByDto::User);
+    for option in options() {
+        none.pin(option, false);
+    }
+    core.save_tool_view(project, none.clone()).await.unwrap();
+    assert_eq!(none.visible().count(), 0);
+    let job = core.refine(project, "Tapa la imagen".into()).await.unwrap();
+    assert!(matches!(
+        finish(core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    let timeline = core.snapshot(project).await.unwrap();
+    let mut clips = timeline.tracks.iter().flat_map(|track| &track.clips);
+    assert!(clips.any(|clip| clip.color.pixelate > 0.6));
+    let seen = std::mem::take(&mut *script.seen.lock().unwrap());
+    let names = |request: &ChatRequest| -> Vec<_> {
+        let names = request.tools.iter().map(|tool| tool.name.clone());
+        names.collect()
+    };
+    assert!(seen.iter().all(|request| names(request) == names(&seen[0])));
+    let undone = core.undo(project).await.unwrap();
+    let mut clips = undone.tracks.iter().flat_map(|track| &track.clips);
+    assert!(!clips.any(|clip| clip.color.pixelate > 0.0));
+}
+
+#[tokio::test]
+async fn the_assistant_makes_a_mask_follow_the_face() {
+    let layer = json!({"action": "add_adjustment_layer", "at_ms": 0, "until_ms": 4000});
+    let mask = json!({"ref": "x1", "shape": "ellipse", "follow_face": true});
+    let turns = vec![
+        vec![clip("c1", 0, 4000)],
+        vec![done()],
+        vec![("arrange", layer), ("set_mask", mask)],
+        vec![done()],
+    ];
+    let setup = setup(Script::new(false, turns)).await;
+    let (core, project) = (&setup.core, setup.project);
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(core, job).await;
+    let before = core.snapshot(project).await.unwrap();
+    let job = core.refine(project, "Sigue la cara".into()).await.unwrap();
+    assert!(matches!(
+        finish(core, job).await,
+        JobState::Succeeded { .. }
+    ));
+    let timeline = core.snapshot(project).await.unwrap();
+    let layer = timeline
+        .tracks
+        .iter()
+        .flat_map(|track| &track.clips)
+        .find(|clip| clip.kind == ClipKind::Adjustment)
+        .unwrap();
+    assert!(is_in_use(layer, "effect.mask"));
+    let mask = layer.mask.unwrap();
+    assert!((mask.x - 0.5).abs() > 0.01 || (mask.y - 0.5).abs() > 0.01);
+    assert_eq!(core.undo(project).await.unwrap().tracks, before.tracks);
 }

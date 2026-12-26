@@ -1,0 +1,276 @@
+use super::*;
+use crate::drafting::options::Following;
+use contracts::options;
+
+const BUDGET: usize = 12_500;
+
+const BY_HAND: &[(&str, &str)] = &[
+    ("clip.cut", "removing and moving clips do the same"),
+    ("clip.copy", "duplicating does the same"),
+    ("clip.paste", "duplicating does the same"),
+    ("clip.paste-insert", "duplicating does the same"),
+    ("edit.select-from", "refs choose the clips"),
+    ("edit.select-tool", "it is a pointer"),
+    ("edit.blade", "it is a pointer"),
+    ("edit.snap", "it is a pointer"),
+    ("edit.undo", "a whole request is undone in one step"),
+    ("edit.redo", "a whole request is undone in one step"),
+    ("color.scopes", "it only measures the picture on screen"),
+];
+
+const USED_WITH: &[(&str, &[&str])] = &[
+    (
+        "adjust_clips",
+        &[
+            "clip.position",
+            "clip.scale",
+            "clip.rotation",
+            "clip.opacity",
+            "clip.keyframes",
+            "speed.constant",
+            "effect.vignette",
+            "effect.pixelate",
+            "effect.chroma",
+            "color.exposure",
+            "color.contrast",
+            "color.saturation",
+            "color.temperature",
+            "color.tones",
+            "color.wheels",
+            "color.curve",
+            "color.lut",
+            "sound.gain",
+            "sound.fades",
+            "sound.duck",
+        ],
+    ),
+    ("set_mask", &["effect.mask", "effect.mask-face"]),
+    ("set_sound", &["sound.clean-voice"]),
+    ("set_transition", &["transition.start"]),
+    ("set_text_design", &["title.design"]),
+    ("set_caption_style", &["title.caption-style"]),
+    ("add_title", &["title.add"]),
+    ("remove_clip", &["clip.ripple-delete"]),
+    ("trim_clip", &["edit.trim-start", "edit.trim-end"]),
+    ("nest_clips", &["clip.nest"]),
+    ("open_nested", &["clip.open-nested"]),
+    ("unnest_clip", &["clip.unnest"]),
+    (
+        "arrange",
+        &[
+            "clip.duplicate",
+            "clip.delete",
+            "clip.disable",
+            "clip.link",
+            "clip.follow-face",
+            "edit.split",
+            "edit.split-all",
+            "edit.close-gap",
+            "title.text",
+            "title.captions",
+            "timeline.marker",
+            "timeline.adjustment",
+            "timeline.format",
+            "track.add-video",
+            "track.add-audio",
+        ],
+    ),
+    (
+        "set_track",
+        &[
+            "sound.mixer",
+            "track.delete",
+            "track.lock",
+            "track.mute",
+            "track.solo",
+            "track.hide",
+        ],
+    ),
+];
+
+#[test]
+fn every_option_of_the_catalogue_has_a_tool_or_a_reason_not_to() {
+    let tools: Vec<_> = tools().into_iter().map(|tool| tool.name).collect();
+    for (tool, _) in USED_WITH {
+        assert!(tools.contains(&(*tool).to_owned()), "{tool}");
+    }
+    let covered = USED_WITH.iter().flat_map(|(_, ids)| *ids);
+    let covered: Vec<_> = covered.chain(BY_HAND.iter().map(|(id, _)| id)).collect();
+    for option in options() {
+        let id = option.id;
+        let times = covered.iter().filter(|known| ***known == id).count();
+        assert_eq!(times, 1, "{id} needs an AI tool in this table");
+    }
+}
+
+#[test]
+fn the_tool_definitions_stay_short_for_a_small_model() {
+    let size = |tools: Vec<ToolSpec>| -> usize {
+        tools
+            .iter()
+            .map(|tool| {
+                tool.name.len() + tool.description.len() + tool.input_schema.to_string().len()
+            })
+            .sum()
+    };
+    let (all, before) = (size(tools()), size(editing_tools()));
+    println!("tool definitions: {before} characters before, {all} now");
+    assert!(all < BUDGET, "{all} characters");
+}
+
+fn two_clips() -> Drafting {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 10_000, 13_000);
+    draft
+}
+
+fn call(draft: &mut Drafting, tool: &str, input: &Value) -> String {
+    draft
+        .call(tool, input)
+        .unwrap_or_else(|error| panic!("{input}: {error}"))
+}
+
+#[test]
+fn one_call_changes_the_look_color_speed_and_sound_of_a_clip() {
+    let mut draft = two_clips();
+    let input = json!({"refs": ["c1"], "changes": [
+        {"property": "rotation", "value": [10]},
+        {"property": "exposure", "value": [0.5]},
+        {"property": "remove_green", "value": [40]},
+        {"property": "shadow_tint", "value": [0, 0, 20]},
+        {"property": "curve", "value": [0, 5, 0, 0, -5]},
+        {"property": "speed", "value": [200]},
+        {"property": "fade_out_ms", "value": [500]},
+        {"property": "lower_under_speech_db", "value": [12]},
+    ]});
+    let status = call(&mut draft, "adjust_clips", &input);
+    assert!(status.contains("total duration 4.5s"), "{status}");
+    let clip = draft.find("c1").unwrap();
+    assert_eq!(clip.transform.rotation, Animated::Fixed(10.0));
+    assert_eq!(clip.color.key, domain::KeyScreen::Green);
+    assert_eq!(clip.color.shadow_tint, [0.0, 0.0, 0.2]);
+    assert_eq!(clip.color.curve, [0.0, 0.05, 0.0, 0.0, -0.05]);
+    let sound = &draft.timeline.track(draft.sound).unwrap().clips[0].sound;
+    assert_eq!((sound.fade_out, sound.duck_db), (ms(500), 12.0));
+}
+
+#[test]
+fn a_property_moves_between_two_moments_and_can_be_fixed_again() {
+    let mut draft = two_clips();
+    let input = json!({"refs": ["c1"], "changes": [
+        {"property": "opacity", "value": [0], "at_ms": 0},
+        {"property": "opacity", "value": [100], "at_ms": 2000},
+    ]});
+    call(&mut draft, "adjust_clips", &input);
+    let opacity = draft.find("c1").unwrap().transform.opacity;
+    assert!((opacity.sample(ms(1000)) - 0.5).abs() < 1e-3);
+    let input = json!({"refs": ["c1"], "changes": [{"property": "opacity", "value": [0]}]});
+    call(&mut draft, "adjust_clips", &input);
+    let opacity = draft.find("c1").unwrap().transform.opacity;
+    assert_eq!(opacity, Animated::Fixed(0.0));
+}
+
+#[test]
+fn wrong_values_change_nothing_and_say_the_range() {
+    let mut draft = two_clips();
+    let before = draft.timeline.clone();
+    for (change, reason) in [
+        (json!({"property": "scale", "value": [900]}), "10 to 400"),
+        (json!({"property": "curve", "value": [1]}), "send 5 numbers"),
+        (
+            json!({"property": "speed", "value": [50], "at_ms": 5}),
+            "cannot be animated",
+        ),
+        (json!({"property": "lut_strength", "value": [5]}), "no LUT"),
+    ] {
+        let valid = json!({"property": "exposure", "value": [1]});
+        let input = json!({"refs": ["c1"], "changes": [valid, change]});
+        let error = draft.call("adjust_clips", &input).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+        assert_eq!(draft.timeline, before);
+    }
+}
+
+#[test]
+fn an_adjustment_layer_is_added_named_colored_moved_and_masked() {
+    let mut draft = two_clips();
+    let input = json!({"action": "add_adjustment_layer", "at_ms": 0, "until_ms": 3000});
+    let shown = call(&mut draft, "arrange", &input);
+    assert!(shown.contains("x1: adjustment layer"), "{shown}");
+    let input = json!({"refs": ["x1"], "changes": [{"property": "pixelate", "value": [80]}]});
+    call(&mut draft, "adjust_clips", &input);
+    let input = json!({"action": "move_to", "refs": ["x1"], "at_ms": 1000, "until_ms": 5000});
+    let shown = call(&mut draft, "arrange", &input);
+    assert!(shown.contains("shown at 1000-5000 ms"), "{shown}");
+    let input =
+        json!({"ref": "x1", "shape": "ellipse", "area": [50, 40, 30, 30, 5], "follow_face": true});
+    call(&mut draft, "set_mask", &input);
+    let layer = draft.target("x1").unwrap();
+    assert!(layer.mask.is_some() && layer.color.pixelate > 0.7);
+    assert_eq!(draft.followed()[0].following, Following::Mask);
+}
+
+#[test]
+fn clips_are_split_duplicated_disabled_and_removed() {
+    let mut draft = two_clips();
+    let split = json!({"action": "split", "refs": ["c1"], "at_ms": 1000});
+    let shown = call(&mut draft, "arrange", &split);
+    assert!(shown.starts_with("ok, order: c1 c3 c2"), "{shown}");
+    let copy = json!({"action": "duplicate", "refs": ["c1"]});
+    let shown = call(&mut draft, "arrange", &copy);
+    assert!(shown.starts_with("ok, order: c1 c4 c3 c2"), "{shown}");
+    let off = json!({"action": "disable", "refs": ["c4"]});
+    call(&mut draft, "arrange", &off);
+    let hidden = draft.timeline.clips().filter(|(_, clip)| clip.disabled);
+    assert_eq!(hidden.count(), 2);
+    let gap = json!({"action": "remove_leaving_gap", "refs": ["c4"]});
+    call(&mut draft, "arrange", &gap);
+    let close = json!({"action": "close_gap", "at_ms": 1500});
+    let shown = call(&mut draft, "arrange", &close);
+    assert!(shown.contains("total duration 6.0s"), "{shown}");
+}
+
+#[test]
+fn tracks_markers_and_format_change_for_the_whole_video() {
+    let mut draft = two_clips();
+    let mark = json!({"action": "add_marker", "at_ms": 1000, "text": "Aquí"});
+    call(&mut draft, "arrange", &mark);
+    assert_eq!(draft.timeline.markers()[0].label, "Aquí");
+    let unmark = json!({"action": "remove_marker", "at_ms": 1200});
+    call(&mut draft, "arrange", &unmark);
+    assert_eq!(draft.timeline.markers(), []);
+    call(&mut draft, "arrange", &json!({"action": "format_square"}));
+    assert_eq!(draft.timeline.canvas().height, 1080);
+    let sound = draft.timeline.tracks().iter();
+    let number = 1 + sound
+        .take_while(|track| track.kind != TrackKind::Audio)
+        .count();
+    let quiet = json!({"track": format!("t{number}"), "volume_db": -10, "solo": true});
+    let shown = call(&mut draft, "set_track", &quiet);
+    assert!(shown.contains("(solo)"), "{shown}");
+    let main = json!({"track": "t1", "remove": true});
+    assert!(draft.call("set_track", &main).is_err());
+}
+
+#[test]
+fn a_nested_clip_is_changed_from_inside_and_the_format_from_anywhere() {
+    let mut draft = two_clips();
+    let nest = json!({"refs": ["c1", "c2"], "ref": "n1"});
+    call(&mut draft, "nest_clips", &nest);
+    call(&mut draft, "open_nested", &json!({"ref": "n1"}));
+    let input = json!({"refs": ["c1"], "changes": [{"property": "contrast", "value": [150]}]});
+    call(&mut draft, "adjust_clips", &input);
+    let follow = json!({"action": "follow_face", "refs": ["c1"]});
+    call(&mut draft, "arrange", &follow);
+    let asked = draft.followed()[0];
+    let inside = draft.seen_from(asked.scope);
+    let contrast = inside.clip(asked.clip).unwrap().1.color.contrast;
+    assert!((contrast - 1.5).abs() < 1e-6);
+    call(
+        &mut draft,
+        "arrange",
+        &json!({"action": "format_horizontal"}),
+    );
+    assert_eq!(draft.project.canvas().width, 1920);
+}

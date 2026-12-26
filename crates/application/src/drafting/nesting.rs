@@ -19,14 +19,16 @@ impl Drafting {
             *track = TrackId::generate();
         }
         self.caption_refs.clear();
+        self.other_refs.clear();
         self.prepare_tracks()?;
         self.name_captions();
+        self.name_others();
         self.clips.clear();
         self.name_new_clips();
         Ok(())
     }
 
-    fn name_new_clips(&mut self) {
+    pub(super) fn name_new_clips(&mut self) {
         let main = self.timeline.track(self.main);
         let clips: Vec<_> = main
             .into_iter()
