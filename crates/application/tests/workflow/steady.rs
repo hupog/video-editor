@@ -229,3 +229,27 @@ async fn the_assistant_steadies_a_clip_and_its_face_mask_in_the_same_step() {
     let empty = core.undo(project).await.unwrap();
     assert!(empty.tracks.is_empty() && !empty.can_undo);
 }
+
+#[tokio::test]
+async fn a_layer_that_hides_a_face_follows_the_steadied_picture() {
+    let (setup, clip) = filmed(Arc::default()).await;
+    let layer = TimelineCommandDto::PlaceAdjustment {
+        at_ticks: 0,
+        duration_ticks: 4 * TICKS_PER_SECOND,
+    };
+    let placed = edited(&setup, vec![layer]).await;
+    let layer = clips(&placed, TrackType::Video)
+        .into_iter()
+        .find(|own| own.kind == ClipKind::Adjustment)
+        .unwrap()
+        .id;
+    let (core, project) = (&setup.core, setup.project);
+    let places = |timeline: &TimelineDto| {
+        let mut all = clips(timeline, TrackType::Video).into_iter();
+        all.find(|own| own.id == layer).unwrap().keyframes.len()
+    };
+    let before = places(&core.mask_face(project, layer).await.unwrap());
+    stabilised(&setup, clip).await;
+    let after = places(&core.mask_face(project, layer).await.unwrap());
+    assert!(after > before, "{after} after {before}");
+}

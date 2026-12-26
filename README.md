@@ -241,7 +241,17 @@ Con un clip de vídeo, un título, un clip anidado o una capa de ajuste elegido,
 
 El panel enseña solo las opciones elegidas para el proyecto y las que el clip ya usa; el resto se añade desde **Más opciones…**. La IA dispone siempre de todo: por ejemplo, «pon el fondo desenfocado y un destello en cada cambio de plano». Por comandos, `effects kinds` lista los nombres y `effects --help`, las órdenes.
 
-El blanco y negro se consigue con **Saturación** a 0. No hay estabilización de vídeo movido.
+El blanco y negro se consigue con **Saturación** a 0.
+
+### Estabilizar un vídeo movido
+Con un clip de vídeo elegido, **Quitar el temblor** mide cómo se mueve la cámara y mueve la imagen al revés. Es un trabajo de fondo con progreso que se puede cancelar; un minuto en 1080p tarda menos de 10 segundos en el ordenador de pruebas. **Fuerza** cambia el resultado al soltar el control, sin medir otra vez, y **Dejar como estaba** lo quita. La IA lo hace si se lo pides («estabiliza el plano de la calle») y por comandos está `effects steady`.
+
+- **Acerca la imagen lo justo** para que no se vean los bordes, como mucho al 130 %. Si el plano se mueve más, el panel lo avisa y conserva parte del temblor; con menos fuerza se acerca menos.
+- Respeta tu posición, tamaño y giro, los paneos hechos a propósito y los cortes de dentro del vídeo.
+- Sigue bien al cortar, recortar, cambiar la velocidad, reproducir al revés, congelar o anidar el clip. Si lo alargas más de un segundo por fuera de lo medido, el panel lo dice y aparece **Medir otra vez**.
+- **Con una cara:** estabiliza primero y sigue la cara después. Si cambias la fuerza, vuelve a pulsar **Seguir la cara**, salvo en la máscara del propio clip, que se adapta sola.
+- No arregla las ondulaciones que deja el sensor de algunos móviles, ni las distintas profundidades al andar entre objetos cercanos. Tampoco sirve para fotos ni clips anidados: abre el anidado y estabiliza los de dentro.
+- Un proyecto guarda la medida de una hora de vídeo a 60 fotogramas por segundo, o dos a 30.
 
 ## Sonido
 Con un clip de audio elegido, el panel de la derecha tiene, además del volumen, los fundidos y la limpieza de voz:
@@ -317,7 +327,7 @@ Cada cambio de esta sección es un solo paso de deshacer y funciona dentro de lo
 - Si el vídeo y su audio no empiezan y acaban a la vez, sepáralos antes de usar velocidad variable o al revés.
 
 **Ajustes, grupos y nombres**
-- **Pegar ajustes** (`Ctrl+Alt+V`) y **Quitar ajustes**: eliges cuáles (imagen, color, máscara, sonido, velocidad, transición, efectos con su modo de fusión y diseño del texto) y en qué clips.
+- **Pegar ajustes** (`Ctrl+Alt+V`) y **Quitar ajustes**: eliges cuáles (imagen, color, máscara, sonido, velocidad, transición, efectos con su modo de fusión, diseño del texto y estabilización) y en qué clips.
 - **Agrupar** (`Ctrl+G`): los clips se eligen y se mueven juntos.
 - **Nombre y color** del clip en el inspector. Los **marcadores** tienen nombre, color y nota, y una lista para saltar a ellos.
 

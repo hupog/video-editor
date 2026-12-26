@@ -2,7 +2,7 @@
 
 Estado: **en marcha**. Hechos fuera de las casillas: 1:1 y 16:9, fotogramas clave, *slip* y *slide*, transiciones, atenuación de música, mezcla de pistas, ruedas, curva, LUT y medidores, material de internet con su licencia, multicámara por sonido, secuencias anidadas, voz en off con archivo adjunto, máscaras fijas y con seguimiento de cara, croma, capas de ajuste, reducción de ruido, exportación múltiple, atajos personalizables, tema claro, copias ligeras para 4K, huellas de estilo con vídeos de ejemplo y compilación para macOS.
 
-Pendiente: estabilización de imagen, pegatinas de imagen, salida en HDR y las mediciones sin marcar. Hecho el 26-12-2026: sonido de vídeos largos y todos los bloques de la iteración 5, salvo lo anterior.
+Pendiente: probar la estabilización con vídeos reales grabados a mano, pegatinas de imagen, salida en HDR y las mediciones sin marcar. Hecho el 26-12-2026: sonido de vídeos largos y todos los bloques de la iteración 5, salvo lo anterior.
 
 Cada iteración termina con pruebas en verde, decisiones guardadas en memoria, limitaciones conocidas y propuesta para la siguiente. Hay instalador desde la 1c.
 
@@ -86,7 +86,7 @@ Pedido el 26-12-2026: contar con lo que ofrecen Premiere y DaVinci para edición
 | Bloque | Contenido |
 |---|---|
 | Montaje | Pegar ajustes, cerrar todos los huecos, congelar imagen, invertir, velocidad variable, levantar y extraer entre marcas, edición en tres puntos, sustituir un clip, cortar por escenas, agrupar, colores de clip, varias versiones del montaje |
-| Efectos y transiciones (hecho el 26-12-2026, sin estabilización) | Pila ordenada de efectos por clip y capa de ajuste, modos de fusión, recorte, sombra y borde, estabilización, más transiciones y curvas de animación |
+| Efectos y transiciones (hecho el 26-12-2026) | Pila ordenada de efectos por clip y capa de ajuste, modos de fusión, recorte, sombra y borde, estabilización, más transiciones y curvas de animación |
 | Color de cine (hecho el 26-12-2026) | Pasos de color, corrección por tono concreto, curvas por canal y de tono, igualar color entre clips, estilos guardados, comparación con una imagen fija y vídeos en log. Falta la salida en HDR |
 | Sonido | Ecualizador, compresor, puerta de ruido, reducción de eses, reverberación, panorama, efectos por pista y medidores. **Hecho el 26-12-2026** |
 | Títulos y gráficos | Títulos animados, rótulos, formas, créditos, pegatinas, e importar y exportar subtítulos SRT y VTT. **Hecho el 26-12-2026**; de pegatinas, solo los emojis dentro de un título |

@@ -33,6 +33,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Formas:** rectángulo, elipse, línea y flecha, con efectos, modos de fusión, transiciones y movimientos.
 - **Efectos:** 20 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
 - **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
+- **Estabilizar vídeos movidos:** quita el temblor de la cámara con una fuerza ajustable y acerca la imagen lo justo para tapar los bordes.
 
 ### Corregido
 - La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.

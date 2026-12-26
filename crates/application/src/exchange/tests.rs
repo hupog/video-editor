@@ -211,6 +211,11 @@ fn an_effect_and_a_blend_that_stay_behind_are_reported() {
             clip,
             blend: domain::BlendMode::Screen,
         },
+        EditCommand::Stabilise {
+            clip,
+            strength: Some(0.5),
+            path: None,
+        },
     ] {
         assert!(looks(&edited(&timeline, &[change], &assets)));
     }

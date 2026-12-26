@@ -183,6 +183,7 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 | `MediaProbe` | `media-io` | |
 | `MediaAnalyzer` | `pipeline`: Whisper, silencios, escenas y ritmo | caras, embeddings |
 | `VideoExporter` | `pipeline`: decodificar, componer y codificar | proxies |
+| `CameraMeter` | `pipeline`: recorrido de la cámara para estabilizar | |
 | `ProjectRepository`, `SettingsRepository` | `storage` (SQLite) | sincronización opcional |
 
 Decodificador, compositor, mezclador y transcriptor no son puertos: solo los usa `pipeline`, y se prueban por separado. Se añadirá un puerto cuando haya una segunda implementación.
@@ -287,6 +288,7 @@ Audio → decodificación → mezcla por bloques de 0,25 s → bloques listos, s
 - Los pasos de color (`grades.rs`) van en pasadas propias antes de la corrección básica y los efectos, cada una con su textura de curvas; un clip sin pasos no tiene coste. La cámara log se convierte al leer el fotograma.
 - **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
 - **Efectos:** pasos aparte del compositor (`render/src/passes.rs`), que solo se crean si algún clip tiene efectos, modo de fusión o transición. Los desenfoques grandes se calculan en copias de 1/2 a 1/16. Un plan en CPU (`render/src/effects.rs`) decide los pasos.
+- **Estabilización:** `media-analysis/src/camera.rs` sigue esquinas entre fotogramas grises de 360 px como máximo y guarda desplazamiento, giro y tamaño de cada uno. El recorrido va en el timeline (`steady.rs`), una vez por tramo de recurso, así que cortar un clip no lo copia. El suavizado se calcula al dibujar, con el tiempo del fotograma que de verdad se enseña, y solo cambia de dónde se lee la imagen (`uv_*`): no hay pasada ni uniform nuevos, y máscaras, efectos y encuadre no se mueven.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.
 - Proxy: H.264, 1080 px como máximo en el lado corto, fotogramas clave frecuentes y frecuencia constante.
 
