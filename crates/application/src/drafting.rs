@@ -215,6 +215,9 @@ pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     if let Some(object) = input_schema.as_object_mut() {
         object.remove("$schema");
         object.remove("title");
+        object
+            .entry("properties")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
     }
     remove_number_formats(&mut input_schema);
     ToolSpec {
