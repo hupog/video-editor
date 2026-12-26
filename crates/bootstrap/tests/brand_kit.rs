@@ -7,7 +7,7 @@ use contracts::{
     PlaceMode, ProjectService, TICKS_PER_SECOND, TextStyleDto, ThumbnailDto, TimelineCommandDto,
     TimelineService,
 };
-use domain::FrameRate;
+use domain::{Encoding, FrameRate, SettingsFacts};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
 use std::path::Path;
 use tempfile::TempDir;
@@ -21,6 +21,8 @@ fn core_in(folder: &TempDir) -> Core {
         data_dir: folder.path().join("data"),
         speech_model: None,
         ollama_url: String::new(),
+        light_copies_limit: u64::MAX,
+        facts: SettingsFacts::default(),
     })
     .unwrap()
 }
@@ -35,6 +37,7 @@ fn video(path: &Path, light: u8) -> String {
         width: side,
         height: side,
         frame_rate: FrameRate::FPS_30,
+        encoding: Encoding::default(),
     };
     let mut writer = Mp4Writer::create(path, format).unwrap();
     for _ in 0..30 {
@@ -179,6 +182,7 @@ async fn a_kit_from_another_computer_is_seen_in_the_exported_video() {
         output: output.clone(),
         formats: Vec::new(),
         social_loudness: false,
+        platform: None,
     };
     let job = core.export(project, options).await.unwrap();
     finished(&core, job).await;

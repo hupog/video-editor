@@ -95,7 +95,7 @@ pub struct Graphics {
     pub is_software: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SettingsFacts {
     pub has_speech_model: bool,
     pub is_ollama_local: bool,
