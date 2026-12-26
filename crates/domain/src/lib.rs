@@ -63,9 +63,9 @@ pub use pace::{Direction, Pace, RatePoint};
 pub use ports::{
     AiConnections, AiError, AiProvider, AssistantTurn, CancelFlag, ChatMessage, ChatRequest,
     Compared, Comparison, Dictation, ExampleRepository, ExportRequest, Face, FaceFinder,
-    FontReader, Levels, LightCopies, MediaAnalyzer, MediaError, MediaPreview, MediaProbe,
-    PlaybackEngine, PlaybackState, ProjectRepository, SettingsRepository, SoundMatcher, Still,
-    StorageError, Thumbnail, ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
+    FontReader, Levels, LightCopies, ListChange, MediaAnalyzer, MediaError, MediaPreview,
+    MediaProbe, PlaybackEngine, PlaybackState, ProjectRepository, SettingsRepository, SoundMatcher,
+    Still, StorageError, Thumbnail, ToolCall, ToolResult, ToolSpec, Usage, VideoExporter,
 };
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,

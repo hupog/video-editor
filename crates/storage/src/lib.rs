@@ -5,10 +5,10 @@ pub use files::DataFolder;
 
 use domain::{
     AiChoices, Analysis, Asset, AssetId, BrandKit, Brief, ColorLook, Credit, Delta, DraftRecord,
-    EditorialProfile, EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange, Origin,
-    Post, Preference, Project, ProjectId, ProjectRepository, Revision, SettingsRepository, Still,
-    StorageError, StoredProject, TextStyle, Timeline, ToolDefaults, ToolView, Version, VersionId,
-    VoiceScript,
+    EditorialProfile, EffectPreset, Example, ExampleId, ExampleRepository, HistoryChange,
+    ListChange, Origin, Post, Preference, Project, ProjectId, ProjectRepository, Revision,
+    SettingsRepository, Still, StorageError, StoredProject, TextStyle, Timeline, ToolDefaults,
+    ToolView, Version, VersionId, VoiceScript,
 };
 use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
@@ -162,20 +162,22 @@ impl SqliteRepository {
         store_setting(&self.connection(), name, value)
     }
 
-    fn change_versions(
+    fn change_list<T: Serialize + DeserializeOwned>(
         &self,
-        project: ProjectId,
-        change: impl FnOnce(&Transaction<'_>, &mut Vec<Version>) -> Result<()>,
-    ) -> Result<()> {
+        name: &str,
+        change: impl FnOnce(&Transaction<'_>, &mut Vec<T>) -> Result<bool>,
+    ) -> Result<bool> {
         let mut connection = self.connection();
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(failed)?;
-        let name = format!("versions/{project}");
-        let mut known: Vec<Version> = setting(&transaction, &name)?.unwrap_or_default();
-        change(&transaction, &mut known)?;
-        store_setting(&transaction, &name, &known)?;
-        transaction.commit().map_err(failed)
+        let mut known = setting(&transaction, name)?.unwrap_or_default();
+        let is_changed = change(&transaction, &mut known)?;
+        if is_changed {
+            store_setting(&transaction, name, &known)?;
+            transaction.commit().map_err(failed)?;
+        }
+        Ok(is_changed)
     }
 }
 
@@ -247,21 +249,24 @@ impl SettingsRepository for SqliteRepository {
         version: &Version,
         timeline: &Timeline,
     ) -> Result<()> {
-        self.change_versions(project, |transaction, known| {
+        self.change_list(&format!("versions/{project}"), |transaction, known| {
             known.push(version.clone());
-            store_setting(transaction, &format!("version/{}", version.id), timeline)
-        })
+            store_setting(transaction, &format!("version/{}", version.id), timeline)?;
+            Ok(true)
+        })?;
+        Ok(())
     }
 
     fn forget_version(&self, project: ProjectId, id: VersionId) -> Result<()> {
-        self.change_versions(project, |transaction, known| {
-            known.retain(|version| version.id != id);
+        self.change_list(&format!("versions/{project}"), |transaction, known| {
+            known.retain(|version: &Version| version.id != id);
             let name = format!("version/{id}");
             transaction
                 .execute("DELETE FROM setting WHERE name = ?1", [name])
                 .map_err(failed)?;
-            Ok(())
-        })
+            Ok(true)
+        })?;
+        Ok(())
     }
 
     fn credit(&self, content_hash: &str) -> Result<Option<Credit>> {
@@ -308,16 +313,16 @@ impl SettingsRepository for SqliteRepository {
         Ok(self.read_setting("effect_presets")?.unwrap_or_default())
     }
 
-    fn save_effect_presets(&self, presets: &[EffectPreset]) -> Result<()> {
-        self.write_setting("effect_presets", &presets)
+    fn change_effect_presets(&self, change: ListChange<'_, EffectPreset>) -> Result<bool> {
+        self.change_list("effect_presets", |_, known| Ok(change(known)))
     }
 
     fn color_looks(&self) -> Result<Vec<ColorLook>> {
         Ok(self.read_setting("color_looks")?.unwrap_or_default())
     }
 
-    fn save_color_looks(&self, looks: &[ColorLook]) -> Result<()> {
-        self.write_setting("color_looks", &looks)
+    fn change_color_looks(&self, change: ListChange<'_, ColorLook>) -> Result<bool> {
+        self.change_list("color_looks", |_, known| Ok(change(known)))
     }
 
     fn stills(&self, project: ProjectId) -> Result<Vec<Still>> {
@@ -325,8 +330,8 @@ impl SettingsRepository for SqliteRepository {
         Ok(saved.unwrap_or_default())
     }
 
-    fn save_stills(&self, project: ProjectId, stills: &[Still]) -> Result<()> {
-        self.write_setting(&format!("stills:{project}"), &stills)
+    fn change_stills(&self, project: ProjectId, change: ListChange<'_, Still>) -> Result<bool> {
+        self.change_list(&format!("stills:{project}"), |_, known| Ok(change(known)))
     }
 }
 
@@ -671,5 +676,63 @@ mod tests {
         programs[1].forget_version(project, known[0].id).unwrap();
         assert_eq!(programs[0].versions(project).unwrap(), known[1..]);
         assert!(programs[0].version(known[0].id).unwrap().is_none());
+    }
+
+    #[test]
+    fn stills_looks_and_effects_saved_at_once_by_two_programs_are_all_kept() {
+        const EACH: usize = 25;
+        let folder = tempfile::TempDir::new().unwrap();
+        let path = folder.path().join("data.db");
+        let project = ProjectId::generate();
+        let timeline = Timeline::new(domain::SequenceId::generate(), domain::Canvas::VERTICAL);
+        let timeline = timeline.unwrap();
+        let programs = [(); 2].map(|()| SqliteRepository::open(&path).unwrap());
+        std::thread::scope(|scope| {
+            for program in &programs {
+                scope.spawn(|| {
+                    for index in 0..EACH {
+                        let name = index.to_string();
+                        let still = Still {
+                            name: name.clone(),
+                            at: domain::TimeCode::ZERO,
+                            timeline: timeline.clone(),
+                        };
+                        let look = ColorLook {
+                            name: name.clone(),
+                            base: None,
+                            steps: Vec::new(),
+                        };
+                        let preset = EffectPreset {
+                            name,
+                            effects: Vec::new(),
+                        };
+                        let kept = program.change_stills(project, &mut |known| {
+                            known.push(still.clone());
+                            true
+                        });
+                        assert!(kept.unwrap());
+                        let kept = program.change_color_looks(&mut |known| {
+                            known.push(look.clone());
+                            true
+                        });
+                        assert!(kept.unwrap());
+                        let kept = program.change_effect_presets(&mut |known| {
+                            known.push(preset.clone());
+                            true
+                        });
+                        assert!(kept.unwrap());
+                    }
+                });
+            }
+        });
+        assert_eq!(programs[0].stills(project).unwrap().len(), 2 * EACH);
+        assert_eq!(programs[0].color_looks().unwrap().len(), 2 * EACH);
+        assert_eq!(programs[0].effect_presets().unwrap().len(), 2 * EACH);
+        let refused = programs[0].change_stills(project, &mut |known| {
+            known.clear();
+            false
+        });
+        assert!(!refused.unwrap());
+        assert_eq!(programs[1].stills(project).unwrap().len(), 2 * EACH);
     }
 }

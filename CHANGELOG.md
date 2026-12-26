@@ -48,6 +48,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - El editor redibujaba la ventana sin parar aunque no se hiciera nada.
 - Las miniaturas de un proyecto con muchos cortes tardaban el doble en aparecer.
 - Los colores elegidos para los textos salían más claros en la imagen.
+- Con dos ventanas abiertas, guardar a la vez imágenes fijas, estilos de color o efectos podía perder uno.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.
