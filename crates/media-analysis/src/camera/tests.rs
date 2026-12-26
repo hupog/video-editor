@@ -11,11 +11,7 @@ fn speck(x: i32, y: i32) -> f32 {
     f32::from(u8::try_from((mixed >> 16) & 0xff).unwrap())
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "a synthetic picture"
-)]
+#[expect(clippy::cast_possible_truncation, reason = "a synthetic picture")]
 fn scenery(x: f32, y: f32, grain: f32) -> f32 {
     let (x, y) = (x / grain, y / grain);
     let (left, top) = (x.floor(), y.floor());

@@ -244,12 +244,12 @@ async fn a_layer_that_hides_a_face_follows_the_steadied_picture() {
         .unwrap()
         .id;
     let (core, project) = (&setup.core, setup.project);
-    let places = |timeline: &TimelineDto| {
+    let moments = |timeline: &TimelineDto| {
         let mut all = clips(timeline, TrackType::Video).into_iter();
         all.find(|own| own.id == layer).unwrap().keyframes.len()
     };
-    let before = places(&core.mask_face(project, layer).await.unwrap());
+    let before = moments(&core.mask_face(project, layer).await.unwrap());
     stabilised(&setup, clip).await;
-    let after = places(&core.mask_face(project, layer).await.unwrap());
+    let after = moments(&core.mask_face(project, layer).await.unwrap());
     assert!(after > before, "{after} after {before}");
 }

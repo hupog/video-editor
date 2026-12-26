@@ -318,6 +318,16 @@ fn a_changed_project_file_cannot_bring_a_wrong_movement() {
             "{key}"
         );
     }
+    let mut wild = good;
+    wild["steps"] = serde_json::json!("014d7fff7fff7fff7fff".repeat(900));
+    let wild = serde_json::from_value::<CameraPath>(wild).unwrap();
+    for index in [0, 450, 899] {
+        let steady = steadied(&wild, 1.0);
+        assert!(steady.is_valid());
+        let view = smooth::view(&wild, steady, wild.time(index));
+        let place = view.source_of([0.0, 1.0], TALL);
+        assert!(place.iter().all(|side| side.is_finite()), "{view:?}");
+    }
     for (strength, zoom) in [(0.0, 1.0), (f32::NAN, 1.1), (0.5, 9.0), (2.0, 1.1)] {
         assert!(!Steady { strength, zoom }.is_valid());
     }

@@ -382,6 +382,7 @@ fn color_steps_look_the_same_inside_a_nested_clip() {
             height: Animated::Fixed(0.4),
             feather: 0.3,
             inverted: false,
+            follows: false,
         });
         let mut curved = ColorStep::named("curve");
         curved.curves.light = vec![[0.0, 0.2], [1.0, 0.8]];

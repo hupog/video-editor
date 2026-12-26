@@ -25,11 +25,7 @@ fn speck(x: i32, y: i32) -> f32 {
     f32::from(u8::try_from((mixed >> 16) & 0xff).unwrap())
 }
 
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
-    reason = "a synthetic picture"
-)]
+#[expect(clippy::cast_possible_truncation, reason = "a synthetic picture")]
 fn scenery(x: f32, y: f32, grain: f32) -> f32 {
     let (x, y) = (x / grain, y / grain);
     let (left, top) = (x.floor(), y.floor());
@@ -189,7 +185,12 @@ fn a_shaky_video_is_exported_steady_and_the_same_inside_a_nested_clip() {
         sequence: SequenceId::generate(),
     };
     let before = shake(&moves(&exported(&shot, folder.path(), "raw.mp4", &[])));
-    let after = exported(&shot, folder.path(), "steady.mp4", &[steady.clone()]);
+    let after = exported(
+        &shot,
+        folder.path(),
+        "steady.mp4",
+        std::slice::from_ref(&steady),
+    );
     let after = shake(&moves(&after));
     let nested = exported(&shot, folder.path(), "nested.mp4", &[steady, nest]);
     let nested = shake(&moves(&nested));

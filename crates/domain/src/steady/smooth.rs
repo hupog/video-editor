@@ -40,6 +40,12 @@ impl Place {
         }
     }
 
+    fn is_finite(self) -> bool {
+        [self.turn, self.growth, self.x, self.y]
+            .iter()
+            .all(|value| value.is_finite())
+    }
+
     fn part(self, share: f32) -> Self {
         Self {
             turn: self.turn * share,
@@ -184,7 +190,12 @@ impl Nearby {
             let weight = (-0.5 * (away / spread).powi(2)).exp();
             trend.add(weight, away, *place);
         }
-        own.undone().moved(trend.now())
+        let correction = own.undone().moved(trend.now());
+        if correction.is_finite() {
+            correction
+        } else {
+            Place::default()
+        }
     }
 }
 
