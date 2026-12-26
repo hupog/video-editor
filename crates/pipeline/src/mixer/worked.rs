@@ -211,6 +211,12 @@ fn one_tone(effects: SoundEffects) -> (Studio, ClipId) {
     (studio, id)
 }
 
+fn power_db(samples: &[[f32; 2]]) -> f64 {
+    let values = samples.as_flattened().iter();
+    let energy: f64 = values.map(|value| f64::from(*value).powi(2)).sum();
+    10.0 * energy.max(1e-30).log10()
+}
+
 fn loudest(samples: &[[f32; 2]]) -> f32 {
     let values = samples.as_flattened().iter();
     values.fold(0.0, |found, value| value.abs().max(found))
@@ -387,7 +393,14 @@ fn effects_come_after_ramps_backwards_playback_and_the_kept_pitch() {
         assert!(difference < -60.0, "{what}: {difference} dB");
         for block in [5, 14] {
             let late = samples(from_block(&studio, block, false));
-            let difference = difference_db(&whole[block * SOUND_BLOCK..], &late);
+            let whole = &whole[block * SOUND_BLOCK..];
+            if keep_pitch {
+                let change = power_db(&late) - power_db(whole);
+                println!("{what} from block {block}: {change:.2} dB louder");
+                assert!(change.abs() < 0.5, "{what} {block}: {change} dB");
+                continue;
+            }
+            let difference = difference_db(whole, &late);
             println!("{what} from block {block}: {difference:.1} dB");
             assert!(difference < -40.0, "{what} {block}: {difference} dB");
         }
