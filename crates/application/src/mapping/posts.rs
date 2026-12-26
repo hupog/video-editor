@@ -1,7 +1,5 @@
-use contracts::{
-    ContainerDto, LanguageDto, PlatformDto, PostDto, Preset, RatingDto, VideoCodecDto,
-};
-use domain::{Container, Encoding, Platform, Post, PostLanguage, Rating, VideoCodec};
+use contracts::{LanguageDto, PlatformDto, PostDto, RatingDto};
+use domain::{Platform, Post, PostLanguage, Rating};
 
 pub(crate) const fn rating(rating: Rating) -> RatingDto {
     match rating {
@@ -60,17 +58,5 @@ pub(crate) fn post_from(post: PostDto) -> Post {
         title: post.title,
         description: post.description,
         hashtags: post.hashtags,
-    }
-}
-
-pub(crate) const fn encoding(preset: &Preset) -> Encoding {
-    Encoding {
-        container: match preset.container {
-            ContainerDto::Mp4 => Container::Mp4,
-        },
-        codec: match preset.codec {
-            VideoCodecDto::H264 => VideoCodec::H264,
-        },
-        video_bit_rate: preset.video_bit_rate,
     }
 }

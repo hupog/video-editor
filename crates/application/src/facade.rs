@@ -1,6 +1,8 @@
 mod brand;
 mod effects;
 mod examples;
+mod exchange;
+mod exports;
 mod following;
 mod posts;
 mod rhythm;
@@ -25,26 +27,26 @@ use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
     AnalysisService, AssetDto, BoxStream, BrandService, BriefDto, CONTRACT_VERSION,
-    DictationService, EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, ExportDto,
-    ExportService, FormatDto, HabitDto, IntegrationEvent, JobId, JobKind, JobOutcome, JobService,
-    JobStatusDto, MediaLibraryService, PlatformDto, PlaybackService, PlaybackStateDto,
-    PreferenceDto, Preset, ProjectService, ProjectSummary, Result, SegmentDto, ServiceError,
-    SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto, TimelineDto, TimelineService,
+    DictationService, EditorialProfileDto, EventEnvelope, EventStream, ExampleChoiceDto, HabitDto,
+    IntegrationEvent, JobId, JobKind, JobOutcome, JobService, JobStatusDto, MediaLibraryService,
+    PlaybackService, PlaybackStateDto, PreferenceDto, ProjectService, ProjectSummary, Result,
+    SegmentDto, ServiceError, SettingsService, TextStyleDto, ThumbnailDto, TimelineCommandDto,
+    TimelineDto, TimelineService,
 };
 use domain::{
     AiCallLog, AiChoices, AiConnections, AiProvider, AiPurpose, Asset, AssetCatalog, AssetId,
     Brief, CancelFlag, Canvas, ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError,
-    Encoding, Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, FrameRate, Habit,
-    History, HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview,
-    MediaProbe, ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project,
-    ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode,
-    Timeline, Transform, VideoExporter, WebLibrary,
+    Encoding, Example, ExampleRepository, ExportRequest, FaceFinder, FontReader, Habit, History,
+    HistoryChange, LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe,
+    ModelChoice, Origin, OwnFiles, PlaybackEngine, PlaybackState, Preference, Project, ProjectId,
+    ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline,
+    Transform, VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -129,8 +131,6 @@ impl From<AiTask> for AiPurpose {
     }
 }
 
-const SOCIAL_LOUDNESS: f64 = -14.0;
-
 struct Shared {
     ports: Ports,
     open: Mutex<HashMap<ProjectId, History>>,
@@ -141,6 +141,7 @@ struct Shared {
     waveforms: Semaphore,
     beats: Mutex<Beats>,
     choosing: Mutex<CancelFlag>,
+    writing: Mutex<HashSet<PathBuf>>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -187,6 +188,7 @@ impl Core {
                 waveforms: Semaphore::new(1),
                 beats: Mutex::default(),
                 choosing: Mutex::default(),
+                writing: Mutex::default(),
                 events,
             }),
         }
@@ -780,7 +782,7 @@ impl Shared {
             if job.cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            found.push(self.read_asset(path)?);
+            found.push(self.recovered(id, self.read_asset(path)?)?);
             let total = f32::from(u16::try_from(paths.len()).unwrap_or(u16::MAX));
             job.progress(f32::from(done + 1) / total);
         }
@@ -821,6 +823,7 @@ impl Shared {
             output: self.light_copy(asset),
             loudness: None,
             encoding: Encoding::default(),
+            range: None,
         };
         self.ports
             .exporter
@@ -850,60 +853,6 @@ impl Shared {
             .publish(IntegrationEvent::AssetAnalyzed { asset_id: asset });
         Ok(JobOutcome::AssetAnalyzed { asset })
     }
-
-    fn export_requests(&self, id: ProjectId, options: &ExportDto) -> Result<Vec<ExportRequest>> {
-        let output =
-            std::path::absolute(&options.output).map_err(|error| mapping::internal(&error))?;
-        let assets = self.assets(id)?;
-        let timeline = self.with_history(id, |history| Ok(Arc::clone(history.timeline())))?;
-        if timeline.clips().next().is_none() {
-            return Err(invalid("the timeline is empty"));
-        }
-        let preset = options.platform.map(PlatformDto::preset);
-        let target = preset.map_or(SOCIAL_LOUDNESS, |preset| preset.loudness_lufs);
-        let loudness = options.social_loudness.then_some(target);
-        let encoding = preset.map_or_else(Encoding::default, mapping::posts::encoding);
-        let usual = preset.filter(|_| options.formats.is_empty());
-        let formats = usual.map_or_else(|| options.formats.clone(), |preset| vec![preset.format]);
-        let known = catalog(&assets);
-        let request = |timeline, output| ExportRequest {
-            timeline,
-            assets: assets
-                .iter()
-                .map(|asset| (asset.id, asset.clone()))
-                .collect(),
-            output,
-            loudness,
-            encoding,
-        };
-        let mut requests = Vec::new();
-        for format in &formats {
-            let mut commands = manual::change_format(&timeline, &assets, *format);
-            commands.extend(preset.and_then(|preset| at_rate(&timeline, *format, preset)));
-            let changed = domain::apply(&timeline, &commands, &known)
-                .map_err(|error| mapping::edit(&error))?;
-            let file = if formats.len() > 1 {
-                named(&output, format.file_suffix())
-            } else if preset.is_some() {
-                unused(&output)
-            } else {
-                output.clone()
-            };
-            requests.push(request(Arc::new(changed), file));
-        }
-        if requests.is_empty() {
-            requests.push(request(timeline, output));
-        }
-        let replaces = |request: &ExportRequest| {
-            assets
-                .iter()
-                .any(|asset| same_file(&asset.path, &request.output))
-        };
-        if requests.iter().any(replaces) {
-            return Err(invalid("the output would replace a source file"));
-        }
-        Ok(requests)
-    }
 }
 
 fn file_name(asset: &Asset) -> String {
@@ -924,41 +873,11 @@ fn speaks(request: &TimelineCommandDto) -> bool {
     }
 }
 
-fn at_rate(timeline: &Timeline, format: FormatDto, preset: &Preset) -> Option<EditCommand> {
-    let (width, height) = format.size();
-    let canvas = Canvas {
-        frame_rate: FrameRate::new(preset.frames_per_second, 1).ok()?,
-        ..timeline.canvas().with_size(width, height)
-    };
-    Some(EditCommand::SetCanvas { canvas })
-}
-
-fn named(output: &Path, suffix: &str) -> PathBuf {
-    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    unused(&output.with_file_name(format!("{stem}-{suffix}.mp4")))
-}
-
-fn unused(output: &Path) -> PathBuf {
-    let stem = output.file_stem().unwrap_or_default().to_string_lossy();
-    let mut free = output.to_owned();
-    let mut copy = 2;
-    while free.exists() {
-        free = output.with_file_name(format!("{stem} ({copy}).mp4"));
-        copy += 1;
-    }
-    free
-}
-
 pub(crate) fn catalog(assets: &[Asset]) -> AssetCatalog {
     assets
         .iter()
         .map(|asset| (asset.id, asset.facts()))
         .collect()
-}
-
-fn same_file(source: &Path, output: &Path) -> bool {
-    let resolve = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    resolve(source) == resolve(output)
 }
 
 fn fingerprint(path: &PathBuf) -> std::io::Result<String> {
@@ -1397,40 +1316,6 @@ fn check_luts(commands: &[TimelineCommandDto]) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[async_trait]
-impl ExportService for Core {
-    async fn export(&self, project: Uuid, options: ExportDto) -> Result<JobId> {
-        let id = ProjectId::from_uuid(project);
-        let requests = self.shared.export_requests(id, &options)?;
-        let shared = Arc::clone(&self.shared);
-        Ok(self.jobs.spawn(JobKind::Export, Lane::Heavy, move |job| {
-            blocking(move || {
-                let total = f32::from(u8::try_from(requests.len()).unwrap_or(u8::MAX));
-                let mut paths = Vec::new();
-                for (request, done) in requests.iter().zip(0_u8..) {
-                    let report = |value| job.progress((f32::from(done) + value) / total);
-                    let beside = shared.deliver(request, options.subtitles, &job, &report)?;
-                    paths.push(request.output.display().to_string());
-                    paths.extend(beside.map(|path| path.display().to_string()));
-                }
-                if let Some(request) = requests.first()
-                    && let Err(error) = shared.learn(id, &request.timeline)
-                {
-                    tracing::warn!(%error, "the corrections were not remembered");
-                }
-                if let Some(request) = requests.first()
-                    && let Err(error) = shared
-                        .without_brand(id, &request.timeline)
-                        .and_then(|plain| shared.remember_style(id, &plain))
-                {
-                    tracing::warn!(%error, "the style was not remembered");
-                }
-                Ok(JobOutcome::Exported { paths })
-            })
-        }))
-    }
 }
 
 #[async_trait]

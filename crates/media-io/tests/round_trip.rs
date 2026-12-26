@@ -1,6 +1,8 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
-use domain::{CancelFlag, Encoding, FrameRate, MediaKind, MediaProbe, TimeCode, TimeRange};
+use domain::{
+    CancelFlag, Encoding, FrameRate, MediaKind, MediaProbe, TimeCode, TimeRange, VideoCodec,
+};
 use media_io::{AudioFormat, Mp4Writer, Nv12, Probe, VideoFormat, VideoReader, read_audio};
 use std::path::{Path, PathBuf};
 
@@ -35,13 +37,21 @@ fn write_seconds(writer: &mut Mp4Writer, seconds: usize) {
 }
 
 fn create(path: &Path) -> Mp4Writer {
+    create_with(path, VideoCodec::H264)
+}
+
+fn create_with(path: &Path, codec: VideoCodec) -> Mp4Writer {
+    let encoding = Encoding {
+        codec,
+        ..Encoding::default()
+    };
     Mp4Writer::create(
         path,
         VideoFormat {
             width: SIZE.0,
             height: SIZE.1,
             frame_rate: FrameRate::FPS_30,
-            encoding: Encoding::default(),
+            encoding,
         },
     )
     .unwrap()
@@ -204,4 +214,21 @@ fn thumbnails_of_one_reader_are_the_ones_of_a_new_reader() {
     }
     drop(reader);
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn h265_shows_the_same_pictures_with_any_encoder() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.mp4");
+    let mut writer = create_with(&path, VideoCodec::H265);
+    println!("encoder: {}", writer.encoder_name());
+    write_seconds(&mut writer, 2);
+    writer.finish().unwrap();
+    let mut reader = VideoReader::open(&path).unwrap();
+    for (moment, bright) in [(50, true), (500, false), (1050, true), (1900, false)] {
+        let picture = reader.picture_at(TimeCode::from_millis(moment)).unwrap();
+        let picture = picture.unwrap();
+        assert_eq!(picture.plane(0)[0] > 120, bright, "{moment}");
+        assert!(picture.plane(1)[0].abs_diff(128) <= 2);
+    }
 }

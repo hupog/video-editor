@@ -1,9 +1,10 @@
 use super::{Script, finish, setup};
 use async_trait::async_trait;
 use contracts::{
-    CreditDto, JobState, LicenseTermsDto, MediaLibraryService, PlaceMode, ServiceError,
-    TICKS_PER_SECOND, TimelineCommandDto, TimelineService, WebItemDto, WebKindDto, WebMediaService,
-    WebQueryDto, WebSourceDto,
+    CreditDto, ExchangeKindDto, ExchangeService, ImportEditDto, JobState, LicenseTermsDto,
+    MediaLibraryService, PlaceMode, ProjectService, ServiceError, TICKS_PER_SECOND,
+    TimelineCommandDto, TimelineService, WebItemDto, WebKindDto, WebMediaService, WebQueryDto,
+    WebSourceDto,
 };
 use domain::{Credit, LicenseTerms, MediaKind, WebError, WebItem, WebLibrary, WebPage, WebQuery};
 use std::path::{Path, PathBuf};
@@ -124,6 +125,43 @@ async fn a_web_file_is_imported_with_its_credit_and_named_only_when_used() {
             "«olas» · Ana · CC BY 4.0 · https://creativecommons.org/licenses/by/4.0 · https://example.org/olas"
         ]
     );
+}
+
+#[tokio::test]
+async fn a_web_file_found_again_after_bringing_an_edit_keeps_its_credit() {
+    let setup = setup(Script::new(false, Vec::new())).await;
+    let item = found(&setup.core, "olas").await.unwrap();
+    let job = setup.core.add_from_web(setup.project, item).await.unwrap();
+    finish(&setup.core, job).await;
+    let assets = setup.core.assets(setup.project).await.unwrap();
+    let added = assets.iter().find(|asset| asset.credit.is_some()).unwrap();
+    let revision = setup.core.snapshot(setup.project).await.unwrap().revision;
+    let place = TimelineCommandDto::PlaceAsset {
+        asset: added.id,
+        source_start_ticks: 0,
+        duration_ticks: TICKS_PER_SECOND,
+        track: None,
+        at_ticks: 0,
+        mode: PlaceMode::Insert,
+    };
+    let placed = setup.core.apply(setup.project, revision, vec![place]);
+    placed.await.unwrap();
+    let output = setup.folder.path().join("corte.fcpxml");
+    let output = output.display().to_string();
+    let kind = ExchangeKindDto::Fcpxml;
+    let sent = setup.core.export_edit(setup.project, kind, output, false);
+    let edit = ImportEditDto {
+        path: sent.await.unwrap().path,
+        folders: Vec::new(),
+        frame_rate: None,
+    };
+    let other = setup.core.create("Otro".into()).await.unwrap().id;
+    setup.core.import_edit(other, edit).await.unwrap();
+    assert_eq!(credited(&setup.core, other).await, Vec::<String>::new());
+    let again = setup.core.import(other, vec![added.path.clone()]);
+    finish(&setup.core, again.await.unwrap()).await;
+    assert_eq!(setup.core.assets(other).await.unwrap().len(), 1);
+    assert_eq!(credited(&setup.core, other).await.len(), 1);
 }
 
 #[tokio::test]

@@ -152,11 +152,13 @@ fn keep_within<Known>(images: &mut Vec<(Known, Arc<TextImage>)>, most: usize) {
     images.drain(..gone);
 }
 
+type SizedShape = (Shape, (u32, u32));
+
 pub struct TextEngine {
     fonts: FontSystem,
     glyphs: SwashCache,
     images: Vec<(Request, Arc<TextImage>)>,
-    shapes: Vec<((Shape, (u32, u32)), Arc<TextImage>)>,
+    shapes: Vec<(SizedShape, Arc<TextImage>)>,
     kit: KitFonts,
 }
 

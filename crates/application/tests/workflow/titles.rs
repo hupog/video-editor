@@ -181,6 +181,21 @@ async fn subtitles_are_burned_or_written_beside_the_video() {
     let written = std::fs::read_to_string(&paths[1]).unwrap();
     assert!(written.starts_with("WEBVTT"));
     assert_eq!(*watching.0.lock().unwrap(), [true, false, true]);
+    let part = ExportDto {
+        subtitles: SubtitleOutputDto::Both(SubtitleFormatDto::Srt),
+        settings: ExportSettingsDto {
+            range_ticks: Some((4_500 * TICKS_PER_SECOND / 1000, 10 * TICKS_PER_SECOND)),
+            ..ExportSettingsDto::default()
+        },
+        ..options(folder.path().join("parte.mp4").display().to_string())
+    };
+    let job = core.export(project, part).await.unwrap();
+    finish(&core, job).await;
+    let part = std::fs::read_to_string(folder.path().join("parte.srt")).unwrap();
+    assert!(
+        part.starts_with("1\n00:00:00,000 --> 00:00:00,500\nAdiós"),
+        "{part}"
+    );
     let text = folder.path().join("aparte.vtt").display().to_string();
     core.export_subtitles(project, text.clone()).await.unwrap();
     assert_eq!(std::fs::read_to_string(&text).unwrap(), written);

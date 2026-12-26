@@ -3,9 +3,9 @@
 use bootstrap::{Config, Core, start};
 use contracts::{
     BrandFileKindDto, BrandKitDto, BrandService, BrandTemplateDto, CaptionLook, CornerDto,
-    ExportDto, ExportService, JobId, JobOutcome, JobService, JobState, MediaLibraryService,
-    PlaceMode, ProjectService, TICKS_PER_SECOND, TextStyleDto, ThumbnailDto, TimelineCommandDto,
-    TimelineService,
+    ExportDto, ExportService, ExportSettingsDto, JobId, JobOutcome, JobService, JobState,
+    MediaLibraryService, PlaceMode, ProjectService, TICKS_PER_SECOND, TextStyleDto, ThumbnailDto,
+    TimelineCommandDto, TimelineService,
 };
 use domain::{Encoding, FrameRate, SettingsFacts};
 use media_io::{Mp4Writer, Nv12, VideoFormat};
@@ -183,6 +183,7 @@ async fn a_kit_from_another_computer_is_seen_in_the_exported_video() {
         formats: Vec::new(),
         social_loudness: false,
         platform: None,
+        settings: ExportSettingsDto::default(),
         subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();

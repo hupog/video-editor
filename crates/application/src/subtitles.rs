@@ -4,8 +4,8 @@ use crate::manual::{caption_destination, caption_style, caption_track, retimed};
 use crate::mapping::invalid;
 use contracts::{Result, SubtitleFormatDto};
 use domain::{
-    Clip, ClipId, Content, EditCommand, Placement, TICKS_PER_SECOND, TextStyle, TimeCode, Timeline,
-    TrackKind,
+    Clip, ClipId, Content, EditCommand, Placement, TICKS_PER_SECOND, TextStyle, TimeCode,
+    TimeRange, Timeline, TrackKind,
 };
 use std::fmt::Write;
 
@@ -247,6 +247,16 @@ pub(crate) fn cues(timeline: &Timeline) -> Vec<Cue> {
         .collect();
     cues.sort_by_key(|cue| cue.start);
     cues
+}
+
+pub(crate) fn within(cues: Vec<Cue>, part: TimeRange) -> Vec<Cue> {
+    let cut = |cue: Cue| Cue {
+        start: cue.start.max(part.start()) - part.start(),
+        end: cue.end.min(part.end()) - part.start(),
+        ..cue
+    };
+    let cut = cues.into_iter().map(cut);
+    cut.filter(|cue| cue.start < cue.end).collect()
 }
 
 fn in_lines(words: &[&str], style: &TextStyle) -> String {
