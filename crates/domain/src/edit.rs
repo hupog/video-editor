@@ -3,6 +3,7 @@ use crate::effects::{BlendMode, Effect};
 use crate::graphics::{Graphic, Shape};
 use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
 use crate::pace::Pace;
+use crate::steady::CameraPath;
 use crate::time::{Speed, TimeCode};
 use crate::timeline::{
     AssetCatalog, Canvas, Clip, ColorAdjust, Content, LONGEST_EDIT, Lut, Marker, Mask, Sound,
@@ -12,6 +13,7 @@ use crate::timeline::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::sync::Arc;
 use thiserror::Error;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -237,6 +239,11 @@ pub enum EditCommand {
         clip: ClipId,
         shape: Shape,
     },
+    Stabilise {
+        clip: ClipId,
+        strength: Option<f32>,
+        path: Option<Arc<CameraPath>>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -374,6 +381,11 @@ impl Timeline {
             EditCommand::Nest { clips, sequence } => self.nest(clips, *sequence),
             EditCommand::Unnest { clip } => self.unnest(*clip),
             EditCommand::InNested { sequence, commands } => self.edit_inside(*sequence, commands),
+            EditCommand::Stabilise {
+                clip,
+                strength,
+                path,
+            } => self.stabilise(*clip, *strength, path.as_ref()),
             _ => self.edit_properties(command),
         }
     }

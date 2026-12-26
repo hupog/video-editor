@@ -324,6 +324,7 @@ fn a_moving_mask_is_drawn_where_it_is_at_each_moment() {
         height: Animated::Fixed(0.125),
         feather: 0.0,
         inverted: false,
+        follows: false,
     });
     for (millis, lit) in [(500, 16), (1000, 32), (1499, 48)] {
         let layers = layers_at(&timeline, TimeCode::from_millis(millis));

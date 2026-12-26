@@ -146,6 +146,7 @@ impl Timeline {
     pub fn opened(&self, id: SequenceId) -> Option<Self> {
         self.sequence(id).map(|_| Self {
             nested: self.nested.clone(),
+            paths: self.paths.clone(),
             ..self.only(id)
         })
     }
@@ -160,6 +161,7 @@ impl Timeline {
             text_style: self.text_style.clone(),
             nested: Vec::new(),
             unbranded: self.unbranded,
+            paths: Vec::new(),
         }
     }
 

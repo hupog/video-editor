@@ -22,6 +22,7 @@ mod project;
 mod publishing;
 mod rhythm;
 mod sound;
+mod steady;
 mod support;
 mod time;
 mod timeline;
@@ -74,6 +75,9 @@ pub use project::{
 pub use publishing::{Platform, Post, PostLanguage, Rating, Ratings};
 pub use rhythm::{beats_in, music, tempo};
 pub use sound::{BANDS, Band, Compressor, DeEsser, Equalizer, Gate, Reverb, SoundEffects};
+pub use steady::{
+    CameraMove, CameraPath, MAX_CAMERA_STEPS, SeenFrame, Steadied, Steady, SteadyView,
+};
 pub use support::{
     AiCall, AiCallLog, AiOutcome, AiPurpose, Graphics, LogLine, Machine, OwnFiles, SettingsFacts,
     SpaceUse, StoredFile, UNFINISHED_PREFIX, UNFINISHED_SUFFIX,

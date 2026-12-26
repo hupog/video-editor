@@ -1,6 +1,7 @@
 use crate::edit::{EditCommand, EditError, apply};
 use crate::ids::{ClipId, SequenceId, TrackId};
 use crate::nesting::check_nesting;
+use crate::steady::CameraPath;
 use crate::timeline::{
     AssetCatalog, Canvas, Clip, Marker, Sequence, TextStyle, Timeline, Track, TrackKind, TrackState,
 };
@@ -72,6 +73,8 @@ pub struct Delta {
     nested: Vec<(SequenceId, Delta)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dropped: Vec<SequenceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    paths: Option<Vec<Arc<CameraPath>>>,
 }
 
 impl Delta {
@@ -107,6 +110,7 @@ impl Delta {
                 .map(|sequence| sequence.id)
                 .filter(|id| to.sequence(*id).is_none())
                 .collect(),
+            paths: (from.paths != to.paths).then(|| to.paths.clone()),
         }
     }
 
@@ -116,6 +120,7 @@ impl Delta {
             && self.removals.is_empty()
             && self.nested.is_empty()
             && self.dropped.is_empty()
+            && self.paths.is_none()
     }
 
     #[must_use]
@@ -168,6 +173,7 @@ impl Delta {
                 })
                 .collect(),
             nested,
+            paths: self.paths.clone().unwrap_or_else(|| timeline.paths.clone()),
         };
         result.normalize();
         result
@@ -278,7 +284,7 @@ impl History {
             return false;
         };
         let next = delta(&step).apply_to(&self.timeline);
-        if check_nesting(&next).is_err() {
+        if check_nesting(&next).is_err() || next.check_paths().is_err() {
             stacks(self).0.push(step);
             return false;
         }

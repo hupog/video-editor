@@ -253,6 +253,7 @@ fn a_mask_stays_on_the_picture_when_the_clip_moves() {
             height: Animated::Fixed(1.0),
             feather: 0.0,
             inverted: false,
+            follows: false,
         }),
         ..ColorStep::default()
     };

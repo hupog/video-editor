@@ -7,11 +7,13 @@ use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId
 use crate::nesting::{MAX_DEPTH, check_nesting};
 use crate::pace::{Direction, Pace};
 use crate::sound::SoundEffects;
+use crate::steady::{CameraPath, Steady};
 use crate::time::{FrameRate, Speed, TimeCode, TimeRange};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use thiserror::Error;
 
 const MAX_DUCK_DB: f32 = 60.0;
@@ -191,6 +193,8 @@ pub struct Mask {
     pub height: Animated,
     pub feather: f32,
     pub inverted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follows: bool,
 }
 
 impl Mask {
@@ -418,6 +422,8 @@ pub struct Clip {
     pub camera: CameraLog,
     #[serde(default, skip_serializing_if = "Graphic::is_plain")]
     pub graphic: Graphic,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steady: Option<Steady>,
 }
 
 impl Clip {
@@ -445,6 +451,7 @@ impl Clip {
             color_steps: Vec::new(),
             camera: CameraLog::None,
             graphic: Graphic::default(),
+            steady: None,
         }
     }
 
@@ -562,6 +569,7 @@ impl Clip {
             && is_valid_stack(&self.effects)
             && are_valid_steps(&self.color_steps)
             && self.graphic.is_valid()
+            && self.steady.is_none_or(Steady::is_valid)
             && !matches!(&self.content, Content::Shape { shape } if !shape.is_valid())
     }
 }
@@ -701,6 +709,8 @@ pub enum Violation {
     NestedTooDeep,
     #[error("the nested sequences have too many clips")]
     NestedTooLarge,
+    #[error("the project keeps too much measured camera movement")]
+    TooMuchCamera,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -778,6 +788,8 @@ pub struct Timeline {
     pub(crate) nested: Vec<Sequence>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unbranded: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) paths: Vec<Arc<CameraPath>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -793,6 +805,8 @@ struct RawTimeline {
     nested: Vec<Sequence>,
     #[serde(default)]
     unbranded: bool,
+    #[serde(default)]
+    paths: Vec<Arc<CameraPath>>,
 }
 
 impl TryFrom<RawTimeline> for Timeline {
@@ -807,6 +821,7 @@ impl TryFrom<RawTimeline> for Timeline {
             text_style: raw.text_style,
             nested: raw.nested,
             unbranded: raw.unbranded,
+            paths: raw.paths,
         };
         timeline.normalize();
         timeline.validate_structure()?;
@@ -824,6 +839,7 @@ impl Timeline {
             text_style: TextStyle::default(),
             nested: Vec::new(),
             unbranded: false,
+            paths: Vec::new(),
         };
         timeline.validate_structure()?;
         Ok(timeline)
@@ -934,6 +950,7 @@ impl Timeline {
             return Err(Violation::InvalidTextStyle);
         }
         self.scopes().try_for_each(validate_tracks)?;
+        self.check_paths()?;
         check_nesting(self)
     }
 }

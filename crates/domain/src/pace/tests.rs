@@ -229,6 +229,7 @@ fn any_paced() -> impl Strategy<Value = Clip> {
             height: Animated::Fixed(0.5),
             feather: 0.0,
             inverted: false,
+            follows: false,
         });
         clip.change_speed(Speed::new(num, den).unwrap()).unwrap();
         let mut clip = with_ramp(clip, &points);

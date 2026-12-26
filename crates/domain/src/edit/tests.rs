@@ -700,6 +700,7 @@ fn a_moving_mask_stays_on_its_picture_when_the_speed_or_the_source_changes() {
         height: Animated::Fixed(0.2),
         feather: 0.1,
         inverted: false,
+        follows: false,
     };
     let set_mask = EditCommand::SetMask {
         clip,
