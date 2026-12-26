@@ -308,7 +308,7 @@ impl Compositor {
             texture.size(),
         );
         self.gpu.queue.submit([encoder.finish()]);
-        self.wait_for(buffer)?;
+        wait_for(&self.gpu, buffer)?;
         let content = buffer.slice(..).get_mapped_range().to_vec();
         buffer.unmap();
         Ok(content)
@@ -346,24 +346,8 @@ impl Compositor {
         self.read(luma_bytes)
     }
 
-    fn wait_for(&self, buffer: &wgpu::Buffer) -> Result<(), RenderError> {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        buffer
-            .slice(..)
-            .map_async(wgpu::MapMode::Read, move |result| {
-                if sender.send(result).is_err() {
-                    tracing::debug!("a rendered frame was no longer needed");
-                }
-            });
-        self.gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
-        if let Ok(result) = receiver.recv() {
-            result?;
-        }
-        Ok(())
-    }
-
     fn read(&self, luma_bytes: u64) -> Result<Nv12Frame, RenderError> {
-        self.wait_for(&self.readback)?;
+        wait_for(&self.gpu, &self.readback)?;
         let frame = Nv12Frame {
             luma: self
                 .readback
@@ -568,7 +552,7 @@ const SAME_SHAPE: wgpu::BlendState = wgpu::BlendState {
     ..wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
 };
 
-fn pipeline(
+pub(crate) fn pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     (vertex, fragment): (&str, &str),
@@ -609,7 +593,7 @@ fn pipeline(
     })
 }
 
-fn linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+pub(crate) fn linear_sampler(device: &wgpu::Device) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
@@ -816,7 +800,7 @@ fn texture(device: &wgpu::Device, shape: Shape, usage: wgpu::TextureUsages) -> w
     })
 }
 
-fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
+pub(crate) fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
@@ -833,7 +817,23 @@ fn write(queue: &wgpu::Queue, texture: &wgpu::Texture, data: &[u8], stride: usiz
     );
 }
 
-fn begin<'a>(
+pub(crate) fn wait_for(gpu: &GpuHandle, buffer: &wgpu::Buffer) -> Result<(), RenderError> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            if sender.send(result).is_err() {
+                tracing::debug!("a rendered frame was no longer needed");
+            }
+        });
+    gpu.device.poll(wgpu::PollType::wait_indefinitely())?;
+    if let Ok(result) = receiver.recv() {
+        result?;
+    }
+    Ok(())
+}
+
+pub(crate) fn begin<'a>(
     encoder: &'a mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
 ) -> wgpu::RenderPass<'a> {
