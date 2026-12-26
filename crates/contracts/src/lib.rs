@@ -4,6 +4,7 @@ mod events;
 mod examples;
 mod model;
 mod nesting;
+mod options;
 mod platforms;
 mod posts;
 mod services;
@@ -16,6 +17,7 @@ pub use events::{EventEnvelope, IntegrationEvent};
 pub use examples::{CaptionUseDto, ExampleChoiceDto, ExampleDto, ExampleService, RatingDto};
 pub use model::*;
 pub use nesting::NestedDto;
+pub use options::{Area, ClipType, Level, ToolOption, Words, option, options};
 pub use platforms::{ContainerDto, LengthNotice, PlatformDto, Preset, VideoCodecDto};
 pub use posts::{PostDto, PostService, hashtags, letters};
 pub use services::{
