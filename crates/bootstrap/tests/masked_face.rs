@@ -6,6 +6,7 @@ use contracts::{
     JobService, JobState, KeyframeDto, LookDto, LookProperty, MediaLibraryService, PlaceMode,
     ProjectService, TICKS_PER_SECOND, TimelineCommandDto, TimelineDto, TimelineService,
 };
+use domain::SettingsFacts;
 use std::path::Path;
 use std::time::Instant;
 use tempfile::TempDir;
@@ -91,6 +92,8 @@ async fn the_mask_of_an_adjustment_layer_follows_a_real_detected_face() {
         data_dir: folder.path().join("data"),
         speech_model: None,
         ollama_url: String::new(),
+        light_copies_limit: u64::MAX,
+        facts: SettingsFacts::default(),
     })
     .unwrap();
     let video = folder.path().join("moving.mp4");
