@@ -167,11 +167,9 @@ pub struct Compositor {
     luma: wgpu::RenderPipeline,
     chroma: wgpu::RenderPipeline,
     texture_layout: wgpu::BindGroupLayout,
-    cube_layout: wgpu::BindGroupLayout,
+    shared: Shared,
     no_cube: wgpu::BindGroup,
     cubes: HashMap<String, wgpu::BindGroup>,
-    uniforms: wgpu::Buffer,
-    uniform_group: wgpu::BindGroup,
     composed: wgpu::TextureView,
     luma_group: wgpu::BindGroup,
     chroma_group: wgpu::BindGroup,
@@ -192,9 +190,8 @@ impl Compositor {
         let shader = device.create_shader_module(wgpu::include_wgsl!("compositor.wgsl"));
         let uniform_layout = uniform_layout(device);
         let texture_layout = texture_layout(device);
-        let cube_layout = cube_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            bind_group_layouts: &[&uniform_layout, &texture_layout, &cube_layout],
+            bind_group_layouts: &[&uniform_layout, &texture_layout],
             ..wgpu::PipelineLayoutDescriptor::default()
         });
         let pass = |vertex, fragment, format, layout| {
@@ -212,8 +209,11 @@ impl Compositor {
         let chroma = pass("screen", "chroma", wgpu::TextureFormat::Rg8Unorm, None);
         let sampling = pass("screen", "sample", wgpu::TextureFormat::Rgba8Unorm, None);
         let sampler = linear_sampler(device);
-        let uniforms = uniform_buffer(device);
-        let uniform_group = uniform_group(device, &uniform_layout, &uniforms, &sampler);
+        let shared = Shared {
+            layout: uniform_layout,
+            uniforms: uniform_buffer(device),
+            sampler: sampler.clone(),
+        };
         let target = wgpu::TextureUsages::RENDER_ATTACHMENT;
         let composed = view(&composed_target(device, size));
         let backdrop = backdrop(device, &texture_layout, size);
@@ -268,12 +268,10 @@ impl Compositor {
             backdrop,
             luma,
             chroma,
-            no_cube: cube_group(&gpu, &cube_layout, &NEUTRAL),
+            no_cube: uniform_group(&gpu, &shared, &NEUTRAL),
             texture_layout,
-            cube_layout,
+            shared,
             cubes: HashMap::new(),
-            uniforms,
-            uniform_group,
             composed,
             planes,
             readback,
@@ -435,7 +433,7 @@ impl Compositor {
             if let Some(grading) = drawing.grading
                 && !self.cubes.contains_key(grading.name)
             {
-                let group = cube_group(&self.gpu, &self.cube_layout, grading.cube);
+                let group = uniform_group(&self.gpu, &self.shared, grading.cube);
                 self.cubes.insert(grading.name.to_owned(), group);
             }
             self.write_uniforms(index, &uniforms(drawing, self.size));
@@ -460,7 +458,7 @@ impl Compositor {
 
     fn write_uniforms(&self, slot: usize, uniforms: &Uniforms) {
         self.gpu.queue.write_buffer(
-            &self.uniforms,
+            &self.shared.uniforms,
             (slot * UNIFORM_STRIDE) as u64,
             bytemuck::bytes_of(uniforms),
         );
@@ -482,25 +480,11 @@ impl Compositor {
             (Pixels::Below, _) => (&self.adjusted, &self.backdrop.1),
             _ => return,
         };
-        self.fill(pass, pipeline, textures, slot);
         let cube = drawing
             .grading
             .and_then(|grading| self.cubes.get(grading.name));
-        pass.set_bind_group(2, cube.unwrap_or(&self.no_cube), &[]);
-        pass.draw(0..4, 0..1);
-    }
-
-    fn fill(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &wgpu::RenderPipeline,
-        textures: &wgpu::BindGroup,
-        slot: usize,
-    ) {
-        let offset = u32::try_from(slot * UNIFORM_STRIDE).unwrap_or(0);
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &self.uniform_group, &[offset]);
-        pass.set_bind_group(1, textures, &[]);
+        let shared = cube.unwrap_or(&self.no_cube);
+        draw_quad(pass, pipeline, [shared, textures], slot);
     }
 
     fn plan(&mut self, drawings: &[Drawing<'_>]) -> Vec<Option<Worked>> {
@@ -605,9 +589,8 @@ impl Compositor {
         if is_below {
             let textures = same_everywhere(&self.gpu.device, &self.texture_layout, result);
             let mut pass = pass_over(encoder, target, wgpu::LoadOp::Load);
-            self.fill(&mut pass, &self.adjusted, &textures, index);
-            pass.set_bind_group(2, &self.no_cube, &[]);
-            pass.draw(0..4, 0..1);
+            let groups = [&self.no_cube, &textures];
+            draw_quad(&mut pass, &self.adjusted, groups, index);
         } else if drawing.blend == BlendMode::Normal {
             let pictures = [result, result];
             passes.draw(encoder, Work::Placed, pictures, target, worked.finish);
@@ -741,6 +724,19 @@ impl Compositor {
     }
 }
 
+fn draw_quad(
+    pass: &mut wgpu::RenderPass<'_>,
+    pipeline: &wgpu::RenderPipeline,
+    [shared, textures]: [&wgpu::BindGroup; 2],
+    slot: usize,
+) {
+    let offset = u32::try_from(slot * UNIFORM_STRIDE).unwrap_or(0);
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, shared, &[offset]);
+    pass.set_bind_group(1, textures, &[]);
+    pass.draw(0..4, 0..1);
+}
+
 const SAME_SHAPE: wgpu::BlendState = wgpu::BlendState {
     alpha: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::Zero,
@@ -836,32 +832,6 @@ fn composed_target(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
     texture(device, shape, usage)
 }
 
-fn uniform_group(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    uniforms: &wgpu::Buffer,
-    sampler: &wgpu::Sampler,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: None,
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                    buffer: uniforms,
-                    offset: 0,
-                    size: NonZeroU64::new(size_of::<Uniforms>() as u64),
-                }),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-        ],
-    })
-}
-
 fn uniform_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: None,
@@ -880,6 +850,16 @@ fn uniform_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 binding: 1,
                 visibility: wgpu::ShaderStages::FRAGMENT,
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
                 count: None,
             },
         ],
@@ -924,23 +904,13 @@ static NEUTRAL: Cube = Cube {
     colors: Vec::new(),
 };
 
-fn cube_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: None,
-        entries: &[wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D3,
-                multisampled: false,
-            },
-            count: None,
-        }],
-    })
+struct Shared {
+    layout: wgpu::BindGroupLayout,
+    uniforms: wgpu::Buffer,
+    sampler: wgpu::Sampler,
 }
 
-fn cube_group(gpu: &GpuHandle, layout: &wgpu::BindGroupLayout, cube: &Cube) -> wgpu::BindGroup {
+fn uniform_group(gpu: &GpuHandle, shared: &Shared, cube: &Cube) -> wgpu::BindGroup {
     let side = u32::try_from(cube.size).unwrap_or(0).max(1);
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("cube"),
@@ -976,11 +946,25 @@ fn cube_group(gpu: &GpuHandle, layout: &wgpu::BindGroupLayout, cube: &Cube) -> w
     }
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: None,
-        layout,
-        entries: &[wgpu::BindGroupEntry {
-            binding: 0,
-            resource: wgpu::BindingResource::TextureView(&view(&texture)),
-        }],
+        layout: &shared.layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &shared.uniforms,
+                    offset: 0,
+                    size: NonZeroU64::new(size_of::<Uniforms>() as u64),
+                }),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(&shared.sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&view(&texture)),
+            },
+        ],
     })
 }
 

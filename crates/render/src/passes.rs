@@ -51,8 +51,8 @@ impl Passes {
         let pipeline = |entry, blend| pipeline(device, &shader, entry, &layout, blend);
         let over = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
         let target = |level: usize| {
-            let side = |length: u32| (length >> level).max(1);
-            [0, 1].map(|_| target(device, (side(size.0), side(size.1))))
+            let shorter = |length: u32| (length >> level).max(1);
+            [0, 1].map(|_| target(device, (shorter(size.0), shorter(size.1))))
         };
         Self {
             effect: pipeline("effect", None),

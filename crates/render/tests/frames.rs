@@ -9,6 +9,7 @@ use render::{
     Compositor, Drawing, Grading, MaskArea, Matrix, Nv12Frame, Pixels, Planes, SampleDepth,
     TransferCurve, headless_gpu, layers_at,
 };
+use video_surface::GpuHandle;
 
 const CANVAS: (u32, u32) = (64, 128);
 const SOURCE: usize = 64;
@@ -389,4 +390,26 @@ fn a_frame_draws_a_bounded_number_of_nested_clips_apart() {
     assert!(shown(32) > 200);
     assert!(shown(33) < 20);
     assert!(shown(32) > 200);
+}
+
+#[test]
+fn the_picture_is_drawn_on_the_limited_device_of_the_interface() {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::from_env_or_default());
+    let options = wgpu::RequestAdapterOptions::default();
+    let adapter = pollster::block_on(instance.request_adapter(&options)).unwrap();
+    let descriptor = wgpu::DeviceDescriptor {
+        required_limits: wgpu::Limits {
+            max_bind_groups: 2,
+            max_non_sampler_bindings: 2048,
+            ..wgpu::Limits::default()
+        },
+        ..wgpu::DeviceDescriptor::default()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).unwrap();
+    let mut compositor = Compositor::new(GpuHandle { device, queue }, CANVAS);
+    let plain = Source::eight(|_, _| 120, 128, 128);
+    let frame = compositor
+        .render(&[plain.drawing(TransferCurve::Sdr, 0)])
+        .unwrap();
+    assert!(close(luma(&frame, 32, 64), 120));
 }

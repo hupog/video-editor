@@ -435,7 +435,7 @@ fn an_adjustment_layer_puts_its_effects_on_everything_below() {
 #[test]
 fn random_effects_repeat_themselves_at_the_same_moment_and_change_with_time() {
     let mut compositor = compositor();
-    let picture = Picture::new(|x, y| 60 + u8::try_from((x + y) / 2).unwrap());
+    let picture = Picture::new(|x, y| 60 + u8::try_from(usize::midpoint(x, y)).unwrap());
     let mut shown = |kind, millis| {
         let effects = active(kind, &[(EffectParameter::Amount, 100.0)], millis);
         let drawing = Drawing {

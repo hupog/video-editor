@@ -426,7 +426,7 @@ mod tests {
         };
         assert_eq!(single(900), Some(900));
         assert_eq!(single(1400), Some(5400));
-        assert!(layers_at(&timeline, ms(2000)).is_empty());
+        assert_eq!(layers_at(&timeline, ms(2000)), []);
         let layers = layers_at(&timeline, ms(1100));
         let [
             Layer {
