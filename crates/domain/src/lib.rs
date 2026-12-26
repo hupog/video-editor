@@ -10,6 +10,7 @@ mod media;
 mod nesting;
 mod ports;
 mod project;
+mod support;
 mod time;
 mod timeline;
 mod web;
@@ -37,6 +38,10 @@ pub use ports::{
 pub use project::{
     AiChoices, Brief, Connection, DraftRecord, EditorialProfile, HistoryChange, ModelChoice,
     Project, StoredProject, VoiceScript,
+};
+pub use support::{
+    AiCall, AiCallLog, AiOutcome, AiPurpose, Graphics, LogLine, Machine, OwnFiles, SettingsFacts,
+    SpaceUse, StoredFile, UNFINISHED_PREFIX, UNFINISHED_SUFFIX,
 };
 pub use time::{FrameRate, Speed, TICKS_PER_SECOND, TimeCode, TimeError, TimeRange};
 pub use timeline::{

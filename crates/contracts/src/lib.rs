@@ -5,6 +5,7 @@ mod examples;
 mod model;
 mod nesting;
 mod services;
+mod support;
 mod voice;
 mod web;
 
@@ -18,6 +19,10 @@ pub use services::{
     AiEditService, AnalysisService, BoxStream, DictationService, EventStream, ExportService,
     JobService, MediaLibraryService, PlaybackService, ProjectService, SettingsService,
     SetupService, TimelineService, VoiceService,
+};
+pub use support::{
+    AiCallDto, AiOutcomeDto, AiPurposeDto, CleanupDto, GraphicsDto, SpaceDto, SupportService,
+    WebFileDto, size_label,
 };
 pub use voice::VoiceScriptDto;
 pub use web::{
