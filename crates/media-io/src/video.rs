@@ -5,10 +5,13 @@ use ffmpeg::format::Pixel;
 use ffmpeg::software::scaling;
 use ffmpeg::util::color;
 use ffmpeg_next as ffmpeg;
+use std::collections::VecDeque;
 use std::path::Path;
 
 const DECODER_THREADS: usize = 4;
 const MAX_SIDE: u32 = 8192;
+const REWOUND_BYTES: usize = 192 << 20;
+const REWIND_STEP: TimeCode = TimeCode::from_millis(500);
 const SEEK_AHEAD: TimeCode = TimeCode::from_millis(2000);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,43 @@ impl Picture {
     pub fn stride(&self, index: usize) -> usize {
         self.frame.stride(index)
     }
+
+    fn bytes(&self) -> usize {
+        (0..self.frame.planes())
+            .map(|index| self.frame.data(index).len())
+            .sum()
+    }
+}
+
+#[derive(Default)]
+struct Rewound {
+    earlier: VecDeque<Picture>,
+    bytes: usize,
+    until: Option<TimeCode>,
+}
+
+impl Rewound {
+    fn keep(&mut self, picture: Picture) {
+        self.bytes += picture.bytes();
+        self.earlier.push_back(picture);
+        while self.bytes > REWOUND_BYTES && self.earlier.len() > 1 {
+            self.bytes -= self
+                .earlier
+                .pop_front()
+                .map_or(0, |picture| picture.bytes());
+        }
+    }
+
+    fn take_at(&mut self, time: TimeCode) -> Option<Picture> {
+        while let Some(picture) = self.earlier.pop_back() {
+            self.bytes -= picture.bytes();
+            if picture.time <= time {
+                return Some(picture);
+            }
+            self.until = Some(picture.time);
+        }
+        None
+    }
 }
 
 pub struct VideoReader {
@@ -81,6 +121,7 @@ pub struct VideoReader {
     current: Option<Picture>,
     next: Option<Picture>,
     draining: bool,
+    rewound: Rewound,
 }
 
 impl VideoReader {
@@ -109,6 +150,7 @@ impl VideoReader {
             current: None,
             next: None,
             draining: false,
+            rewound: Rewound::default(),
             input,
         })
     }
@@ -146,7 +188,24 @@ impl VideoReader {
             .as_ref()
             .is_some_and(|picture| time < picture.time);
         let far_ahead = position.map_or(time > SEEK_AHEAD, |at| time - at > SEEK_AHEAD);
-        if !self.draining && far_ahead || behind {
+        if let Some(until) = self.rewound.until {
+            if !behind && time < until {
+                return Ok(self.current.as_ref());
+            }
+            if !behind {
+                self.jump(time)?;
+            }
+        }
+        if behind {
+            let step = self
+                .current
+                .as_ref()
+                .is_some_and(|picture| picture.time - time <= REWIND_STEP);
+            if step {
+                return self.rewind(time);
+            }
+            self.jump(time)?;
+        } else if !self.draining && far_ahead {
             self.jump(time)?;
         }
         loop {
@@ -160,6 +219,27 @@ impl VideoReader {
                 _ => return Ok(self.current.as_ref()),
             }
         }
+    }
+
+    fn rewind(&mut self, time: TimeCode) -> Result<Option<&Picture>, MediaError> {
+        self.rewound.until = self.current.as_ref().map(|picture| picture.time);
+        if let Some(picture) = self.rewound.take_at(time) {
+            self.current = Some(picture);
+            return Ok(self.current.as_ref());
+        }
+        self.jump(time)?;
+        while let Some(picture) = self.decode()? {
+            if picture.time > time && !self.rewound.earlier.is_empty() {
+                self.rewound.until = Some(picture.time);
+                break;
+            }
+            self.rewound.keep(picture);
+        }
+        self.rewound.until = self.rewound.until.or(Some(TimeCode::from_ticks(i64::MAX)));
+        let first = self.rewound.earlier.front().map(|picture| picture.time);
+        let reached = first.map_or(time, |first| first.max(time));
+        self.current = self.rewound.take_at(reached);
+        Ok(self.current.as_ref())
     }
 
     pub fn next_picture(&mut self) -> Result<Option<&Picture>, MediaError> {
@@ -176,6 +256,7 @@ impl VideoReader {
         self.current = None;
         self.next = None;
         self.draining = false;
+        self.rewound = Rewound::default();
         Ok(())
     }
 
