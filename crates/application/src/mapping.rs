@@ -1,4 +1,5 @@
 pub(crate) mod examples;
+pub(crate) mod support;
 pub(crate) mod web;
 
 use contracts::{
@@ -76,7 +77,7 @@ pub(crate) fn provider(error: &AiError) -> ServiceError {
         AiError::Refused | AiError::Incomplete(_) => ServiceError::AssistantFailed {
             reason: error.to_string(),
         },
-        AiError::Protocol(_) => internal(error),
+        AiError::Protocol(_) => internal(&AiError::Protocol("its text is not logged".into())),
     }
 }
 

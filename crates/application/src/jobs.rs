@@ -118,6 +118,15 @@ impl Jobs {
         id
     }
 
+    pub(crate) fn is_working(&self, kind: JobKind) -> bool {
+        self.entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .map(|job| job.status.borrow())
+            .any(|status| status.kind == kind && !status.state.is_final())
+    }
+
     fn with<T>(&self, id: JobId, action: impl FnOnce(&Job) -> T) -> Result<T> {
         self.entries
             .lock()

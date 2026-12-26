@@ -130,7 +130,7 @@ async fn converse(
             match accepted(&call.name, call.input, &length) {
                 Ok(voice) => return Ok(voice),
                 Err(error) => {
-                    tracing::debug!(tool = call.name, error, "script rejected");
+                    tracing::debug!(tool = call.name, "script rejected");
                     last_error.clone_from(&error);
                     results.push(ToolResult {
                         call_id: call.id,

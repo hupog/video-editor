@@ -1,4 +1,5 @@
 mod examples;
+mod support;
 mod voice;
 mod web;
 
@@ -10,6 +11,7 @@ use crate::manual;
 use crate::mapping::{self, invalid};
 use crate::masking;
 use crate::multicam;
+use crate::recorded::Recorded;
 use async_trait::async_trait;
 use contracts::{
     AiConnectionDto, AiEditService, AiModelDto, AiRequestDto, AiSettingsDto, AnalysisDto,
@@ -21,12 +23,13 @@ use contracts::{
     TimelineCommandDto, TimelineDto, TimelineService,
 };
 use domain::{
-    AiChoices, AiConnections, AiProvider, Asset, AssetCatalog, AssetId, Brief, CancelFlag, Canvas,
-    ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError, Example, ExampleRepository,
-    ExportRequest, FaceFinder, Habit, History, HistoryChange, LightCopies, MediaAnalyzer,
-    MediaKind, MediaPreview, MediaProbe, Origin, PlaybackEngine, PlaybackState, Preference,
-    Project, ProjectId, ProjectRepository, Revision, SequenceId, SettingsRepository, SoundMatcher,
-    TimeCode, Timeline, Transform, VideoExporter, WebLibrary,
+    AiCallLog, AiChoices, AiConnections, AiProvider, AiPurpose, Asset, AssetCatalog, AssetId,
+    Brief, CancelFlag, Canvas, ClipId, Cube, Dictation, DraftRecord, EditCommand, EditError,
+    Example, ExampleRepository, ExportRequest, FaceFinder, Habit, History, HistoryChange,
+    LightCopies, Machine, MediaAnalyzer, MediaKind, MediaPreview, MediaProbe, ModelChoice, Origin,
+    OwnFiles, PlaybackEngine, PlaybackState, Preference, Project, ProjectId, ProjectRepository,
+    Revision, SequenceId, SettingsRepository, SoundMatcher, TimeCode, Timeline, Transform,
+    VideoExporter, WebLibrary,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
@@ -58,6 +61,10 @@ pub struct Ports {
     pub examples: Arc<dyn ExampleRepository>,
     pub web: Arc<dyn WebLibrary>,
     pub web_folder: PathBuf,
+    pub files: Arc<dyn OwnFiles>,
+    pub light_copies_limit: u64,
+    pub calls: Arc<dyn AiCallLog>,
+    pub machine: Arc<dyn Machine>,
 }
 
 pub(crate) struct Events {
@@ -96,6 +103,17 @@ impl Events {
 enum AiTask {
     Draft,
     Change,
+    Script,
+}
+
+impl From<AiTask> for AiPurpose {
+    fn from(task: AiTask) -> Self {
+        match task {
+            AiTask::Draft => Self::Draft,
+            AiTask::Change => Self::Change,
+            AiTask::Script => Self::Script,
+        }
+    }
 }
 
 const SOCIAL_LOUDNESS: f64 = -14.0;
@@ -396,18 +414,28 @@ impl Shared {
         Ok(saved.unwrap_or_default())
     }
 
-    fn assistant(&self, task: AiTask) -> Result<Arc<dyn AiProvider>> {
-        let choices = self.ai_choices()?;
-        let choice = match task {
-            AiTask::Draft => choices.drafts,
-            AiTask::Change => choices.changes,
-        }
-        .ok_or(ServiceError::AssistantOff)?;
+    fn connect(&self, choice: &ModelChoice, purpose: AiPurpose) -> Result<Arc<dyn AiProvider>> {
         let provider = self
             .ports
             .ai
-            .connect(&choice)
+            .connect(choice)
             .map_err(|error| mapping::provider(&error))?;
+        Ok(Arc::new(Recorded {
+            provider,
+            log: Arc::clone(&self.ports.calls),
+            purpose,
+            connection: choice.connection,
+        }))
+    }
+
+    fn assistant(&self, task: AiTask) -> Result<Arc<dyn AiProvider>> {
+        let choices = self.ai_choices()?;
+        let choice = match task {
+            AiTask::Draft | AiTask::Script => choices.drafts,
+            AiTask::Change => choices.changes,
+        }
+        .ok_or(ServiceError::AssistantOff)?;
+        let provider = self.connect(&choice, task.into())?;
         let consent = || {
             self.ports
                 .settings
@@ -725,6 +753,7 @@ impl Shared {
         if self.is_shown(id) {
             self.with_history(id, |history| self.show(id, history))?;
         }
+        self.keep_light_copies_in_limit();
         Ok(JobOutcome::PreviewPrepared {
             asset: *asset.id.as_uuid(),
         })
@@ -985,6 +1014,7 @@ impl MediaLibraryService for Core {
 impl PlaybackService for Core {
     fn open(&self, project: Uuid) -> Result<()> {
         let id = ProjectId::from_uuid(project);
+        self.shared.mark_light_copies_used(id)?;
         self.shared.with_history(id, |history| {
             *self.shared.shown() = Shown {
                 project: Some(id),
@@ -1130,7 +1160,7 @@ impl AiEditService for Core {
     async fn write_script(&self, project: Uuid, brief: BriefDto) -> Result<JobId> {
         let id = ProjectId::from_uuid(project);
         let brief = mapping::brief(brief)?;
-        self.shared.assistant(AiTask::Draft)?;
+        self.shared.assistant(AiTask::Script)?;
         self.shared.script_message(id, &brief)?;
         let shared = Arc::clone(&self.shared);
         Ok(self
@@ -1387,12 +1417,8 @@ impl SettingsService for Core {
     }
 
     async fn test_ai(&self, model: AiModelDto) -> Result<u64> {
-        let provider = self
-            .shared
-            .ports
-            .ai
-            .connect(&mapping::model_from(&model)?)
-            .map_err(|error| mapping::provider(&error))?;
+        let choice = mapping::model_from(&model)?;
+        let provider = self.shared.connect(&choice, AiPurpose::Test)?;
         let started = Instant::now();
         assistant::check(provider.as_ref()).await?;
         Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX))

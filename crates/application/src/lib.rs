@@ -10,6 +10,7 @@ mod mapping;
 mod masking;
 mod multicam;
 mod narration;
+mod recorded;
 mod script;
 mod tracking;
 

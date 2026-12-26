@@ -96,7 +96,6 @@ pub struct Graphics {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingsFacts {
-    pub is_spanish: bool,
     pub has_speech_model: bool,
     pub is_ollama_local: bool,
     pub announces_versions: bool,

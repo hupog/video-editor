@@ -46,7 +46,7 @@ impl Shared {
         brief: &Brief,
         job: &JobHandle,
     ) -> Result<JobOutcome> {
-        let provider = self.assistant(AiTask::Draft)?;
+        let provider = self.assistant(AiTask::Script)?;
         let message = self.script_message(id, brief)?;
         let voice = script::write(provider.as_ref(), brief, message, &job.cancel, |value| {
             job.progress(value);

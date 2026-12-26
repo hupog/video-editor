@@ -175,9 +175,9 @@ async fn converse(
             } else {
                 drafting.call(&call.name, &call.input)
             };
-            tracing::trace!(round, tool = call.name, input = %call.input, ?outcome, "tool call");
+            tracing::trace!(round, tool = call.name, "tool call");
             if let Err(error) = &outcome {
-                tracing::debug!(tool = call.name, error, "tool call rejected");
+                tracing::debug!(tool = call.name, "tool call rejected");
                 repeats += usize::from(*error == last_error);
                 last_error.clone_from(error);
                 needs_correction |= finishes && !failed_before;
