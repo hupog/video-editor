@@ -7,7 +7,7 @@ use domain::{Compared, Content};
 
 const SECOND: i64 = contracts::TICKS_PER_SECOND;
 
-pub(super) fn painted(timeline: &Timeline, at: TimeCode) -> Result<Thumbnail, MediaError> {
+pub(super) fn painted(timeline: &Timeline, at: TimeCode) -> Thumbnail {
     let seen = timeline.tracks().iter().rev();
     let clip = seen
         .filter(|track| !track.state.hidden)
@@ -22,11 +22,11 @@ pub(super) fn painted(timeline: &Timeline, at: TimeCode) -> Result<Thumbnail, Me
             [level / 2 + 60, level / 3 + 20, level / 4, 255]
         }
     });
-    Ok(Thumbnail {
+    Thumbnail {
         width: 16,
         height: 16,
         rgba: pixels.collect(),
-    })
+    }
 }
 
 async fn applied(setup: &Setup, commands: Vec<TimelineCommandDto>) -> Arc<TimelineDto> {
@@ -144,7 +144,7 @@ async fn balance_and_match_leave_values_that_can_be_changed() {
     }
     let source = ColorSourceDto::Clip(cold);
     let matched = core.match_color(project, vec![warm], source.clone());
-    let steps = graded(&*matched.await.unwrap(), warm).color_steps.clone();
+    let steps = graded(&matched.await.unwrap(), warm).color_steps.clone();
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[1].name, ColorStepDto::MATCH);
     let blue = &steps[1].curves.blue;
@@ -194,7 +194,10 @@ async fn a_still_is_kept_to_compare_and_to_match() {
         .match_color(project, vec![*warm], source)
         .await
         .unwrap();
-    assert!(!graded(&shown, *warm).color_steps[0].curves.blue.is_empty());
+    assert_ne!(
+        graded(&shown, *warm).color_steps[0].curves.blue,
+        Vec::<[f32; 2]>::new()
+    );
     core.forget_still(project, "Frío".into()).await.unwrap();
     assert_eq!(core.stills(project).await.unwrap(), []);
 }

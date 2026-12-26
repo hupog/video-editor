@@ -15,6 +15,7 @@ tracing.workspace = true
 video-surface.workspace = true
 
 [dev-dependencies]
+nnnoiseless = { version = "0.5", default-features = false }
 render.workspace = true
 tempfile.workspace = true
 

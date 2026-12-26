@@ -27,6 +27,7 @@ mod texts;
 mod timeline;
 mod toolbox;
 mod voice;
+mod watch;
 mod web;
 
 use contracts::{

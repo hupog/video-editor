@@ -4,7 +4,7 @@ mod video;
 mod writer;
 
 pub use probe::Probe;
-pub use sound::{AudioFormat, read_audio};
+pub use sound::{AudioFormat, SoundReader, read_audio, visit_audio};
 pub use video::{ColorMatrix, Depth, Picture, Transfer, VideoReader, thumbnail};
 pub use writer::{Mp4Writer, Nv12, VideoFormat};
 

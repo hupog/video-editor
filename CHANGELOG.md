@@ -14,6 +14,9 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Secuencias anidadas, multicámara, voz en off con archivo adjunto y material de internet** con su licencia.
 - **Máscaras que siguen una cara**, para aclararla o taparla.
 - **Aprender de ejemplos:** los vídeos exportados y los que se añadan guían los borradores.
+- **Color de cine:** varios pasos de color por clip con curvas, cuentagotas para cambiar solo un tono, equilibrio automático, igualar el color entre clips y comparación dividida en el visor.
+- **Estilos de color:** seis preparados y los que guardes, para poner en varios clips a la vez.
+- **Vídeos en S-Log3, Canon Log 3, V-Log y D-Log**, y medidores nuevos: rojo, verde y azul, vectorscopio e histograma.
 - **Uso completo con teclado.**
 
 ### Corregido

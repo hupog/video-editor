@@ -32,7 +32,7 @@ fn only_exact_light_copies_are_listed_and_removed() {
     let own = put(&copies.join(copy_name("a")), b"12345");
     let strange = [
         "boda.mp4".to_owned(),
-        copy_name("A"),
+        copy_name("E"),
         copy_name("g"),
         format!("{}.mov", "a".repeat(64)),
         format!("{}.mp4", "a".repeat(63)),

@@ -228,7 +228,7 @@ impl MediaPreview for FakeMedia {
         _: &HashMap<AssetId, Asset>,
         at: TimeCode,
     ) -> Result<Thumbnail, MediaError> {
-        colors::painted(timeline, at)
+        Ok(colors::painted(timeline, at))
     }
 }
 

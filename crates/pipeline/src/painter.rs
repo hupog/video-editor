@@ -172,7 +172,9 @@ impl Painter {
     ) -> Result<T, MediaError> {
         let mut layers = layers_at(timeline, time);
         if let Some(step) = revealed {
-            layers.iter_mut().for_each(|layer| layer.reveal(step));
+            for layer in &mut layers {
+                layer.reveal(step);
+            }
         }
         while let Ok((clip, opened)) = self.prepared.try_recv() {
             self.warming.remove(&clip);
