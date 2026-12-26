@@ -86,9 +86,10 @@ fn feed_scene(
             PAUSE
         } else {
             run.extend(playing);
-            if run.is_ready(playing) {
-                feed.publish(run.first, run.blocks.iter().cloned().collect());
+            if !run.is_ready(playing) {
+                continue;
             }
+            feed.publish(run.first, run.blocks.iter().cloned().collect());
             Duration::ZERO
         };
         match requests.recv_timeout(wait) {
@@ -131,9 +132,9 @@ mod tests {
     fn a_seek_and_an_edit_replace_what_was_ready() {
         let (mut studio, recordings) = Studio::new(|folder| {
             let steps: Vec<i16> = (0..60_i16)
-                .flat_map(|second| vec![(second / 20 + 1) * 6553; 48_000])
+                .flat_map(|second| vec![(second / 20 + 1) * 6553; 96_000])
                 .collect();
-            vec![recorded(folder, "steps.wav", 48_000, 1, &steps)]
+            vec![recorded(folder, "steps.wav", 48_000, 2, &steps)]
         });
         let mut steps = clip(&recordings[0], 0, 60_000, 0, (1, 1));
         studio.track(TrackState::default(), vec![steps.clone()]);
