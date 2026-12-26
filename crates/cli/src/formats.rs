@@ -69,7 +69,7 @@ pub struct File {
     pub to: Option<i64>,
     #[arg(
         long,
-        help = "Reemplaza el archivo si ya existe; sin esto se le pone un número"
+        help = "Reemplaza el vídeo y el archivo de subtítulos de al lado si ya existen; sin esto se les pone un número"
     )]
     pub replace: bool,
 }
@@ -86,6 +86,7 @@ impl File {
             sample_rate: self.sample_rate,
             range_ticks: range,
             replaces: self.replace,
+            replaces_subtitles: self.replace,
         }
     }
 }

@@ -130,6 +130,7 @@ pub(crate) enum Message {
     Canvas(project_canvas::Message),
     Exchange(exchange::Message),
     ExportChosen(Option<PathBuf>),
+    ReplaceAnswered(Option<bool>),
     JobStarted(Result<JobId>),
     PreviewStarted(Result<Option<JobId>>),
     JobChanged(JobStatusDto),
@@ -179,6 +180,38 @@ struct Exporting {
     social_loudness: bool,
     platform: Option<PlatformDto>,
     subtitles: SubtitleOutputDto,
+    unconfirmed: Option<ExportDto>,
+}
+
+fn replace_question(export: &ExportDto, language: Language) -> Element<'_, Message> {
+    let path = export.replaceable_subtitles().unwrap_or_default();
+    let name = file_name(&path.to_string_lossy());
+    let question = match language {
+        Language::Spanish => {
+            format!("«{name}» ya existe junto al vídeo. ¿Quieres reemplazarlo?")
+        }
+        Language::English => {
+            format!("“{name}” already exists next to the video. Do you want to replace it?")
+        }
+    };
+    row![
+        text(question).size(12).width(Fill),
+        action(
+            language.pick("Reemplazar", "Replace"),
+            Some(Message::ReplaceAnswered(Some(true))),
+        ),
+        action(
+            language.pick("Guardar con un número", "Save with a number"),
+            Some(Message::ReplaceAnswered(Some(false))),
+        ),
+        action(
+            language.pick("Cancelar", "Cancel"),
+            Some(Message::ReplaceAnswered(None)),
+        ),
+    ]
+    .spacing(8)
+    .align_y(Center)
+    .into()
 }
 
 impl Exporting {
@@ -1475,10 +1508,7 @@ impl Editor {
             captions::Message::SavedAs(Some(path)) => {
                 let path = path.to_string_lossy().into_owned();
                 return Task::perform(
-                    async move {
-                        services.export_subtitles(id, path.clone()).await?;
-                        Ok(path)
-                    },
+                    async move { services.export_subtitles(id, path, true).await },
                     |saved| Message::Captions(captions::Message::Exported(saved)),
                 );
             }
@@ -1711,6 +1741,31 @@ impl Editor {
         })
     }
 
+    fn answer_replace(&mut self, answer: Option<bool>) -> Task<Message> {
+        let exporting = self.exporting.as_mut();
+        let asked = exporting.and_then(|exporting| exporting.unconfirmed.take());
+        let Some((mut options, replaces)) = asked.zip(answer) else {
+            return Task::none();
+        };
+        options.settings.replaces_subtitles = replaces;
+        self.send_export(options)
+    }
+
+    fn send_export(&mut self, options: ExportDto) -> Task<Message> {
+        if let Some(platform) = options.platform {
+            self.posts.choose(platform);
+        }
+        let exporting = self.exporting.take();
+        self.exporting = exporting.filter(|exporting| exporting.delivery.stays_open);
+        let name = file_name(&options.output);
+        let services = Arc::clone(&self.services);
+        let id = self.project.id;
+        Task::perform(
+            async move { services.export(id, options).await },
+            move |started| Message::ExportStarted(name.clone(), started),
+        )
+    }
+
     fn export(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::ShowExport(shown) => {
@@ -1728,6 +1783,7 @@ impl Editor {
                     social_loudness: true,
                     platform: None,
                     subtitles: SubtitleOutputDto::default(),
+                    unconfirmed: None,
                 });
                 if shown {
                     return self.ask_formats();
@@ -1775,10 +1831,9 @@ impl Editor {
                 return Task::perform(choose_output(name, extension), Message::ExportChosen);
             }
             Message::ExportChosen(Some(path)) => {
-                let services = Arc::clone(&self.services);
-                let id = self.project.id;
                 let duration = self.duration();
-                let Some(exporting) = &self.exporting else {
+                let has_captions = self.timeline.as_deref().is_some_and(captions::has_any);
+                let Some(exporting) = &mut self.exporting else {
                     return Task::none();
                 };
                 let options = ExportDto {
@@ -1789,19 +1844,14 @@ impl Editor {
                     platform: exporting.platform,
                     subtitles: exporting.subtitles,
                 };
-                if let Some(platform) = exporting.platform {
-                    self.posts.choose(platform);
+                let beside = options.replaceable_subtitles();
+                if beside.is_some_and(|path| has_captions && path.exists()) {
+                    exporting.unconfirmed = Some(options);
+                    return Task::none();
                 }
-                if !exporting.delivery.stays_open {
-                    self.exporting = None;
-                }
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let name = name.into_owned();
-                return Task::perform(
-                    async move { services.export(id, options).await },
-                    move |started| Message::ExportStarted(name.clone(), started),
-                );
+                return self.send_export(options);
             }
+            Message::ReplaceAnswered(answer) => return self.answer_replace(answer),
             Message::ExportStarted(name, started) => {
                 if let Ok(job) = &started {
                     self.outputs.insert(*job, name);
@@ -1884,6 +1934,7 @@ impl Editor {
             | Message::ChooseExport
             | Message::ExportStarted(..)
             | Message::Delivery(_)
+            | Message::ReplaceAnswered(_)
             | Message::ExportChosen(Some(_)) => return self.export(message),
             Message::JobStarted(Ok(job)) | Message::PreviewStarted(Ok(Some(job))) => {
                 return self.watch(job);
@@ -2563,7 +2614,10 @@ impl Editor {
                     range: shows("export.range"),
                     edit: shows("export.edit"),
                 };
-                let options = exporting.view(self.duration(), (offers, asks), sections, language);
+                let options = match &exporting.unconfirmed {
+                    Some(export) => replace_question(export, language),
+                    None => exporting.view(self.duration(), (offers, asks), sections, language),
+                };
                 let options = container(options).id(focus::DIALOG);
                 column![bar, options].spacing(8).into()
             }

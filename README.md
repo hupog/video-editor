@@ -111,7 +111,7 @@ En **Exportar**, además del formato y la plataforma (si no ves algún ajuste, p
 - **Parte:** exporta entre dos puntos del montaje. Los subtítulos en archivo se ajustan a esa parte.
 - **Preparar otro después:** deja el panel abierto para poner varios archivos en cola. Arriba se ve el avance de cada uno.
 
-Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás.
+Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás. Lo mismo vale para el archivo de subtítulos: si junto al vídeo ya hay uno con ese nombre, se pregunta por él aparte.
 
 **Qué se conserva de los 10 bits:** el programa lee, mezcla y escribe con 10 bits de verdad en ProRes, DNxHR HQX y 444 y H.265 de 10 bits. Al leer, el color se reduce a 4:2:0 aunque el original tenga más. El resultado es siempre Rec. 709 (SDR): el material HDR se convierte, y no se exporta HDR. ProRes 4444 sale sin transparencia.
 

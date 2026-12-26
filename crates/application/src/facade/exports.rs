@@ -145,7 +145,7 @@ impl ExportService for Core {
                 let mut paths = Vec::new();
                 for (request, done) in requests.iter().zip(0_u8..) {
                     let report = |value| job.progress((f32::from(done) + value) / total);
-                    let beside = shared.deliver(request, options.subtitles, &job, &report)?;
+                    let beside = shared.deliver(request, &options, &job, &report)?;
                     paths.push(request.output.display().to_string());
                     paths.extend(beside.map(|path| path.display().to_string()));
                 }

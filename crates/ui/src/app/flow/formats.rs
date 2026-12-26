@@ -1,6 +1,9 @@
 use super::*;
 use crate::{delivery, exchange};
-use contracts::{FileFormatDto, FrameRateDto, QualityDto, ResolutionDto};
+use contracts::{
+    FileFormatDto, FrameRateDto, QualityDto, ResolutionDto, SubtitleFormatDto, SubtitleOutputDto,
+    TimelineDto, TrackType,
+};
 
 fn exporting() -> Person {
     let mut person = Person::new();
@@ -51,6 +54,49 @@ fn a_cinema_file_is_chosen_with_the_keyboard_and_another_is_prepared_after_it() 
     assert_eq!(second.file, FileFormatDto::H265);
     assert_eq!(second.quality, QualityDto::High);
     assert!(!person.look().shows("Guardar como…"));
+}
+
+#[test]
+fn a_subtitle_file_beside_the_video_is_named_before_it_is_replaced() {
+    let folder = std::env::temp_dir().join(format!("subtitles-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("corte.srt"), "mine").unwrap();
+    let mut person = exporting();
+    let before = block_on(person.services.snapshot(person.services.project)).unwrap();
+    let mut timeline = TimelineDto::clone(&before);
+    let mut captions = timeline.tracks[0].clone();
+    captions.kind = TrackType::Caption;
+    timeline.tracks.push(captions);
+    let loaded = editor::Message::Loaded(Ok(Arc::new(timeline)));
+    person.tell(Message::Editor(loaded));
+    let chosen = SubtitleOutputDto::Apart(SubtitleFormatDto::Srt);
+    let chosen = editor::Message::SubtitlesChosen(chosen);
+    person.tell(Message::Editor(chosen));
+    let sent = |person: &Person| person.services.studio.exports.lock().unwrap().clone();
+    let video = folder.join("corte.mp4").display().to_string();
+    save(&mut person, &video);
+    assert_eq!(sent(&person), []);
+    assert!(person.look().shows("«corte.srt» ya existe"));
+    person.tab_to("Cancelar");
+    person.press(ENTER);
+    assert_eq!(sent(&person), []);
+    person.tab_to("Preparar otro después");
+    person.press(SPACE);
+    save(&mut person, &video);
+    person.tab_to("Guardar con un número");
+    person.press(ENTER);
+    save(&mut person, &video);
+    person.tab_to("Reemplazar");
+    person.press(ENTER);
+    let other = folder.join("nuevo.mp4").display().to_string();
+    save(&mut person, &other);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let answers = sent(&person);
+    let answers = answers.iter().map(|export| export.settings);
+    let answers: Vec<_> = answers
+        .map(|settings| settings.replaces_subtitles)
+        .collect();
+    assert_eq!(answers, [false, true, false]);
 }
 
 #[test]
