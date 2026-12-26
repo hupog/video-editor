@@ -32,7 +32,8 @@ impl Shared {
         mut commands: Vec<EditCommand>,
         cancel: &CancelFlag,
     ) -> Result<Followings> {
-        let followed = drafting.followed().to_vec();
+        let mut followed = drafting.followed().to_vec();
+        followed.sort_by_key(|asked| asked.following == Following::Mask);
         if followed.is_empty() {
             return Ok(Followings {
                 commands,
@@ -52,10 +53,16 @@ impl Shared {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                let found = found(&project, &asked, &assets, finder.as_ref(), &cancel)?;
-                let Some(command) = found else {
-                    without_face = true;
-                    continue;
+                let command = match found(&project, &asked, &assets, finder.as_ref(), &cancel) {
+                    Ok(Some(command)) => command,
+                    Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                    missed => {
+                        if let Err(error) = missed {
+                            tracing::warn!(%error, "a clip does not follow a face");
+                        }
+                        without_face = true;
+                        continue;
+                    }
                 };
                 let next = EditCommand::inside(asked.scope, vec![command]);
                 project = domain::apply(&project, &next, &known)
@@ -91,13 +98,9 @@ fn found(
                 transform,
             }))
         }
-        Following::Mask => match masking::on_face(timeline, *clip.id.as_uuid(), assets, finder) {
-            Ok(area) => Ok(Some(masking::placed(clip, area))),
-            Err(ServiceError::Invalid { reason }) => {
-                tracing::warn!(reason, "the mask does not follow a face");
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        },
+        Following::Mask => {
+            let area = masking::on_face(timeline, *clip.id.as_uuid(), assets, finder)?;
+            Ok(Some(masking::placed(clip, area)))
+        }
     }
 }

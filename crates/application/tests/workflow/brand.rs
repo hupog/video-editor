@@ -43,7 +43,7 @@ async fn logo_only(core: &Core, folder: &TempDir) -> BrandKitDto {
     }
 }
 
-async fn complete(core: &Core, folder: &TempDir) -> BrandKitDto {
+pub(crate) async fn complete(core: &Core, folder: &TempDir) -> BrandKitDto {
     let font = add(core, folder, BrandFileKindDto::Font, "letra.ttf", TTF).await;
     let clip = BrandFileKindDto::Clip;
     BrandKitDto {

@@ -1,7 +1,8 @@
 use super::examples::{another_project, draft, export, first_message, ready};
 use super::*;
 use contracts::{
-    ExampleService, LanguageDto, PlatformDto, PostDto, PostService, RatingDto, WebMediaService,
+    AiPurposeDto, ExampleService, LanguageDto, PlatformDto, PostDto, PostService, RatingDto,
+    SupportService, WebMediaService,
 };
 use domain::Encoding;
 
@@ -137,6 +138,10 @@ async fn a_text_to_publish_sends_only_what_the_preview_shows_and_after_consent()
     );
     assert_eq!(first_message(&script, 1), preview);
     assert_eq!(setup.core.posts(setup.project).await.unwrap(), [written]);
+    let calls = setup.core.ai_calls().await.unwrap();
+    assert!(calls.iter().any(|call| call.purpose == AiPurposeDto::Post));
+    let noted = serde_json::to_string(&calls).unwrap();
+    assert!(!noted.contains("Laura") && !noted.contains("prueba"));
 }
 
 #[tokio::test]
