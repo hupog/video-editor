@@ -78,6 +78,7 @@ async fn moving_painting(core: &Core, output: &Path) {
         formats: Vec::new(),
         social_loudness: false,
         platform: None,
+        subtitles: contracts::SubtitleOutputDto::default(),
     };
     let job = core.export(project, options).await.unwrap();
     finished(core, job).await;
