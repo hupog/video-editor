@@ -76,7 +76,6 @@ pub(super) fn talk(folder: &Path, rate: u32, channels: u16, seconds: u32) -> Ass
 
 #[expect(
     clippy::cast_possible_truncation,
-    clippy::cast_precision_loss,
     reason = "a synthetic voice needs no exact values"
 )]
 fn vowels(folder: &Path, rate: u32, seconds: u32) -> Asset {
@@ -84,7 +83,7 @@ fn vowels(folder: &Path, rate: u32, seconds: u32) -> Asset {
         .map(|index| {
             let time = f64::from(index) / f64::from(rate);
             let turn = std::f64::consts::TAU * time;
-            let speaking = if (time * 10.0) as u32 % 23 < 14 {
+            let speaking = if index / (rate / 10) % 23 < 14 {
                 (turn * 1.5).sin().abs()
             } else {
                 0.0
