@@ -328,6 +328,7 @@ const fn kind(clip: ClipType, language: Language) -> &'static str {
         ClipType::Caption => language.pick("subtítulo", "caption"),
         ClipType::Adjustment => language.pick("capa de ajuste", "adjustment layer"),
         ClipType::Nested => language.pick("anidado", "nested"),
+        ClipType::Shape => language.pick("forma", "shape"),
     }
 }
 
@@ -609,6 +610,9 @@ mod tests {
             sequence: id,
             source_start_ticks: 0,
         };
+        let shape = ClipKind::Shape {
+            shape: contracts::ShapeDto::new(contracts::ShapeKindDto::Arrow),
+        };
         let clips = [
             (ClipType::Video, media.clone(), TrackType::Video),
             (ClipType::Sound, media, TrackType::Audio),
@@ -616,6 +620,7 @@ mod tests {
             (ClipType::Caption, caption, TrackType::Caption),
             (ClipType::Adjustment, ClipKind::Adjustment, TrackType::Video),
             (ClipType::Nested, nested, TrackType::Video),
+            (ClipType::Shape, shape, TrackType::Video),
         ];
         for (kind, clip, track) in clips {
             let own = clip.clone();

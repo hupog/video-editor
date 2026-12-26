@@ -69,7 +69,7 @@ pub(super) struct SetTextDesign {
     )]
     #[serde(default)]
     text_color: Option<String>,
-    #[schemars(description = "Of the spoken word in karaoke captions.")]
+    #[schemars(description = "Of the spoken word in karaoke.")]
     #[serde(default)]
     highlight_color: Option<String>,
     #[serde(default)]

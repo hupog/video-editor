@@ -1,3 +1,5 @@
+mod titles;
+
 use crate::brand;
 use crate::editor::Message;
 use crate::focus::{button, choices, slider};
@@ -8,15 +10,16 @@ use crate::texts::Language;
 use crate::timeline::Spot;
 use crate::toolbox::{self, Visible};
 use contracts::{
-    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, KeyDto, KeyframeDto,
-    LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND, TextStyleDto,
-    TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle,
-    VolumeDto, is_in_use,
+    BrandKitDto, CaptionLook, ClipDto, ClipKind, ClipType, ColorDto, Curve, GraphicDto, KeyDto,
+    KeyframeDto, LookDto, LookProperty, LutDto, MaskDto, MaskShapeDto, TICKS_PER_SECOND,
+    TextStyleDto, TimelineCommandDto, TimelineDto, TrackDto, TrackType, TransitionDto,
+    TransitionStyle, VolumeDto, is_in_use,
 };
-use iced::widget::{Column, Row, column, row, scrollable, text, text_input};
+use iced::widget::{Column, Row, column, row, scrollable, text, text_editor, text_input};
 use iced::{Center, Element, Fill};
 use std::path::Path;
 use std::sync::Arc;
+pub(crate) use titles::{Amount, shape_name};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +52,7 @@ pub(crate) enum Property {
     MaskWidth,
     MaskHeight,
     MaskFeather,
+    Drawn(Amount),
 }
 
 #[derive(Clone, Debug)]
@@ -60,6 +64,8 @@ pub(crate) struct Inspected {
     track: TrackType,
     is_media: bool,
     pub(crate) text: Option<String>,
+    writing: Option<text_editor::Content>,
+    graphic: GraphicDto,
     look: LookDto,
     color: ColorDto,
     lut: Option<LutDto>,
@@ -99,14 +105,24 @@ impl Inspected {
         Self {
             source: clip.clone(),
             frame_ticks: timeline.frame_ticks,
-            text_style: timeline.text_style.clone(),
+            text_style: clip
+                .graphic
+                .design
+                .as_deref()
+                .unwrap_or(&timeline.text_style)
+                .clone(),
+            writing: titles::writing(&clip.kind),
+            graphic: clip.graphic.clone(),
             kit: Arc::default(),
             dragged: None,
             clip: clip.id,
             track,
             is_media: matches!(clip.kind, ClipKind::Asset { .. } | ClipKind::Nested { .. }),
             text: match &clip.kind {
-                ClipKind::Asset { .. } | ClipKind::Adjustment | ClipKind::Nested { .. } => None,
+                ClipKind::Asset { .. }
+                | ClipKind::Adjustment
+                | ClipKind::Nested { .. }
+                | ClipKind::Shape { .. } => None,
                 ClipKind::Title { text } | ClipKind::Caption { text, .. } => Some(text.clone()),
             },
             look: clip.look,
@@ -146,15 +162,16 @@ impl Inspected {
     fn has(&self, option: &str) -> bool {
         let is_used = match option {
             "title.design" => {
-                let usual = TextStyleDto {
-                    font: self.text_style.font.clone(),
-                    ..TextStyleDto::default()
-                };
-                self.text_style != usual
+                let (own, usual) = (&self.text_style, TextStyleDto::default());
+                (own.fill, own.accent, own.size, own.caption_height)
+                    != (usual.fill, usual.accent, usual.size, usual.caption_height)
             }
             "title.font" => self.text_style.font.is_some(),
             "sound.mixer" => self.mixer.iter().any(|track| track.gain_db.abs() > 0.0),
-            _ => is_in_use(&self.source, option),
+            _ => match titles::is_in_use(&self.text_style, option) {
+                Some(is_used) => is_used && self.text.is_some(),
+                None => is_in_use(&self.source, option),
+            },
         };
         is_used || self.visible.shows(option)
     }
@@ -229,6 +246,7 @@ impl Inspected {
             Property::MaskWidth => self.change_mask(|mask| &mut mask.width, value),
             Property::MaskHeight => self.change_mask(|mask| &mut mask.height, value),
             Property::MaskFeather => self.change_mask(|mask| &mut mask.feather, value),
+            Property::Drawn(amount) => self.set_amount(amount, value),
             Property::TrackGain(index) => {
                 if let Some(track) = self.mixer.get_mut(index) {
                     track.gain_db = value;
@@ -258,9 +276,8 @@ impl Inspected {
                 clip,
                 look: self.look,
             },
-            Property::TextSize | Property::CaptionHeight => TimelineCommandDto::SetTextStyle {
-                style: self.text_style.clone(),
-            },
+            Property::TextSize | Property::CaptionHeight => self.restyled(self.text_style.clone()),
+            Property::Drawn(amount) => return self.amount_command(amount),
             Property::Speed => TimelineCommandDto::SetSpeed {
                 clip,
                 percent: self.speed,
@@ -350,8 +367,11 @@ impl Inspected {
                 .spacing(6),
             )
         };
-        let follows =
-            self.has("effect.mask-face") && !matches!(self.source.kind, ClipKind::Nested { .. });
+        let follows = self.has("effect.mask-face")
+            && !matches!(
+                self.source.kind,
+                ClipKind::Nested { .. } | ClipKind::Shape { .. }
+            );
         let mut content = Column::new()
             .push(heading(language.pick("Máscara", "Mask")))
             .extend(self.has("effect.mask").then(|| shapes().into()))
@@ -562,12 +582,16 @@ impl Inspected {
     ) -> Element<'a, Message> {
         let mut content = Column::new().spacing(8).padding(12);
         if let Some(value) = self.text.as_ref().filter(|_| self.has("title.text")) {
-            content = content.push(heading(language.pick("Texto", "Text"))).push(
+            let input = self.writer(language).unwrap_or_else(|| {
                 text_input("", value)
                     .on_input(Message::TextTyped)
                     .on_submit(Message::TextAccepted)
-                    .size(14),
-            );
+                    .size(14)
+                    .into()
+            });
+            content = content
+                .push(heading(language.pick("Texto", "Text")))
+                .push(input);
         }
         if let ClipKind::Caption { style, .. } = &self.source.kind
             && self.has("title.caption-style")
@@ -575,8 +599,17 @@ impl Inspected {
             content = content.push(self.caption_look(language, *style));
         }
         if self.text.is_some() {
+            content = content
+                .extend(self.running(language))
+                .extend(self.caption_limits(language));
+            if self.has("title.own-design") {
+                content = content.push(self.whose_design(language));
+            }
             content = content.extend(self.design(language));
         }
+        content = content
+            .extend(self.figure(language))
+            .extend(self.motions(language));
         if self.track == TrackType::Video && self.source.kind != ClipKind::Adjustment {
             content = content.extend(self.look(language, playhead));
         }
@@ -593,6 +626,10 @@ impl Inspected {
         let is_adjustment = self.source.kind == ClipKind::Adjustment;
         if is_adjustment || self.is_media && self.track == TrackType::Video {
             content = content.extend(self.graded(language, playhead, scopes));
+        }
+        let is_shape = matches!(self.source.kind, ClipKind::Shape { .. });
+        if is_shape && self.has("effect.mask") {
+            content = content.push(self.masking(language, playhead));
         }
         if self.track == TrackType::Video && self.has("transition.start") {
             content = content.push(self.transition(language));
@@ -804,9 +841,10 @@ impl Inspected {
 
     fn design(&self, language: Language) -> Vec<Element<'_, Message>> {
         let style = &self.text_style;
-        let restyled = |style| Message::Edit(TimelineCommandDto::SetTextStyle { style });
+        let is_own = self.has_own_design();
+        let restyled = |style| Message::Edit(self.restyled(style));
         let mut content = Vec::new();
-        if self.has("title.brand-template") {
+        if self.has("title.brand-template") && !is_own {
             let missing = self
                 .visible
                 .is_revealed("title.brand-template")
@@ -841,10 +879,13 @@ impl Inspected {
                 .on_press(Message::SaveBrand);
             content.push(keep.into());
         }
-        titled(
-            language.pick("Diseño de todos los textos", "Design of every text"),
-            content,
-        )
+        content.extend(self.details(language));
+        let title = if is_own {
+            language.pick("Diseño solo de este texto", "Design of this text only")
+        } else {
+            language.pick("Diseño de todos los textos", "Design of every text")
+        };
+        titled(title, content)
     }
 
     pub(crate) fn text_style(&self) -> TextStyleDto {
@@ -1164,6 +1205,7 @@ mod tests {
             lut: None,
             mask: None,
             keyframes: vec![keyframe(0, 1.0), keyframe(2 * TICKS_PER_SECOND, 2.0)],
+            graphic: GraphicDto::default(),
         };
         let timeline = TimelineDto {
             project_id: Uuid::now_v7(),

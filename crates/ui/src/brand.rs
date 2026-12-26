@@ -639,7 +639,7 @@ fn looks(index: usize, chosen: CaptionLook, language: Language) -> Element<'stat
     choices(looks.spacing(6)).into()
 }
 
-fn swatches<'a, Message: Clone + 'a>(
+pub(crate) fn swatches<'a, Message: Clone + 'a>(
     label: &'static str,
     kit: &BrandKitDto,
     current: [u8; 3],
