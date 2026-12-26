@@ -117,44 +117,13 @@ fn pixel_for(name: &str, usual: Pixel) -> Pixel {
 }
 
 pub(crate) fn open_video(format: VideoFormat) -> Result<Opened, MediaError> {
-    let part = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
-    let rate = Rational(part(format.frame_rate.num()), part(format.frame_rate.den()));
     let mut last = ffmpeg::Error::EncoderNotFound;
-    let bit_rate = format.encoding.video_bit_rate;
     let recipe = recipe(format.encoding.codec);
     for name in recipe.encoders {
-        let Some(found) = ffmpeg::encoder::find_by_name(name) else {
-            continue;
-        };
-        let mut context = codec::context::Context::new_with_codec(found);
-        let mut options = Dictionary::new();
-        if let Some(profile) = recipe.profile {
-            options.set("profile", profile);
-            context.set_threading(threading::Config::kind(threading::Type::Slice));
-        }
-        let opened = context.encoder().video().and_then(|mut encoder| {
-            encoder.set_width(format.width);
-            encoder.set_height(format.height);
-            encoder.set_format(pixel_for(name, recipe.pixel));
-            encoder.set_time_base(rate.invert());
-            encoder.set_frame_rate(Some(rate));
-            if recipe.profile.is_none() {
-                encoder.set_bit_rate(bit_rate);
-                encoder.set_max_bit_rate(bit_rate * 3 / 2);
-                encoder.set_gop(60);
-                encoder.set_max_b_frames(0);
-            }
-            encoder.set_colorspace(color::Space::BT709);
-            encoder.set_color_range(color::Range::MPEG);
-            encoder.set_color_primaries(color::Primaries::BT709);
-            encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
-            encoder.set_flags(codec::Flags::GLOBAL_HEADER);
-            encoder.open_as_with(found, options)
-        });
-        match opened {
+        match open_proven(name, format, &recipe) {
             Ok(encoder) => {
                 tracing::info!(name, "video encoder opened");
-                return Ok((encoder, name, rate.invert()));
+                return Ok((encoder, name, rate(format).invert()));
             }
             Err(error) => {
                 tracing::debug!(name, %error, "video encoder not available");
@@ -163,4 +132,93 @@ pub(crate) fn open_video(format: VideoFormat) -> Result<Opened, MediaError> {
         }
     }
     Err(failed("open a video encoder")(last))
+}
+
+fn open_proven(
+    name: &str,
+    format: VideoFormat,
+    recipe: &Recipe,
+) -> Result<ffmpeg::encoder::video::Encoder, ffmpeg::Error> {
+    if fails_only_when_encoding(name) {
+        encode_one_frame(open_named(name, format, recipe)?)?;
+    }
+    open_named(name, format, recipe)
+}
+
+fn fails_only_when_encoding(name: &str) -> bool {
+    name.ends_with("_mf")
+}
+
+fn encode_one_frame(mut encoder: ffmpeg::encoder::video::Encoder) -> Result<(), ffmpeg::Error> {
+    let mut frame = ffmpeg::frame::Video::new(encoder.format(), encoder.width(), encoder.height());
+    frame.set_pts(Some(0));
+    encoder.send_frame(&frame)?;
+    encoder.send_eof()?;
+    encoder.receive_packet(&mut ffmpeg::Packet::empty())
+}
+
+fn rate(format: VideoFormat) -> Rational {
+    let part = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    Rational(part(format.frame_rate.num()), part(format.frame_rate.den()))
+}
+
+fn open_named(
+    name: &str,
+    format: VideoFormat,
+    recipe: &Recipe,
+) -> Result<ffmpeg::encoder::video::Encoder, ffmpeg::Error> {
+    let found = ffmpeg::encoder::find_by_name(name).ok_or(ffmpeg::Error::EncoderNotFound)?;
+    let mut context = codec::context::Context::new_with_codec(found);
+    let mut options = Dictionary::new();
+    if let Some(profile) = recipe.profile {
+        options.set("profile", profile);
+        context.set_threading(threading::Config::kind(threading::Type::Slice));
+    }
+    if name == "hevc_mf" {
+        options.set("hw_encoding", "1");
+    }
+    let mut encoder = context.encoder().video()?;
+    encoder.set_width(format.width);
+    encoder.set_height(format.height);
+    encoder.set_format(pixel_for(name, recipe.pixel));
+    encoder.set_time_base(rate(format).invert());
+    encoder.set_frame_rate(Some(rate(format)));
+    if recipe.profile.is_none() {
+        let bit_rate = format.encoding.video_bit_rate;
+        encoder.set_bit_rate(bit_rate);
+        encoder.set_max_bit_rate(bit_rate * 3 / 2);
+        encoder.set_gop(60);
+        encoder.set_max_b_frames(0);
+    }
+    encoder.set_colorspace(color::Space::BT709);
+    encoder.set_color_range(color::Range::MPEG);
+    encoder.set_color_primaries(color::Primaries::BT709);
+    encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+    encoder.set_flags(codec::Flags::GLOBAL_HEADER);
+    encoder.open_as_with(found, options)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_encoder_taken_as_working_encodes_a_frame() {
+        ffmpeg::init().unwrap();
+        for codec in VideoCodec::ALL {
+            let encoding = Encoding {
+                codec,
+                ..TRIED.encoding
+            };
+            let format = VideoFormat { encoding, ..TRIED };
+            let recipe = recipe(codec);
+            for name in recipe.encoders {
+                let opened = open_proven(name, format, &recipe);
+                println!("{codec:?} {name}: {:?}", opened.as_ref().err());
+                if let Ok(encoder) = opened {
+                    assert_eq!(encode_one_frame(encoder), Ok(()), "{codec:?} {name}");
+                }
+            }
+        }
+    }
 }
