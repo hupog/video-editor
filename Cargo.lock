@@ -230,6 +230,7 @@ dependencies = [
 name = "application"
 version = "0.1.0"
 dependencies = [
+ "ai-providers",
  "async-trait",
  "contract-tests",
  "contracts",

@@ -5,7 +5,7 @@ fn spoken(words: usize) -> String {
     vec!["hola"; words].join(" ")
 }
 
-fn script(words: usize) -> (&'static str, Value) {
+pub(super) fn script(words: usize) -> (&'static str, Value) {
     (
         "write_voice_script",
         json!({"script": spoken(words), "directions": "Voz cercana"}),
