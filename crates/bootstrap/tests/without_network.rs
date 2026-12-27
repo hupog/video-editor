@@ -1,5 +1,8 @@
-#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 #![cfg(unix)]
+#![cfg_attr(
+    unix,
+    expect(clippy::unwrap_used, reason = "a failed setup must stop the test")
+)]
 
 use bootstrap::{Config, Core, Setup, start};
 use contracts::{
