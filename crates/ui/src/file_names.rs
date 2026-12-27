@@ -14,7 +14,7 @@ mod tests {
     fn a_project_name_becomes_a_name_that_every_system_accepts() {
         assert_eq!(suggested("Boda de Ana"), "Boda de Ana");
         assert_eq!(suggested("Oferta 3/4: ¿qué?"), "Oferta 3-4- ¿qué-");
-        assert_eq!(suggested("C:\\Windows\\a\nb"), "C--Windows-a-b");
+        assert_eq!(suggested("Roma\\Venecia\na|b"), "Roma-Venecia-a-b");
         assert_eq!(suggested("..\\.. fin... "), "-.. fin");
     }
 }
