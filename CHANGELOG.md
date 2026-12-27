@@ -49,7 +49,7 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - El aviso de privacidad dice todo lo que sale, y los modelos de Ollama que funcionan en la nube piden permiso.
 - Sin conexión se explica el motivo y no se pierde la petición que habías escrito.
 - Si falta un vídeo o no queda espacio en el disco, el editor lo explica en vez de dar un código. En la vista previa solo desaparece ese clip.
-- Dos exportaciones a la vez podían quedarse bloqueadas.
+- Dos exportaciones a la vez, o exportar con la vista previa abierta, podían quedarse bloqueadas.
 - La memoria crecía sin parar al leer vídeos y sonidos, y el sonido de un vídeo largo ocupaba varios GB.
 - El sonido que no estaba a 48 kHz sonaba hasta 40 ms tarde y perdía fragmentos.
 - El editor redibujaba la ventana sin parar con un proyecto abierto, aunque no se hiciera nada.

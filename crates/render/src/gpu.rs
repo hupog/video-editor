@@ -1,7 +1,7 @@
 use domain::Graphics;
 use thiserror::Error;
 use video_surface::GpuHandle;
-use wgpu::{Adapter, DeviceType, Instance, InstanceDescriptor, PowerPreference};
+use wgpu::{Adapter, Backends, DeviceType, Instance, InstanceDescriptor, PowerPreference};
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -18,7 +18,10 @@ pub enum RenderError {
 }
 
 fn adapter(only_software: bool) -> Result<Adapter, RenderError> {
-    let instance = Instance::new(&InstanceDescriptor::from_env_or_default());
+    let instance = Instance::new(&InstanceDescriptor {
+        backends: Backends::from_env().unwrap_or(Backends::PRIMARY),
+        ..InstanceDescriptor::from_env_or_default()
+    });
     let wanted = wgpu::RequestAdapterOptions {
         power_preference: PowerPreference::HighPerformance,
         force_fallback_adapter: only_software,
