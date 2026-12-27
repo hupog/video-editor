@@ -210,7 +210,7 @@ fn measure(label: &str, person: &mut Person, mut before: impl FnMut(&mut Person,
         .map(|frame| {
             let started = Instant::now();
             before(person, frame);
-            if frame % 3 == 0 {
+            if frame.is_multiple_of(3) {
                 for (id, kind) in jobs {
                     let state = JobState::Running {
                         progress: hundredth(frame / 3),
@@ -246,7 +246,7 @@ fn play(person: &mut Person, frame: usize) {
 fn the_editor_is_drawn_within_a_frame_while_it_analyzes_and_exports() {
     let (mut person, montage) = working();
     let keys = pictures(&montage);
-    let mut arriving = |label, person: &mut Person| {
+    let arriving = |label, person: &mut Person| {
         measure(label, person, |person, frame| {
             play(person, frame);
             let (asset, at) = keys[frame % keys.len()];
@@ -275,7 +275,7 @@ fn the_editor_is_drawn_within_a_frame_while_it_analyzes_and_exports() {
     let list = crate::captions::Message::Shown(true);
     person.tell(Message::Editor(editor::Message::Captions(list)));
     measure("list of captions", &mut person, play);
-    let zoom = |frame: usize| if frame % 2 == 0 { 60.0 } else { 61.0 };
+    let zoom = |frame: usize| if frame.is_multiple_of(2) { 60.0 } else { 61.0 };
     measure("zooming", &mut person, |person, frame| {
         person.tell(Message::Editor(editor::Message::ZoomChosen(zoom(frame))));
     });

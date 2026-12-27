@@ -61,12 +61,11 @@ fn encode<T: Serialize>(data: &T) -> Result<String> {
 
 fn decode<T: DeserializeOwned>(json: &str) -> Result<T> {
     let opened = serde_json::from_str::<Opened<T>>(json);
-    let version = match &opened {
-        Ok(opened) => opened.schema_version,
-        Err(_) => {
-            let header: Header = serde_json::from_str(json).map_err(failed)?;
-            header.schema_version
-        }
+    let version = if let Ok(opened) = &opened {
+        opened.schema_version
+    } else {
+        let header: Header = serde_json::from_str(json).map_err(failed)?;
+        header.schema_version
     };
     if version != DOCUMENT_VERSION {
         return Err(StorageError::UnsupportedVersion(version));

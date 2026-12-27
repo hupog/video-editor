@@ -1,5 +1,3 @@
-#![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
-
 use render::{Compositor, TextEngine, headless_gpu};
 use std::path::PathBuf;
 use std::time::Instant;
