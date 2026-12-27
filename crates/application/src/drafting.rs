@@ -541,12 +541,15 @@ impl Drafting {
 
     pub(crate) fn into_commands(
         mut self,
-        is_followed_by_more: bool,
+        more: Vec<EditCommand>,
+        catalog: Arc<AssetCatalog>,
     ) -> Result<Vec<EditCommand>, String> {
-        let is_untouched = self.commands.len() == self.prepared && !is_followed_by_more;
+        let is_untouched = self.commands.len() == self.prepared && more.is_empty();
         if self.fence.is_some() && is_untouched {
             return Ok(Vec::new());
         }
+        self.catalog = catalog;
+        self.edit_project(more)?;
         if self.limits.is_none() {
             self.remove_unused_tracks()?;
             if self.project == self.original {

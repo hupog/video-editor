@@ -792,16 +792,16 @@ impl Shared {
     ) -> Result<(u64, String)> {
         drafting.respects_limits().map_err(mapping::invalid)?;
         let is_limited = drafting.protected_base().is_some();
+        let known = Arc::new(catalog(&self.assets(id)?));
         if is_limited {
             drafting
-                .respects_limits_after(&framing, &catalog(&self.assets(id)?))
+                .respects_limits_after(&framing, &known)
                 .map_err(mapping::invalid)?;
         }
         let summary = drafting.summary().unwrap_or_default().to_owned();
-        let mut commands = drafting
-            .into_commands(!framing.is_empty())
+        let commands = drafting
+            .into_commands(framing, known)
             .map_err(mapping::invalid)?;
-        commands.extend(framing);
         let edited = match self.edit(id, base, &commands, Origin::Assistant) {
             Err(ServiceError::Conflict { current_revision }) if !is_limited => {
                 let current = Revision(current_revision);

@@ -461,3 +461,30 @@ async fn a_branded_video_says_so_until_its_brand_clips_are_removed() {
     let assets = core.assets(project).await.unwrap();
     assert_eq!(brand_clips(&plain, &assets).len(), 0);
 }
+
+#[tokio::test]
+async fn the_brand_asked_for_later_arrives_with_its_sound_in_a_video_without_sound() {
+    let script = Script::new(
+        false,
+        vec![vec![("set_brand", json!({"shown": true})), done()]],
+    );
+    let Setup {
+        core,
+        project,
+        folder,
+    } = setup(script).await;
+    let kit = complete(&core, &folder).await;
+    core.save_brand_kit(kit).await.unwrap();
+    let title = TimelineCommandDto::PlaceTitle {
+        text: "Hola".into(),
+        at_ticks: 0,
+        duration_ticks: 4 * TICKS_PER_SECOND,
+    };
+    core.apply(project, 0, vec![title]).await.unwrap();
+    let job = core.refine(project, "Pon la marca".into()).await.unwrap();
+    let ended = finish(&core, job).await;
+    assert!(matches!(ended, JobState::Succeeded { .. }), "{ended:?}");
+    let shown = core.snapshot(project).await.unwrap();
+    assert_eq!(clips(&shown, TrackType::Audio).len(), 2);
+    assert!(shown.tracks.iter().all(|track| !track.clips.is_empty()));
+}
