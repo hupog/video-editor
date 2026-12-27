@@ -1,3 +1,4 @@
+use crate::file_names::suggested;
 use crate::focus::button;
 use crate::style;
 use crate::texts::Language;
@@ -52,7 +53,7 @@ pub(crate) async fn choose_file() -> Option<PathBuf> {
 
 pub(crate) async fn choose_output(name: String) -> Option<PathBuf> {
     let dialog = rfd::AsyncFileDialog::new()
-        .set_file_name(format!("{name}.srt"))
+        .set_file_name(format!("{}.srt", suggested(&name)))
         .add_filter("SRT", &["srt"])
         .add_filter("VTT", &["vtt"]);
     dialog.save_file().await.map(|file| file.path().to_owned())

@@ -10,6 +10,7 @@ use crate::coloring as coloring_panel;
 use crate::delivery::{self, Delivery, Sections};
 use crate::examples::{self, Examples};
 use crate::exchange::{self, Exchange};
+use crate::file_names::suggested;
 use crate::focus::{self, button, choices, control, slider};
 use crate::inspector::{
     Fold, Group, Inspected, PresetMessage, Presets, Property, Section, heading,
@@ -1912,7 +1913,7 @@ impl Editor {
                     format!("-{}", platform.preset().slug)
                 });
                 let extension = file.extension();
-                let mut name = format!("{}{suffix}", self.project.name);
+                let mut name = format!("{}{suffix}", suggested(&self.project.name));
                 if !extension.is_empty() {
                     name = format!("{name}.{extension}");
                 }
