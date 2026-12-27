@@ -25,7 +25,8 @@ fn main() -> ExitCode {
     let (core, surface) = match bootstrap::start_with_player(&config) {
         Ok(started) => started,
         Err(error) => {
-            ui::show_start_error(&error.to_string());
+            bootstrap::note_failed_start(&error);
+            ui::show_start_problem(setup.as_ref(), error.explained());
             return finish(&ui::run_setup(setup));
         }
     };

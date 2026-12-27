@@ -124,11 +124,16 @@ pub fn has_no_graphics(finished: &Finished) -> bool {
 }
 
 pub fn show_graphics_error(setup: &dyn SetupService) {
-    let language = texts::Language::from(setup.current().language);
-    show_start_error(language.pick(
+    let problem = [
         "Este equipo no puede dibujar la ventana: la tarjeta gráfica no responde y Windows no ofrece otra forma de hacerlo. Tus proyectos están guardados. Actualiza el controlador de la tarjeta gráfica, reinicia el equipo y vuelve a abrir la aplicación.",
         "This computer cannot draw the window: the graphics card does not respond and the system offers no other way. Your projects are saved. Update the driver of the graphics card, restart the computer and open the application again.",
-    ));
+    ];
+    show_start_problem(setup, problem);
+}
+
+pub fn show_start_problem(setup: &dyn SetupService, [spanish, english]: [&'static str; 2]) {
+    let language = texts::Language::from(setup.current().language);
+    show_start_error(language.pick(spanish, english));
 }
 
 pub fn show_start_error(message: &str) {

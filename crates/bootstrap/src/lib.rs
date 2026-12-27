@@ -32,8 +32,36 @@ pub enum StartError {
     Storage(#[from] StorageError),
 }
 
+impl StartError {
+    pub const fn explained(&self) -> [&'static str; 2] {
+        match self {
+            Self::DataFolder(_) => [
+                "No se puede usar la carpeta de los proyectos. Si está en un disco externo, conéctalo y vuelve a abrir la aplicación; si no, elige otra carpeta a continuación.",
+                "The folder of the projects cannot be used. If it is on an external drive, connect it and open the application again; otherwise, choose another folder next.",
+            ],
+            Self::Storage(StorageError::UnsupportedVersion(_)) => [
+                "Estos proyectos se guardaron con una versión más nueva de la aplicación. Instala la última versión para abrirlos. No se ha cambiado nada.",
+                "These projects were saved with a newer version of the application. Install the latest version to open them. Nothing was changed.",
+            ],
+            Self::Storage(StorageError::DiskFull) => [
+                "No queda espacio en el disco de los proyectos. Libera espacio y vuelve a abrir la aplicación. No se ha perdido nada.",
+                "The disk of the projects is full. Free some space and open the application again. Nothing was lost.",
+            ],
+            Self::Storage(_) => [
+                "No se puede abrir el archivo de los proyectos (projects.sqlite): está dañado o lo usa otro programa. Cierra las demás ventanas y prueba otra vez. Antes de borrar nada, haz una copia de esa carpeta.",
+                "The file of the projects (projects.sqlite) cannot be opened: it is damaged or another program is using it. Close the other windows and try again. Before you delete anything, make a copy of that folder.",
+            ],
+        }
+    }
+}
+
 pub fn start(config: &Config) -> Result<Core, StartError> {
     build(config, None)
+}
+
+pub fn note_failed_start(error: &StartError) {
+    let cause = std::error::Error::source(error).map(ToString::to_string);
+    tracing::error!(%error, cause, "the application could not start");
 }
 
 pub fn start_with_player(config: &Config) -> Result<(Core, Arc<dyn VideoSurface>), StartError> {
