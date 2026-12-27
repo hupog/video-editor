@@ -2,10 +2,11 @@ use crate::exporter::common::{flashing_source, ms, request};
 use crate::mixer::tests::everything_heard;
 use crate::painter::Painter;
 use domain::{
-    Animated, BlendMode, Clip, ClipId, ColorAdjust, ColorStep, Content, EditCommand, Effect,
-    EffectKind, ExportRequest, Mask, MaskShape, Motion, MotionKind, Placement, SequenceId, Shape,
-    ShapeKind, StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition, TransitionKind,
-    Word, apply,
+    Animated, BlendMode, Canvas, Clip, ClipId, ColorAdjust, ColorStep, Content, Direction, Easing,
+    EditCommand, Effect, EffectKind, ExportRequest, FrameRate, History, Keyframe, Mask, MaskShape,
+    Motion, MotionKind, Pace, Placement, RatePoint, Revision, SequenceId, Shape, ShapeKind, Speed,
+    StyleId, TimeCode, Timeline, Title, TrackId, TrackKind, Transition, TransitionKind, Word,
+    apply,
 };
 use render::headless_gpu;
 use std::path::{Path, PathBuf};
@@ -365,6 +366,98 @@ fn effects_blend_modes_and_transitions_look_the_same_inside_a_nested_clip() {
     montage.timeline = Arc::new(edited(&montage.request, &montage.timeline, &commands));
     montage.assert_same(&montage.nested(&montage.inside), 0);
     montage.assert_same(&montage.nested(&montage.everything()), 0);
+}
+
+fn paced(montage: &Montage) -> Timeline {
+    let pictures = media(&montage.timeline, TrackKind::Video);
+    let clip = |start| {
+        pictures
+            .iter()
+            .find(|clip| clip.start == ms(start))
+            .unwrap()
+    };
+    let (slowed, turned) = (clip(1500), clip(2700));
+    let point = |at, rate| RatePoint {
+        at: ms(at),
+        rate,
+        easing: Easing::Smooth,
+    };
+    let ramp = Pace {
+        ramp: slowed.ramped(&[point(0, 1.6), point(700, 0.6)]),
+        keep_pitch: true,
+        ..Pace::default()
+    };
+    let pace = |clip: &Clip, pace| EditCommand::SetPace {
+        clip: clip.id,
+        speed: Speed::NORMAL,
+        pace,
+        ripple: true,
+    };
+    let canvas = Canvas {
+        frame_rate: FrameRate::new(24_000, 1001).unwrap(),
+        ..*montage.timeline.canvas()
+    };
+    let mut mask = Mask {
+        shape: MaskShape::Ellipse,
+        x: Animated::Fixed(0.4),
+        y: Animated::Fixed(0.5),
+        width: Animated::Fixed(0.7),
+        height: Animated::Fixed(0.6),
+        feather: 0.2,
+        inverted: false,
+        follows: false,
+    };
+    mask.x = Animated::Keyframes(vec![
+        Keyframe {
+            at: ms(100),
+            value: 0.2,
+            easing: Easing::EaseOut,
+        },
+        Keyframe {
+            at: ms(800),
+            value: 0.8,
+            easing: Easing::Linear,
+        },
+    ]);
+    let commands = [
+        EditCommand::SetCanvas { canvas },
+        EditCommand::SetMask {
+            clip: turned.id,
+            mask: Some(mask),
+        },
+        EditCommand::SetEffects {
+            clip: slowed.id,
+            effects: vec![
+                Effect::new(EffectKind::Glow),
+                Effect::new(EffectKind::Shake),
+            ],
+        },
+        pace(turned, turned.paced(Direction::Backward)),
+        pace(slowed, ramp),
+        EditCommand::SplitAll { at: ms(2003) },
+    ];
+    edited(&montage.request, &montage.timeline, &commands)
+}
+
+#[test]
+fn speeds_masks_effects_and_a_film_frame_rate_work_together_inside_a_nested_clip() {
+    let mut montage = montage();
+    let before = Timeline::clone(&montage.timeline);
+    let changed = paced(&montage);
+    let mut history = History::new(before.clone(), Revision(0));
+    let restore = |timeline: &Timeline| EditCommand::Restore {
+        timeline: Box::new(timeline.clone()),
+    };
+    let known = montage.request.assets.iter();
+    let known = known.map(|(id, asset)| (*id, asset.facts())).collect();
+    history.apply(&[restore(&changed)], &known).unwrap();
+    montage.timeline = Arc::new(changed);
+    let nested = montage.nested(&montage.everything());
+    montage.assert_same(&nested, 0);
+    montage.assert_same(&nested.unnested(), 0);
+    history.apply(&[restore(&nested)], &known).unwrap();
+    assert!(history.undo() && history.undo());
+    assert_eq!(**history.timeline(), before);
 }
 
 #[test]
