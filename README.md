@@ -11,7 +11,7 @@ Descarga el programa de la [última versión publicada](https://github.com/hupog
 La primera vez, la aplicación pregunta tres cosas, que después se cambian en la pestaña **Ajustes**:
 
 1. **Carpeta de los proyectos.**
-2. **Modelo de voz,** para los subtítulos y para que la IA sepa qué se dice. Se descarga desde esa pantalla (574 MB) o se deja vacío.
+2. **Modelo de voz,** para los subtítulos y para que la IA sepa qué se dice. Se descarga desde esa pantalla (574 MB) o se deja vacío; sin él, un vídeo con sonido no se analiza: no hay subtítulos automáticos, corte por escenas ni búsqueda de silencios.
 3. **Dirección de Ollama,** solo si vas a usar la IA en tu equipo.
 
 Para editar a mano no hace falta ninguna IA. Si la quieres, elígela en **Ajustes de IA** ([opciones](#elegir-la-ia)).
