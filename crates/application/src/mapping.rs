@@ -17,12 +17,16 @@ use contracts::{
     TimelineDto, TrackDto, TrackType, TransitionDto, VoiceScriptDto, VolumeDto,
 };
 use domain::{
-    AiChoices, AiError, Animated, Asset, Brief, Clip, Connection, Content, Credit,
-    EXPORTS_TO_LEARN, EditError, EditorialProfile, Habit, History, KeyScreen, Marker, MaskShape,
-    MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings, StorageError, StyleId,
-    TextStyle, TimeCode, TimeRange, Timeline, Track, TrackKind, VoiceScript,
+    AiChoices, AiError, Animated, Asset, AssetId, Brief, Clip, Connection, Content, Credit,
+    EXPORTS_TO_LEARN, EditError, EditorialProfile, ExportRequest, Habit, History, KeyScreen,
+    Marker, MaskShape, MediaError, MediaKind, ModelChoice, Preference, ProjectId, Ratings,
+    Sequence, StorageError, StyleId, TextStyle, TimeCode, TimeRange, Timeline, Track, TrackKind,
+    VoiceScript,
 };
+use std::collections::HashSet;
 use uuid::Uuid;
+
+const MISSING_FILE: &str = "a media file is missing: ";
 
 pub(crate) fn invalid(reason: impl Into<String>) -> ServiceError {
     ServiceError::Invalid {
@@ -44,7 +48,40 @@ pub(crate) fn storage(entity: &str) -> impl Fn(StorageError) -> ServiceError + '
         StorageError::Stale(revision) => ServiceError::Conflict {
             current_revision: revision.0,
         },
+        StorageError::DiskFull => invalid(error.to_string()),
         other => internal(&other),
+    }
+}
+
+fn used(timeline: &Timeline) -> HashSet<AssetId> {
+    let nested = timeline.sequences().iter().map(Sequence::tracks);
+    let scopes = std::iter::once(timeline.tracks()).chain(nested);
+    let clips = scopes.flatten().flat_map(|track| &track.clips);
+    clips
+        .filter_map(|clip| match clip.content {
+            Content::Asset { asset_id, .. } => Some(asset_id),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(crate) fn written(error: MediaError, request: &ExportRequest) -> ServiceError {
+    let used = used(&request.timeline);
+    let assets = request.assets.values();
+    media_of(error, assets.filter(|asset| used.contains(&asset.id)))
+}
+
+pub(crate) fn media_of<'a>(
+    error: MediaError,
+    assets: impl IntoIterator<Item = &'a Asset>,
+) -> ServiceError {
+    let lost = |asset: &&Asset| !asset.path.is_file();
+    match (&error, assets.into_iter().find(lost)) {
+        (MediaError::Failed { .. }, Some(asset)) => {
+            let name = asset.path.file_name().unwrap_or_default();
+            invalid(format!("{MISSING_FILE}{}", name.to_string_lossy()))
+        }
+        _ => media(error),
     }
 }
 
@@ -60,7 +97,9 @@ pub(crate) fn media(error: MediaError) -> ServiceError {
             retry_after_ms: None,
         },
         MediaError::Unsupported(reason) => invalid(format!("this file is not supported: {reason}")),
-        MediaError::TooLarge | MediaError::NoSharedSound(_) => invalid(error.to_string()),
+        MediaError::TooLarge | MediaError::DiskFull | MediaError::NoSharedSound(_) => {
+            invalid(error.to_string())
+        }
         failed @ MediaError::Failed { .. } => internal(&failed),
     }
 }

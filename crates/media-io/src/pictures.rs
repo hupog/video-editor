@@ -1,5 +1,5 @@
-use crate::failed;
 use crate::pixels::planar;
+use crate::{failed, unwritable};
 use domain::MediaError;
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
@@ -7,12 +7,7 @@ use ffmpeg::{codec, threading};
 use ffmpeg_next as ffmpeg;
 use std::path::{Path, PathBuf};
 
-fn unwritable(error: std::io::Error) -> MediaError {
-    MediaError::Failed {
-        context: "save the pictures".into(),
-        source: Box::new(error),
-    }
-}
+const SAVE: &str = "save the pictures";
 
 pub struct PictureWriter {
     encoder: ffmpeg::encoder::video::Encoder,
@@ -41,7 +36,7 @@ impl PictureWriter {
         let mut writer = Self::open(target, size, true)?;
         let created = std::fs::create_dir(&writer.partial);
         writer.finished = created.is_err();
-        created.map_err(unwritable)?;
+        created.map_err(unwritable(SAVE))?;
         Ok(writer)
     }
 
@@ -108,7 +103,7 @@ impl PictureWriter {
             } else {
                 self.partial.clone()
             };
-            std::fs::write(path, packet.data().unwrap_or_default()).map_err(unwritable)?;
+            std::fs::write(path, packet.data().unwrap_or_default()).map_err(unwritable(SAVE))?;
         }
         Ok(())
     }
@@ -118,7 +113,7 @@ impl PictureWriter {
             .send_eof()
             .map_err(failed("finish the pictures"))?;
         self.save()?;
-        std::fs::rename(&self.partial, &self.target).map_err(unwritable)?;
+        std::fs::rename(&self.partial, &self.target).map_err(unwritable(SAVE))?;
         self.finished = true;
         Ok(())
     }

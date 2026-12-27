@@ -47,6 +47,8 @@ pub enum StorageError {
     Stale(Revision),
     #[error("stored data has unsupported version {0}")]
     UnsupportedVersion(u32),
+    #[error("the disk is full")]
+    DiskFull,
     #[error("storage failed")]
     Failed(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -143,6 +145,8 @@ pub enum MediaError {
     Unsupported(String),
     #[error("the picture has too many pixels")]
     TooLarge,
+    #[error("the disk is full")]
+    DiskFull,
     #[error("no shared sound: {0}")]
     NoSharedSound(String),
     #[error("{context}")]

@@ -115,7 +115,7 @@ impl Shared {
         self.ports
             .exporter
             .export(apart.as_ref().unwrap_or(request), &job.cancel, report)
-            .map_err(mapping::media)?;
+            .map_err(|error| mapping::written(error, request))?;
         let Some(format) = output.file().filter(|_| has_captions) else {
             return Ok(None);
         };

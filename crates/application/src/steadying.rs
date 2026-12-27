@@ -1,5 +1,5 @@
 use crate::manual::find;
-use crate::mapping::{invalid, media};
+use crate::mapping::{invalid, media_of};
 use contracts::{Result, SteadyDto};
 use domain::{
     Asset, CameraMeter, CameraPath, CancelFlag, Clip, ClipId, Content, EditCommand, Face,
@@ -92,7 +92,7 @@ pub(crate) fn measured(
     meter
         .camera_path(asset, range, cancel, progress)
         .map(Arc::new)
-        .map_err(media)
+        .map_err(|error| media_of(error, [asset]))
 }
 
 pub(crate) struct Unmeasured {

@@ -7,8 +7,19 @@ pub(crate) enum Language {
 }
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
+const MISSING_FILE: &str = "a media file is missing: ";
 
-const REASONS: [(&str, &str, &str); 115] = [
+const REASONS: [(&str, &str, &str); 117] = [
+    (
+        MISSING_FILE,
+        "Un vídeo o sonido ya no está donde estaba. Devuélvelo a su carpeta o impórtalo desde la nueva; tu montaje no cambia. Falta",
+        "A video or sound is no longer where it was. Put it back or import it from its new folder; your edit does not change. Missing",
+    ),
+    (
+        "the disk is full",
+        "No queda espacio en el disco. Libera espacio e inténtalo otra vez; lo que ya estaba guardado no se pierde.",
+        "The disk is full. Free some space and try again; what was already saved is not lost.",
+    ),
     (
         "up to 8 color steps",
         "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
@@ -650,10 +661,9 @@ impl Language {
             },
             |(_, spanish, english)| {
                 let text = self.pick(spanish, english);
-                match reason.split_once(NO_SHARED_SOUND) {
-                    Some((_, file)) => format!("{text}: {file}"),
-                    None => text.into(),
-                }
+                let named = [NO_SHARED_SOUND, MISSING_FILE];
+                let file = named.iter().find_map(|part| reason.split_once(part));
+                file.map_or_else(|| text.into(), |(_, file)| format!("{text}: {file}"))
             },
         )
     }
@@ -774,5 +784,16 @@ mod tests {
         };
         let shown = Language::Spanish.error(&error);
         assert!(shown.ends_with("no coincide con las demás: fiesta.mp4"));
+    }
+
+    #[test]
+    fn a_moved_file_and_a_full_disk_are_explained() {
+        let shown = |reason: &str| {
+            let reason = reason.into();
+            Language::Spanish.error(&ServiceError::Invalid { reason })
+        };
+        let moved = shown("a media file is missing: playa.mp4");
+        assert!(moved.ends_with("Falta: playa.mp4"), "{moved}");
+        assert!(shown("the disk is full").starts_with("No queda espacio"));
     }
 }

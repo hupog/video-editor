@@ -18,6 +18,7 @@ pub use writer::{Mp4Writer, Nv12, VideoFormat};
 
 use domain::{MediaError, TICKS_PER_SECOND, TimeCode};
 use ffmpeg_next as ffmpeg;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const SELF_CONTAINED: &str = "mov,matroska,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,flv,asf,mxf,dv,\
@@ -39,9 +40,24 @@ pub fn library_version() -> String {
 }
 
 fn failed(context: &'static str) -> impl Fn(ffmpeg::Error) -> MediaError {
-    move |error| MediaError::Failed {
-        context: context.into(),
-        source: Box::new(error),
+    move |error| match error {
+        ffmpeg::Error::Other {
+            errno: ffmpeg::error::ENOSPC,
+        } => MediaError::DiskFull,
+        error => MediaError::Failed {
+            context: context.into(),
+            source: Box::new(error),
+        },
+    }
+}
+
+fn unwritable(context: &'static str) -> impl Fn(std::io::Error) -> MediaError {
+    move |error| match error.kind() {
+        ErrorKind::StorageFull => MediaError::DiskFull,
+        _ => MediaError::Failed {
+            context: context.into(),
+            source: Box::new(error),
+        },
     }
 }
 
@@ -101,4 +117,20 @@ fn seek(input: &mut ffmpeg::format::context::Input, target: TimeCode) -> Result<
         .seek(microseconds, ..microseconds + 1)
         .or_else(|_| input.seek(microseconds, ..))
         .map_err(failed("move to a position of the file"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_disk_is_told_apart_from_other_failures() {
+        let errno = ffmpeg::error::ENOSPC;
+        let full = failed("write")(ffmpeg::Error::Other { errno });
+        assert!(matches!(full, MediaError::DiskFull));
+        let full = unwritable("save")(ErrorKind::StorageFull.into());
+        assert!(matches!(full, MediaError::DiskFull));
+        let denied = unwritable("save")(ErrorKind::PermissionDenied.into());
+        assert!(matches!(denied, MediaError::Failed { .. }));
+    }
 }

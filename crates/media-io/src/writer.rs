@@ -1,7 +1,7 @@
 use crate::encoders::open_video;
-use crate::failed;
 use crate::pixels::planar;
 use crate::tag::play_on_apple;
+use crate::{failed, unwritable};
 use domain::{Container, Encoding, FrameRate, MediaError, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::format::sample::{Sample, Type};
@@ -209,10 +209,7 @@ impl Mp4Writer {
         };
         tagged
             .and_then(|()| std::fs::rename(&self.partial, &self.target))
-            .map_err(|error| MediaError::Failed {
-                context: "save the output file".into(),
-                source: Box::new(error),
-            })
+            .map_err(unwritable("save the output file"))
     }
 
     fn write_video_packets(&mut self) -> Result<(), MediaError> {

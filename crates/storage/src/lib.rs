@@ -28,7 +28,13 @@ const BUSY_PAUSE: Duration = Duration::from_millis(5);
 type Result<T> = std::result::Result<T, StorageError>;
 
 fn failed(error: impl std::error::Error + Send + Sync + 'static) -> StorageError {
-    StorageError::Failed(Box::new(error))
+    let error: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+    let cause = error.downcast_ref::<rusqlite::Error>();
+    if cause.and_then(rusqlite::Error::sqlite_error_code) == Some(ErrorCode::DiskFull) {
+        StorageError::DiskFull
+    } else {
+        StorageError::Failed(error)
+    }
 }
 
 #[derive(Serialize)]
@@ -628,6 +634,25 @@ impl ExampleRepository for SqliteRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_disk_is_told_apart_from_other_failures() {
+        let repository = SqliteRepository::in_memory().unwrap();
+        repository
+            .connection()
+            .execute_batch("PRAGMA max_page_count = 1;")
+            .unwrap();
+        let profile = EditorialProfile {
+            notes: "long ".repeat(100_000),
+            ..EditorialProfile::default()
+        };
+        let refused = repository.save_profile(&profile);
+        assert!(
+            matches!(refused, Err(StorageError::DiskFull)),
+            "{refused:?}"
+        );
+        assert_eq!(repository.profile().unwrap(), None);
+    }
 
     #[test]
     fn a_design_saved_by_an_earlier_version_becomes_the_first_template() {

@@ -348,7 +348,7 @@ impl Shared {
             .ports
             .sounds
             .offsets(recordings, &job.cancel, &|value| job.progress(value))
-            .map_err(mapping::media)?;
+            .map_err(|error| mapping::media_of(error, recordings))?;
         let scope = self.scope(id);
         let (revision, commands) = self.with_history(id, |history| {
             let commands = multicam::create(&view(history, scope), recordings, &offsets)?;
@@ -884,7 +884,7 @@ impl Shared {
         self.ports
             .exporter
             .export(&request, &job.cancel, &|value| job.progress(value))
-            .map_err(mapping::media)?;
+            .map_err(|error| mapping::written(error, &request))?;
         if self.is_shown(id) {
             self.with_history(id, |history| self.show(id, history))?;
         }
@@ -899,7 +899,7 @@ impl Shared {
             .ports
             .analyzer
             .analyze(asset, &job.cancel, &|value| job.progress(value))
-            .map_err(mapping::media)?;
+            .map_err(|error| mapping::media_of(error, [asset]))?;
         self.ports
             .projects
             .save_analysis(asset.id, &analysis)

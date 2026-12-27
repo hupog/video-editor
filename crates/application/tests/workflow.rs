@@ -12,6 +12,8 @@ mod examples;
 mod formats;
 #[path = "workflow/joined.rs"]
 mod joined;
+#[path = "workflow/missing.rs"]
+mod missing;
 #[path = "workflow/montage.rs"]
 mod montage;
 #[path = "workflow/nesting.rs"]
