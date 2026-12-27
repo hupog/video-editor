@@ -21,6 +21,7 @@ pub(crate) const GAP: f32 = 2.0;
 const EDGE: f32 = 7.0;
 const SNAP: f32 = 9.0;
 const BEAT_GAP: f32 = 6.0;
+const PICTURE_ROOM: f32 = 60.0;
 pub(crate) const SWITCH: f32 = 22.0;
 pub(crate) const SWITCH_GAP: f32 = 2.0;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -510,6 +511,21 @@ impl Scene<'_> {
         Gesture::Scroll(self.scroll - amount / self.zoom)
     }
 
+    pub(crate) fn shows_picture(&self, (asset, at): (Uuid, i64), width: f32) -> bool {
+        let tracks = self.timeline.tracks.iter();
+        let mut clips = tracks
+            .filter(|track| track.kind != TrackType::Audio)
+            .flat_map(|track| &track.clips);
+        clips.any(|clip| {
+            let (left, right) = (self.x(clip.start_ticks), self.x(end(clip)));
+            let is_inside = right >= HEADER && left <= width;
+            is_inside
+                && right - left - 1.0 > PICTURE_ROOM
+                && matches!(clip.kind, ClipKind::Asset { asset_id, source_start_ticks }
+                    if (asset_id, source_start_ticks) == (asset, at))
+        })
+    }
+
     fn paint(&self, frame: &mut Frame, colors: &Colors) {
         let size = frame.size();
         frame.fill_rectangle(Point::ORIGIN, size, colors.background);
@@ -661,7 +677,7 @@ impl Scene<'_> {
                 self.paint_waveform(frame, clip, *asset_id, body);
                 self.paint_beats(frame, track, clip, (shift, body), faded);
             } else if let Some(handle) = self.thumbnails.get(&(*asset_id, *source_start_ticks))
-                && body.width > 60.0
+                && body.width > PICTURE_ROOM
             {
                 let width = 46.0_f32.min(body.width);
                 frame.draw_image(
