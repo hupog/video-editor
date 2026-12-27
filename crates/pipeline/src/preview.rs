@@ -15,7 +15,8 @@ const FORMAT: AudioFormat = AudioFormat {
     channels: 1,
 };
 const HEIGHT: u32 = 72;
-const KEPT_OPEN: usize = 2;
+const KEPT_OPEN: usize = 4;
+const THREADS: usize = 2;
 
 static CARD: Mutex<Option<GpuHandle>> = Mutex::new(None);
 
@@ -46,7 +47,7 @@ impl Preview {
             return Ok(opened.remove(index).reader);
         }
         drop(opened);
-        VideoReader::open(path)
+        VideoReader::open_with_threads(path, THREADS)
     }
 
     fn keep(&self, path: &Path, at: TimeCode, reader: VideoReader) {

@@ -59,6 +59,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use uuid::Uuid;
 
 const FINGERPRINT_BLOCK: u64 = 1 << 20;
+const THUMBNAILS_AT_ONCE: usize = 4;
 
 pub struct Ports {
     pub projects: Arc<dyn ProjectRepository>,
@@ -188,7 +189,7 @@ impl Core {
                 ports,
                 open: Mutex::default(),
                 shown: Mutex::default(),
-                thumbnails: Semaphore::new(2),
+                thumbnails: Semaphore::new(THUMBNAILS_AT_ONCE),
                 waiting_thumbnails: AtomicUsize::new(0),
                 waveforms: Semaphore::new(1),
                 beats: Mutex::default(),

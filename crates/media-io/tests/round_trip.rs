@@ -233,7 +233,7 @@ fn thumbnails_of_one_reader_are_the_ones_of_a_new_reader() {
         writer.write_video(&picture).unwrap();
     }
     writer.finish().unwrap();
-    let mut reader = VideoReader::open(&path).unwrap();
+    let mut reader = VideoReader::open_with_threads(&path, 2).unwrap();
     let times = [
         0, 400, 1400, 1433, 4900, 5000, 5900, 9100, 9200, 3000, 3100, 11_900, 20_000, 500,
     ];
