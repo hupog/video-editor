@@ -167,6 +167,9 @@ fn fails_only_when_encoding(name: &str) -> bool {
 
 fn encode_one_frame(mut encoder: ffmpeg::encoder::video::Encoder) -> Result<(), ffmpeg::Error> {
     let mut frame = ffmpeg::frame::Video::new(encoder.format(), encoder.width(), encoder.height());
+    for plane in 0..frame.planes() {
+        frame.data_mut(plane).fill(0);
+    }
     frame.set_pts(Some(0));
     encoder.send_frame(&frame)?;
     encoder.send_eof()?;
