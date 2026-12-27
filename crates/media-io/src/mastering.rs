@@ -12,7 +12,7 @@ const BRIGHTEST: u32 = 10_000_000;
 const DARKEST: u32 = 1;
 const BRIGHTEST_PIXEL: u16 = 1000;
 const UNKNOWN_AVERAGE: u16 = 0;
-const ENTRY_PATH: [&[u8; 4]; 5] = [b"trak", b"mdia", b"minf", b"stbl", b"stsd"];
+const ENTRY_PATH: [[u8; 4]; 5] = [*b"trak", *b"mdia", *b"minf", *b"stbl", *b"stsd"];
 const HEADER: usize = 8;
 const LIST_HEADER: usize = 16;
 
@@ -87,11 +87,11 @@ fn put_size(content: &mut [u8], at: usize, size: usize) -> Option<()> {
     Some(())
 }
 
-fn part(content: &[u8], within: Range<usize>, kind: &[u8; 4]) -> Option<Range<usize>> {
+fn part(content: &[u8], within: Range<usize>, kind: [u8; 4]) -> Option<Range<usize>> {
     let mut at = within.start;
     while at + HEADER <= within.end {
         let size = size_at(content, at).filter(|size| *size >= HEADER)?;
-        if content.get(at + 4..at + HEADER)? == kind {
+        if content.get(at + 4..at + HEADER)? == kind.as_slice() {
             return Some(at..at + size).filter(|found| found.end <= within.end);
         }
         at += size;
@@ -108,7 +108,7 @@ fn described(mut content: Vec<u8>) -> Option<Vec<u8>> {
         added.extend(payload);
     }
     let whole = HEADER..content.len();
-    let spare = part(&content, whole.clone(), b"udta")?;
+    let spare = part(&content, whole.clone(), *b"udta")?;
     let mut parents = Vec::new();
     let mut within = whole;
     for kind in ENTRY_PATH {
@@ -146,18 +146,21 @@ mod tests {
     use super::*;
     use ffmpeg::codec::packet::Flags;
 
-    fn boxed(kind: &[u8; 4], content: &[u8]) -> Vec<u8> {
+    fn boxed(kind: [u8; 4], content: &[u8]) -> Vec<u8> {
         let size = u32::try_from(content.len() + HEADER).unwrap();
-        [&size.to_be_bytes()[..], kind, content].concat()
+        [&size.to_be_bytes()[..], &kind, content].concat()
     }
 
     fn index(spare: usize) -> Vec<u8> {
-        let entry = boxed(b"hvc1", &[7; 90]);
-        let mut found = boxed(b"stsd", &[&[0; 8][..], &entry].concat());
-        for kind in [b"stbl", b"minf", b"mdia", b"trak"] {
+        let entry = boxed(*b"hvc1", &[7; 90]);
+        let mut found = boxed(*b"stsd", &[&[0; 8][..], &entry].concat());
+        for kind in [*b"stbl", *b"minf", *b"mdia", *b"trak"] {
             found = boxed(kind, &found);
         }
-        boxed(b"moov", &[found, boxed(b"udta", &vec![1; spare])].concat())
+        boxed(
+            *b"moov",
+            &[found, boxed(*b"udta", &vec![1; spare])].concat(),
+        )
     }
 
     #[test]
@@ -166,17 +169,17 @@ mod tests {
         let after = described(before.clone()).unwrap();
         assert_eq!(after.len(), before.len());
         let mut within = HEADER..after.len();
-        let spare = part(&after, within.clone(), b"free").unwrap();
+        let spare = part(&after, within.clone(), *b"free").unwrap();
         assert_eq!((spare.len(), spare.end), (24, after.len()));
         for kind in ENTRY_PATH {
             let found = part(&after, within, kind).unwrap();
             within = found.start + HEADER..found.end;
         }
-        let entry = part(&after, within.start + 8..within.end, b"hvc1").unwrap();
+        let entry = part(&after, within.start + 8..within.end, *b"hvc1").unwrap();
         let children = entry.start + HEADER + 90..entry.end;
-        let screen_box = part(&after, children.clone(), b"mdcv").unwrap();
+        let screen_box = part(&after, children.clone(), *b"mdcv").unwrap();
         assert_eq!(after[screen_box.start + HEADER..screen_box.end], screen());
-        let light_box = part(&after, children, b"clli").unwrap();
+        let light_box = part(&after, children, *b"clli").unwrap();
         assert_eq!(after[light_box.start + HEADER..light_box.end], light());
         assert_eq!(described(index(20)), None);
         for broken in [&[][..], &[0; 40], &before[..60]] {

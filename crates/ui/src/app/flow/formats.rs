@@ -39,7 +39,7 @@ fn a_cinema_file_is_chosen_with_the_keyboard_and_another_is_prepared_after_it() 
     save(&mut person, "corte.mov");
     person.tab_to("H.265");
     person.press(SPACE);
-    assert!(!person.look().shows("H.265 de 10 bits"));
+    assert!(!person.look().shows("H.265 de 10 bits (MP4)"));
     person.tab_to("Alta");
     person.press(SPACE);
     person.tab_to("Preparar otro después");

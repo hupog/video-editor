@@ -97,8 +97,8 @@ impl Screen {
         [light, blue, red]
     }
 
-    fn light(&mut self, drawing: Drawing<'_>) -> u16 {
-        self.shows(&[drawing])[0]
+    fn light(&mut self, drawing: &Drawing<'_>) -> u16 {
+        self.shows(&[*drawing])[0]
     }
 }
 
@@ -165,12 +165,12 @@ fn hdr_recordings_come_out_with_the_levels_they_went_in_with() {
 fn hlg_and_pq_agree_on_the_light_and_nothing_passes_a_thousand_nits() {
     let mut screen = Screen::new(MasterKind::Pq);
     let hlg = |level| Shot::gray(TransferCurve::Hlg, level);
-    assert!(is_about(screen.light(hlg(HLG_WHITE).drawing()), 203.0));
-    assert!(is_about(screen.light(hlg(940).drawing()), 1000.0));
+    assert!(is_about(screen.light(&hlg(HLG_WHITE).drawing()), 203.0));
+    assert!(is_about(screen.light(&hlg(940).drawing()), 1000.0));
     let bright = Shot::gray(TransferCurve::Pq, 900);
-    assert!(screen.light(bright.drawing()).abs_diff(PQ_THOUSAND) <= 1);
+    assert!(screen.light(&bright.drawing()).abs_diff(PQ_THOUSAND) <= 1);
     let mut screen = Screen::new(MasterKind::Hlg);
-    assert!(screen.light(bright.drawing()).abs_diff(940) <= 1);
+    assert!(screen.light(&bright.drawing()).abs_diff(940) <= 1);
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn normal_video_with_changes_has_the_same_light_as_in_a_normal_file() {
         let shown = plain.read(normal.composed()).unwrap().pixels[SIDE][0];
         let signal = (f64::from(shown) - 64.0) / 876.0;
         let expected = 203.0 * ((signal + 0.055) / 1.055).powf(2.4);
-        let light = screen.light(drawing);
+        let light = screen.light(&drawing);
         assert!(
             is_about(light, expected),
             "{level}: {} {expected}",
@@ -227,10 +227,8 @@ fn normal_video_with_changes_has_the_same_light_as_in_a_normal_file() {
 fn a_camera_recording_keeps_light_above_white() {
     let mut screen = Screen::new(MasterKind::Pq);
     let camera = |level| Shot::gray(TransferCurve::SLog3, level);
-    let gray = camera(420);
-    let gray = Drawing { ..gray.drawing() };
-    assert!(is_about(screen.light(gray), 0.18 * 203.0));
-    let [bright, brighter] = [700, 850].map(|level| nits(screen.light(camera(level).drawing())));
+    assert!(is_about(screen.light(&camera(420).drawing()), 0.18 * 203.0));
+    let [bright, brighter] = [700, 850].map(|level| nits(screen.light(&camera(level).drawing())));
     assert!(
         bright > 400.0 && brighter > bright && brighter < 1000.0,
         "{bright} {brighter}"
@@ -243,7 +241,7 @@ fn changes_keep_the_light_above_white() {
     let shot = Shot::gray(TransferCurve::Hlg, 940);
     let mut lit = |step: ColorStep| {
         let effects = graded(&step);
-        screen.light(Drawing {
+        screen.light(&Drawing {
             effects: &effects,
             ..shot.drawing()
         })
@@ -274,7 +272,7 @@ fn changes_keep_the_light_above_white() {
         cube: &same,
         strength: 1.0,
     });
-    let looked = screen.light(Drawing {
+    let looked = screen.light(&Drawing {
         grading,
         ..shot.drawing()
     });
@@ -283,7 +281,7 @@ fn changes_keep_the_light_above_white() {
         opacity: 0.5,
         ..shot.drawing()
     };
-    assert!(is_about(screen.light(half), 500.0));
+    assert!(is_about(screen.light(&half), 500.0));
 }
 
 #[test]
@@ -305,10 +303,7 @@ fn color_outside_a_normal_screen_disappears_only_when_it_is_asked() {
     };
     assert!(near(with(0.9999), red, 4), "{:?}", with(0.9999));
     let gray = with(0.0);
-    assert!(
-        near([gray[0], gray[1], gray[2]], [gray[0], 512, 512], 2),
-        "{gray:?}"
-    );
+    assert!(near(gray, [gray[0], 512, 512], 2), "{gray:?}");
 }
 
 #[test]
@@ -365,7 +360,7 @@ fn a_nested_clip_with_a_color_screen_keeps_its_highlights() {
         color,
         ..bright.drawing()
     };
-    assert!(is_about(screen.light(nested), 1000.0));
+    assert!(is_about(screen.light(&nested), 1000.0));
 }
 
 fn interface_gpu() -> GpuHandle {
@@ -401,14 +396,14 @@ fn effects_keep_the_light_above_white_on_the_limited_device() {
         EffectKind::DropShadow,
     ] {
         let effects = effect(kind, &[]);
-        let shown = nits(screen.light(Drawing {
+        let shown = nits(screen.light(&Drawing {
             effects: &effects,
             ..shot.drawing()
         }));
         assert!(shown > 900.0, "{kind:?}: {shown}");
     }
     let effects = effect(EffectKind::Grain, &[(EffectParameter::Amount, 5.0)]);
-    let grainy = nits(screen.light(Drawing {
+    let grainy = nits(screen.light(&Drawing {
         effects: &effects,
         ..shot.drawing()
     }));
@@ -422,5 +417,5 @@ fn effects_keep_the_light_above_white_on_the_limited_device() {
         effects: &effects,
         ..shot.drawing()
     };
-    assert!(is_about(screen.light(stepped), 1000.0));
+    assert!(is_about(screen.light(&stepped), 1000.0));
 }
