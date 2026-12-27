@@ -2,7 +2,8 @@ use crate::focus::button;
 use crate::style;
 use crate::texts::Language;
 use contracts::{
-    ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto, TICKS_PER_SECOND,
+    DynamicRangeDto, ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto,
+    TICKS_PER_SECOND,
 };
 use iced::widget::{Row, column, row, text, text_input};
 use iced::{Center, Element, Fill};
@@ -55,6 +56,7 @@ const FAMILIES: [(&str, &str, &Files); 6] = [
 pub(crate) enum Message {
     Working(contracts::Result<Vec<FileFormatDto>>),
     File(FileFormatDto),
+    DynamicRange(DynamicRangeDto),
     Resolution(Option<ResolutionDto>),
     FrameRate(Option<FrameRateDto>),
     Quality(QualityDto),
@@ -146,7 +148,13 @@ impl Delivery {
             Message::Working(Err(error)) => {
                 tracing::warn!(%error, "the file formats could not be checked");
             }
-            Message::File(file) => settings.file = file,
+            Message::File(file) => {
+                settings.file = file;
+                if !file.carries_hdr() {
+                    settings.dynamic_range = DynamicRangeDto::Sdr;
+                }
+            }
+            Message::DynamicRange(range) => settings.dynamic_range = range,
             Message::Resolution(resolution) => settings.resolution = resolution,
             Message::FrameRate(rate) => settings.frame_rate = rate,
             Message::Quality(quality) => settings.quality = quality,
@@ -170,6 +178,10 @@ impl Delivery {
             Message::MoreShown => self.is_expanded = !self.is_expanded,
             Message::OpenKept => self.stays_open = !self.stays_open,
         }
+    }
+
+    pub(crate) const fn without_hdr(&mut self) {
+        self.settings.dynamic_range = DynamicRangeDto::Sdr;
     }
 
     pub(crate) const fn file(&self) -> FileFormatDto {
@@ -202,6 +214,7 @@ impl Delivery {
         &self,
         sections: Sections,
         duration: i64,
+        has_platform: bool,
         language: Language,
     ) -> Element<'a, Message> {
         let shown = if self.is_expanded {
@@ -214,6 +227,7 @@ impl Delivery {
         let quality = shown.quality.then(|| self.quality(language));
         column![
             shown.format.then(|| self.formats(language)),
+            (shown.format && file.has_picture()).then(|| self.colors(has_platform, language)),
             quality,
             is_range.then(|| self.part(duration, language)),
         ]
@@ -254,6 +268,52 @@ impl Delivery {
         );
         let kinds = (kinds.len() > 1).then(|| line(language.pick("Variante", "Variant"), kinds));
         column![families, kinds].spacing(8).into()
+    }
+
+    fn colors<'a>(&self, has_platform: bool, language: Language) -> Element<'a, Message> {
+        let chosen = self.settings.dynamic_range;
+        let is_possible = self.settings.file.carries_hdr() && !has_platform;
+        let chips = DynamicRangeDto::ALL.into_iter().map(|range| {
+            let is_open = is_possible || range == DynamicRangeDto::Sdr;
+            button(text(range.name()).size(12))
+                .padding([4, 10])
+                .style(style::toggle(chosen == range))
+                .on_press_maybe(is_open.then_some(Message::DynamicRange(range)))
+                .into()
+        });
+        let told = self.colors_note(has_platform, language);
+        let told = told.map(|told| Element::from(text(told).size(12).style(style::muted)));
+        line(language.pick("Color", "Color"), chips.chain(told).collect())
+    }
+
+    fn colors_note(&self, has_platform: bool, language: Language) -> Option<&'static str> {
+        let ten_bits = FileFormatDto::H265TenBits;
+        let has_ten_bits = self.working.is_empty() || self.working.contains(&ten_bits);
+        if has_platform {
+            return Some(language.pick(
+                "Los ajustes de una plataforma no son HDR. Quita la plataforma para elegirlo.",
+                "The settings of a platform are not HDR. Remove the platform to choose it.",
+            ));
+        }
+        if !self.settings.file.carries_hdr() {
+            return Some(if has_ten_bits {
+                language.pick(
+                    "El HDR necesita H.265 de 10 bits o ProRes.",
+                    "HDR needs 10-bit H.265 or ProRes.",
+                )
+            } else {
+                language.pick(
+                    "El HDR necesita ProRes: este ordenador no puede crear H.265 de 10 bits.",
+                    "HDR needs ProRes: this computer cannot create 10-bit H.265.",
+                )
+            });
+        }
+        (self.settings.dynamic_range != DynamicRangeDto::Sdr).then(|| {
+            language.pick(
+                "En esta pantalla lo ves en color normal; el archivo guarda más brillo y más color.",
+                "On this screen you see it in normal color; the file keeps more brightness and color.",
+            )
+        })
     }
 
     fn quality<'a>(&self, language: Language) -> Element<'a, Message> {

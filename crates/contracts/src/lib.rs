@@ -43,7 +43,9 @@ pub use exchange::{
     ExchangeKindDto, ExchangeReportDto, ExchangeService, ImportEditDto, LossDto, LossKindDto,
     MediaReferenceDto, clip_count,
 };
-pub use formats::{ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto};
+pub use formats::{
+    DynamicRangeDto, ExportSettingsDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto,
+};
 pub use graphics::{
     CountDto, GraphicDto, MotionDto, MotionKindDto, ReadyGraphicDto, ShapeDto, ShapeKindDto,
     ShapeOutlineDto, TextAlignDto, TextBoxDto, TextShadowDto,

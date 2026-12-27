@@ -31,16 +31,23 @@ fn index(file: &mut File) -> Result<Option<(u64, u64)>> {
     Ok(None)
 }
 
-pub(crate) fn play_on_apple(path: &Path) -> Result<()> {
+pub(crate) fn opened_index(path: &Path) -> Result<Option<(File, u64, Vec<u8>)>> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let Some((start, size)) = index(&mut file)?.filter(|(_, size)| *size <= LARGEST_INDEX) else {
-        return Ok(());
+        return Ok(None);
     };
     file.seek(SeekFrom::Start(start))?;
     let mut content = Vec::new();
     Read::by_ref(&mut file)
         .take(size)
         .read_to_end(&mut content)?;
+    Ok(Some((file, start, content)))
+}
+
+pub(crate) fn play_on_apple(path: &Path) -> Result<()> {
+    let Some((mut file, start, content)) = opened_index(path)? else {
+        return Ok(());
+    };
     let found = content
         .windows(WRITTEN.len())
         .position(|window| window == WRITTEN);

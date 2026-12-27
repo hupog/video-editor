@@ -1,8 +1,9 @@
-use crate::encoders::open_video;
+use crate::encoders::{open_video, tags};
 use crate::failed;
+use crate::mastering;
 use crate::pixels::planar;
 use crate::tag::play_on_apple;
-use domain::{Container, Encoding, FrameRate, MediaError, VideoCodec};
+use domain::{Container, DynamicRange, Encoding, FrameRate, MediaError, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::format::sample::{Sample, Type};
 use ffmpeg::util::color;
@@ -102,6 +103,11 @@ impl Mp4Writer {
         let mut stream = container.add_stream(audio.encoder.codec()).map_err(&add)?;
         stream.set_parameters(&audio.encoder);
         stream.set_time_base((1, audio.rate));
+        if format.encoding.range == DynamicRange::Pq {
+            let mut room = Dictionary::new();
+            room.set("comment", mastering::ROOM);
+            container.set_metadata(room);
+        }
         let mut options = Dictionary::new();
         if format.encoding.container == Container::Wav {
             options.set("rf64", "auto");
@@ -152,10 +158,11 @@ impl Mp4Writer {
         let Some(video) = &mut self.video else {
             return Ok(());
         };
-        frame.set_color_space(color::Space::BT709);
+        let (space, primaries, transfer) = tags(self.format.encoding.range);
+        frame.set_color_space(space);
         frame.set_color_range(color::Range::MPEG);
-        frame.set_color_primaries(color::Primaries::BT709);
-        frame.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+        frame.set_color_primaries(primaries);
+        frame.set_color_transfer_characteristic(transfer);
         frame.set_pts(Some(video.frames));
         video.frames += 1;
         video
@@ -198,16 +205,20 @@ impl Mp4Writer {
                 .write_trailer()
                 .map_err(failed("finish the output file"))?;
         }
-        let is_h265 = matches!(
-            self.format.encoding.codec,
-            VideoCodec::H265 | VideoCodec::H265TenBits
-        );
-        let tagged = if is_h265 && self.video.is_some() {
+        let tagged = if self.is_h265() && self.video.is_some() {
             play_on_apple(&self.partial)
         } else {
             Ok(())
         };
+        let is_pq = self.format.encoding.range == DynamicRange::Pq;
         tagged
+            .and_then(|()| {
+                if is_pq {
+                    mastering::describe(&self.partial)
+                } else {
+                    Ok(())
+                }
+            })
             .and_then(|()| std::fs::rename(&self.partial, &self.target))
             .map_err(|error| MediaError::Failed {
                 context: "save the output file".into(),
@@ -215,7 +226,13 @@ impl Mp4Writer {
             })
     }
 
+    const fn is_h265(&self) -> bool {
+        let codec = self.format.encoding.codec;
+        matches!(codec, VideoCodec::H265 | VideoCodec::H265TenBits)
+    }
+
     fn write_video_packets(&mut self) -> Result<(), MediaError> {
+        let is_hdr10 = self.is_h265() && self.format.encoding.range == DynamicRange::Pq;
         let Some(video) = &mut self.video else {
             return Ok(());
         };
@@ -223,6 +240,9 @@ impl Mp4Writer {
         while video.encoder.receive_packet(&mut packet).is_ok() {
             if packet.duration() == 0 {
                 packet.set_duration(1);
+            }
+            if is_hdr10 && packet.is_key() {
+                packet = mastering::announced(&packet);
             }
             write_packet(self.container.as_mut(), &mut packet, 0, video.frame_time)?;
         }

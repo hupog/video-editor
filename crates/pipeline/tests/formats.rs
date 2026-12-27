@@ -4,9 +4,9 @@ mod common;
 
 use common::{flashing_source, ms, request};
 use domain::{
-    AssetCatalog, CancelFlag, Canvas, Container, DnxHr, EditCommand, Encoding, ExportRequest,
-    FrameRate, MediaError, MediaKind, MediaProbe, ProRes, TimeRange, VideoCodec, VideoExporter,
-    apply,
+    AssetCatalog, CancelFlag, Canvas, Container, DnxHr, DynamicRange, EditCommand, Encoding,
+    ExportRequest, FrameRate, MediaError, MediaKind, MediaProbe, ProRes, TimeRange, VideoCodec,
+    VideoExporter, apply,
 };
 use media_io::{AudioFormat, Depth, Probe, VideoReader, read_audio};
 use pipeline::GpuExporter;
@@ -44,6 +44,7 @@ fn as_file(
         codec,
         video_bit_rate: 6_000_000,
         sample_rate,
+        range: DynamicRange::Sdr,
     };
     request
 }

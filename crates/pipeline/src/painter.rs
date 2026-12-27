@@ -57,11 +57,19 @@ pub(crate) struct Painter {
 
 impl Painter {
     pub(crate) fn new(gpu: GpuHandle, size: (u32, u32), fonts: &Path) -> Self {
+        Self::on(Compositor::new(gpu, size), size, fonts)
+    }
+
+    pub(crate) fn in_hdr(gpu: GpuHandle, size: (u32, u32), fonts: &Path) -> Self {
+        Self::on(Compositor::in_hdr(gpu, size), size, fonts)
+    }
+
+    fn on(compositor: Compositor, size: (u32, u32), fonts: &Path) -> Self {
         let (ready, prepared) = channel();
         Self {
             side: ClipId::generate(),
             size,
-            compositor: Compositor::new(gpu, size),
+            compositor,
             text: TextEngine::new(fonts.to_owned()),
             cubes: HashMap::new(),
             readers: HashMap::new(),

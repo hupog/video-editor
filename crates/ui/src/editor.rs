@@ -239,6 +239,7 @@ impl Exporting {
             return;
         }
         self.platform = Some(platform);
+        self.delivery.without_hdr();
         self.formats = vec![platform.preset().format];
         self.social_loudness = true;
     }
@@ -273,7 +274,7 @@ impl Exporting {
                     .style(text::warning),
             ]
         });
-        let delivery = self.delivery.view(sections, duration, language);
+        let delivery = (self.delivery).view(sections, duration, self.platform.is_some(), language);
         let delivery = delivery.map(Message::Delivery);
         let sends = sections.edit || self.delivery.is_expanded;
         let more = (!sections.is_whole()).then(|| {

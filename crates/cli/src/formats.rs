@@ -1,9 +1,9 @@
 use crate::{CliError, Services, clock, edit, export, ticks};
 use clap::{Args, Subcommand};
 use contracts::{
-    ExchangeKindDto, ExchangeReportDto, ExportDto, ExportSettingsDto, FileFormatDto, FrameRateDto,
-    ImportEditDto, LanguageDto, QualityDto, ResolutionDto, ServiceError, TimelineCommandDto,
-    clip_count,
+    DynamicRangeDto, ExchangeKindDto, ExchangeReportDto, ExportDto, ExportSettingsDto,
+    FileFormatDto, FrameRateDto, ImportEditDto, LanguageDto, QualityDto, ResolutionDto,
+    ServiceError, TimelineCommandDto, clip_count,
 };
 use std::io::Write;
 use uuid::Uuid;
@@ -26,6 +26,14 @@ fn resolution(name: &str) -> Result<ResolutionDto, String> {
     ResolutionDto::ALL
         .into_iter()
         .find(|resolution| resolution.name().eq_ignore_ascii_case(name))
+        .ok_or_else(|| format!("elige uno de estos: {}", known.join(", ")))
+}
+
+fn dynamic_range(name: &str) -> Result<DynamicRangeDto, String> {
+    let known = DynamicRangeDto::ALL.map(DynamicRangeDto::slug);
+    DynamicRangeDto::ALL
+        .into_iter()
+        .find(|range| range.slug() == name)
         .ok_or_else(|| format!("elige uno de estos: {}", known.join(", ")))
 }
 
@@ -60,6 +68,12 @@ pub struct File {
     pub size: Option<ResolutionDto>,
     #[arg(long, value_parser = frame_rate, help = "Fotogramas por segundo, de 23.976 a 60")]
     pub fps: Option<FrameRateDto>,
+    #[arg(
+        long,
+        value_parser = dynamic_range,
+        help = "Color: sdr (normal), hlg o pq (HDR10); el HDR pide --as h265-10 o un ProRes, y no va con --platform"
+    )]
+    pub hdr: Option<DynamicRangeDto>,
     #[arg(long, value_parser = quality, help = "small, usual, high o los kb/s")]
     pub quality: Option<QualityDto>,
     #[arg(long, help = "Muestras de sonido por segundo: 44100, 48000 o 96000")]
@@ -81,6 +95,7 @@ impl File {
             .then(|| (self.from.map_or(0, ticks), self.to.map_or(whole, ticks)));
         ExportSettingsDto {
             file: FileFormatDto::default(),
+            dynamic_range: self.hdr.unwrap_or_default(),
             resolution: self.size,
             frame_rate: self.fps,
             quality: self.quality.unwrap_or_default(),
@@ -253,7 +268,7 @@ mod tests {
         let shown = typed(
             &services,
             &format!(
-                "ve export {project} out --as prores-hq --as wav --size 4k --fps 23,976 --quality 40000 --sample-rate 96000 --from 1000"
+                "ve export {project} out --as prores-hq --as wav --size 4k --fps 23,976 --quality 40000 --sample-rate 96000 --from 1000 --hdr hlg"
             ),
         )
         .await;
@@ -262,6 +277,7 @@ mod tests {
         let files: Vec<_> = exports.iter().map(|made| made.settings.file).collect();
         assert_eq!(files, [FileFormatDto::ProResHq, FileFormatDto::Wav]);
         let settings = exports[0].settings;
+        assert_eq!(settings.dynamic_range, DynamicRangeDto::Hlg);
         assert_eq!(settings.resolution, Some(ResolutionDto::Uhd));
         assert_eq!(settings.frame_rate, Some(FrameRateDto::Fps23976));
         assert_eq!(settings.quality, QualityDto::BitRate { kilobits: 40_000 });
@@ -288,5 +304,8 @@ mod tests {
         let refused = run_command(&services, command, &mut Vec::new()).await;
         assert!(refused.is_err());
         assert!(Cli::try_parse_from(["ve", "export", "x", "y", "--as", "vhs"]).is_err());
+        let project = project.to_string();
+        let unknown = ["ve", "export", &project, "y", "--hdr", "dolby"];
+        assert!(Cli::try_parse_from(unknown).is_err());
     }
 }

@@ -1,6 +1,6 @@
 use crate::writer::VideoFormat;
 use crate::{Pixels, failed};
-use domain::{DnxHr, Encoding, FrameRate, MediaError, ProRes, VideoCodec};
+use domain::{DnxHr, DynamicRange, Encoding, FrameRate, MediaError, ProRes, VideoCodec};
 use ffmpeg::format::Pixel;
 use ffmpeg::util::color;
 use ffmpeg::{Dictionary, Rational, codec, threading};
@@ -31,8 +31,24 @@ const TRIED: VideoFormat = VideoFormat {
         codec: VideoCodec::H264,
         video_bit_rate: 12_000_000,
         sample_rate: 48_000,
+        range: DynamicRange::Sdr,
     },
 };
+
+pub(crate) const fn tags(
+    range: DynamicRange,
+) -> (
+    color::Space,
+    color::Primaries,
+    color::TransferCharacteristic,
+) {
+    use color::{Primaries, Space, TransferCharacteristic as Transfer};
+    match range {
+        DynamicRange::Sdr => (Space::BT709, Primaries::BT709, Transfer::BT709),
+        DynamicRange::Hlg => (Space::BT2020NCL, Primaries::BT2020, Transfer::ARIB_STD_B67),
+        DynamicRange::Pq => (Space::BT2020NCL, Primaries::BT2020, Transfer::SMPTE2084),
+    }
+}
 
 pub(crate) type Opened = (ffmpeg::encoder::video::Encoder, &'static str, Rational);
 
@@ -190,10 +206,11 @@ fn open_named(
         encoder.set_gop(60);
         encoder.set_max_b_frames(0);
     }
-    encoder.set_colorspace(color::Space::BT709);
+    let (space, primaries, transfer) = tags(format.encoding.range);
+    encoder.set_colorspace(space);
     encoder.set_color_range(color::Range::MPEG);
-    encoder.set_color_primaries(color::Primaries::BT709);
-    encoder.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
+    encoder.set_color_primaries(primaries);
+    encoder.set_color_transfer_characteristic(transfer);
     encoder.set_flags(codec::Flags::GLOBAL_HEADER);
     encoder.open_as_with(found, options)
 }

@@ -142,6 +142,18 @@ impl FileFormatDto {
         !matches!(self, Self::PngSequence | Self::Still)
     }
 
+    pub const fn carries_hdr(self) -> bool {
+        matches!(
+            self,
+            Self::H265TenBits
+                | Self::ProResProxy
+                | Self::ProResLt
+                | Self::ProRes422
+                | Self::ProResHq
+                | Self::ProRes4444
+        )
+    }
+
     pub const fn takes_quality(self) -> bool {
         matches!(self, Self::H264 | Self::H265 | Self::H265TenBits)
     }
@@ -297,10 +309,41 @@ impl QualityDto {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DynamicRangeDto {
+    #[default]
+    Sdr,
+    Hlg,
+    Pq,
+}
+
+impl DynamicRangeDto {
+    pub const ALL: [Self; 3] = [Self::Sdr, Self::Hlg, Self::Pq];
+
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Sdr => "sdr",
+            Self::Hlg => "hlg",
+            Self::Pq => "pq",
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Sdr => "Normal (SDR)",
+            Self::Hlg => "HDR (HLG)",
+            Self::Pq => "HDR10 (PQ)",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportSettingsDto {
     #[serde(default)]
     pub file: FileFormatDto,
+    #[serde(default)]
+    pub dynamic_range: DynamicRangeDto,
     #[serde(default)]
     pub resolution: Option<ResolutionDto>,
     #[serde(default)]

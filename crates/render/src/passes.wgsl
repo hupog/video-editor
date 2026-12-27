@@ -43,6 +43,12 @@ fn to_signal(value: vec3<f32>) -> vec3<f32> {
     return select(high, low, color <= vec3<f32>(0.0031308));
 }
 
+fn to_open_signal(value: vec3<f32>) -> vec3<f32> {
+    let color = abs(value);
+    let high = 1.055 * pow(color, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return sign(value) * select(high, color * 12.92, color <= vec3<f32>(0.0031308));
+}
+
 fn plain(color: vec4<f32>) -> vec3<f32> {
     return color.rgb / max(color.a, 0.0001);
 }
@@ -117,11 +123,30 @@ fn mixed(below: vec3<f32>, above: vec3<f32>) -> vec3<f32> {
     }
 }
 
+fn mixed_light(below: vec3<f32>, above: vec3<f32>) -> vec3<f32> {
+    if (!HDR) {
+        return to_linear(mixed(to_signal(below), to_signal(above)));
+    }
+    let low = to_open_signal(below);
+    let high = to_open_signal(above);
+    let low_white = clamp(low, vec3<f32>(0.0), vec3<f32>(1.0));
+    let high_white = clamp(high, vec3<f32>(0.0), vec3<f32>(1.0));
+    var both: vec3<f32>;
+    switch i32(work.first_values.x) {
+        case 1: { both = low * high; }
+        case 2: { both = low + high - low_white * high_white; }
+        case 3, 4: { both = mixed(low_white, high_white) + low - low_white; }
+        case 5: { both = low + high; }
+        default: { both = mixed(low, high); }
+    }
+    return visible(sign(both) * to_linear(abs(both)));
+}
+
 @fragment
 fn blended(in: Varying) -> @location(0) vec4<f32> {
     let above = taken(in.uv) * work.first_values.y;
     let below = softened(in.uv);
-    let both = to_linear(mixed(to_signal(plain(below)), to_signal(plain(above))));
+    let both = mixed_light(plain(below), plain(above));
     let color = above.rgb * (1.0 - below.a) + below.rgb * (1.0 - above.a) + both * above.a * below.a;
     return vec4<f32>(color, above.a + below.a * (1.0 - above.a));
 }
