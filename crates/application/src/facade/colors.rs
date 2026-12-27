@@ -38,7 +38,7 @@ fn missing(entity: &str) -> ServiceError {
     }
 }
 
-fn checked(name: &str) -> Result<&str> {
+pub(super) fn checked(name: &str) -> Result<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 60 {
         return Err(invalid("the name is empty or too long"));
