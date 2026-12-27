@@ -53,6 +53,29 @@ fn reload(repository: &SqliteRepository, id: ProjectId) -> History {
 }
 
 #[test]
+fn a_long_history_keeps_its_order() {
+    const EDITS: usize = 300;
+    let repository = SqliteRepository::in_memory().unwrap();
+    let (project, _) = new_project(&repository);
+    let mut history = reload(&repository, project.id);
+    let mut seen = vec![history.timeline().clone()];
+    for number in 0..EDITS {
+        edit(&repository, project.id, &mut history, &number.to_string());
+        seen.push(history.timeline().clone());
+    }
+    let mut restored = reload(&repository, project.id);
+    for before in seen.iter().rev() {
+        assert_eq!(restored.timeline(), before);
+        restored.undo();
+    }
+    for after in &seen[1..] {
+        assert!(restored.redo());
+        assert_eq!(restored.timeline(), after);
+    }
+    assert!(!restored.redo());
+}
+
+#[test]
 fn undo_history_survives_reopening_the_file() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("library.db");

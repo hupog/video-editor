@@ -127,6 +127,10 @@ pub struct VideoReader {
 
 impl VideoReader {
     pub fn open(path: &Path) -> Result<Self, MediaError> {
+        Self::open_with_threads(path, DECODER_THREADS)
+    }
+
+    pub fn open_with_threads(path: &Path, threads: usize) -> Result<Self, MediaError> {
         let input = open(path)?;
         let stream = input
             .streams()
@@ -136,7 +140,7 @@ impl VideoReader {
             .map_err(failed("read the video format"))?;
         context.set_threading(ffmpeg::threading::Config {
             kind: ffmpeg::threading::Type::Frame,
-            count: DECODER_THREADS,
+            count: threads,
         });
         let decoder = context
             .decoder()

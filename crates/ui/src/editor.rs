@@ -1354,7 +1354,11 @@ impl Editor {
             Message::Thumbnail(asset, at, Ok(image)) => {
                 let handle = Handle::from_rgba(image.width, image.height, image.rgba);
                 self.thumbnails.insert((asset, at), handle);
-                self.cache.clear();
+                let timeline = self.timeline.as_deref();
+                let scene = timeline.map(|timeline| self.scene(timeline, language));
+                if scene.is_some_and(|scene| scene.shows_picture((asset, at), self.size.width)) {
+                    self.cache.clear();
+                }
             }
             Message::Waveform(asset, Ok(peaks)) => {
                 self.waveforms.insert(asset, peaks);
