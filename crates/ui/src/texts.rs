@@ -8,7 +8,7 @@ pub(crate) enum Language {
 
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 
-const REASONS: [(&str, &str, &str); 115] = [
+const REASONS: [(&str, &str, &str); 116] = [
     (
         "up to 8 color steps",
         "Un clip admite hasta 8 pasos de color. Quita alguno antes.",
@@ -558,6 +558,11 @@ const REASONS: [(&str, &str, &str); 115] = [
         "a title can have at most",
         "Un título admite hasta 8.000 letras. Repártelo en varios.",
         "A title takes up to 8,000 characters. Split it into several.",
+    ),
+    (
+        "a caption can have at most",
+        "Un subtítulo admite hasta 8.000 letras. Repártelo en varios.",
+        "A caption takes up to 8,000 characters. Split it into several.",
     ),
     (
         "a name can have at most",
