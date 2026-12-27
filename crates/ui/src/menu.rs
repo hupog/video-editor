@@ -12,7 +12,9 @@ use contracts::{
     ClipDto, ClipEdge, ClipKind, FormatDto, PlaceMode, TICKS_PER_SECOND, TimelineCommandDto,
     TimelineDto, TrackDto, TrackType, TransitionDto, TransitionStyle, TrimStyle, is_in_use,
 };
-use iced::widget::{Column, container, mouse_area, opaque, pin, row, rule, space, stack, text};
+use iced::widget::{
+    Column, container, mouse_area, opaque, pin, row, rule, scrollable, space, stack, text,
+};
 use iced::{Element, Fill, Point, Size};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -21,6 +23,7 @@ const WIDTH: f32 = 290.0;
 const ROW: f32 = 27.0;
 const SEPARATOR: f32 = 9.0;
 const PADDING: f32 = 5.0;
+const MARGIN: f32 = 4.0;
 
 #[derive(Clone, Debug)]
 pub(crate) enum Choice {
@@ -89,14 +92,16 @@ impl Menu {
     ) -> Element<'a, Message> {
         let entries = context.shown(self.spot);
         let height = entries.iter().map(Entry::height).sum::<f32>() + 2.0 * PADDING;
-        let x = self.at.x.min(window.width - WIDTH - 4.0).max(0.0);
-        let y = self.at.y.min(window.height - height - 4.0).max(0.0);
+        let height = height.min(window.height - 2.0 * MARGIN);
+        let x = self.at.x.min(window.width - WIDTH - MARGIN).max(0.0);
+        let y = self.at.y.min(window.height - height - MARGIN).max(0.0);
         let list = entries
             .into_iter()
             .fold(Column::new(), |list, entry| list.push(entry.view()));
-        let panel = container(list)
+        let panel = container(scrollable(list))
             .id(focus::MENU)
             .width(WIDTH)
+            .height(height)
             .padding(PADDING)
             .style(style::menu);
         let outside = mouse_area(space().width(Fill).height(Fill))
@@ -889,6 +894,42 @@ pub(crate) mod tests {
         };
         let spot = Spot::Clip { clip, at };
         (labels(&context.shown(spot)), context.actions(spot))
+    }
+
+    #[test]
+    fn a_long_menu_can_be_scrolled_to_its_end_in_a_small_window() {
+        let timeline = crate::nested::tests::nested_timeline();
+        let clip = timeline.tracks[0].clips[0].id;
+        let context = Context {
+            timeline: &timeline,
+            selection: &HashSet::from([clip]),
+            can_paste: false,
+            has_brand: false,
+            has_source: false,
+            marked: None,
+            keys: &Keys::default(),
+            visible: &Visible::of(ToolViewDto::of(StartSetDto::All, PickedByDto::User)),
+            language: Language::Spanish,
+        };
+        let menu = Menu {
+            spot: Spot::Clip { clip, at: 0 },
+            at: Point::new(200.0, 300.0),
+        };
+        let size = Size::new(1366.0, 700.0);
+        let page = space().width(Fill).height(Fill).into();
+        let shown = menu.over(page, &context, size);
+        let mut screen = iced_test::Simulator::with_size(iced::Settings::default(), size, shown);
+        screen.point_at(Point::new(300.0, 300.0));
+        let delta = iced::mouse::ScrollDelta::Pixels { x: 0.0, y: -5000.0 };
+        let wheel = iced::mouse::Event::WheelScrolled { delta };
+        screen.simulate([iced::Event::Mouse(wheel)]);
+        screen.point_at(Point::new(300.0, size.height - 25.0));
+        screen.simulate(iced_test::simulator::click());
+        let pressed: Vec<_> = screen.into_messages().collect();
+        assert!(
+            matches!(pressed[..], [Message::Chosen(Choice::More(_))]),
+            "{pressed:?}"
+        );
     }
 
     pub(crate) fn nothing() -> ToolViewDto {
