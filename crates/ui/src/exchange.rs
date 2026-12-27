@@ -1,4 +1,5 @@
 use crate::SharedServices;
+use crate::file_names::suggested;
 use crate::focus::{self, button};
 use crate::style;
 use crate::texts::Language;
@@ -49,7 +50,7 @@ pub(crate) struct Exchange {
 async fn asked_output(name: String, kind: ExchangeKindDto) -> Option<PathBuf> {
     let extension = kind.extension();
     let dialog = rfd::AsyncFileDialog::new()
-        .set_file_name(format!("{name}.{extension}"))
+        .set_file_name(format!("{}.{extension}", suggested(&name)))
         .add_filter(kind.name(), &[extension]);
     dialog.save_file().await.map(|file| file.path().to_owned())
 }

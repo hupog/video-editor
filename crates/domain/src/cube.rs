@@ -1,3 +1,6 @@
+use std::io::Read;
+
+const LARGEST_FILE: u64 = 64 << 20;
 const SIZES: std::ops::RangeInclusive<usize> = 2..=65;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +21,14 @@ fn numbers(line: &str) -> Option<[f32; 3]> {
 }
 
 impl Cube {
+    pub fn read(source: impl Read) -> Option<Self> {
+        let mut content = String::new();
+        let mut limited = source.take(LARGEST_FILE + 1);
+        let size = limited.read_to_string(&mut content).ok()?;
+        let is_small = u64::try_from(size).is_ok_and(|size| size <= LARGEST_FILE);
+        is_small.then(|| Self::parse(&content)).flatten()
+    }
+
     pub fn parse(content: &str) -> Option<Self> {
         let mut size = None;
         let mut low = [0.0; 3];
@@ -74,5 +85,12 @@ mod tests {
         ] {
             assert!(Cube::parse(content).is_none(), "{content}");
         }
+    }
+
+    #[test]
+    fn a_file_without_end_is_refused_without_reading_it_whole() {
+        assert!(Cube::read(SMALL.as_bytes()).is_some());
+        let endless = SMALL.as_bytes().chain(std::io::repeat(b'\n'));
+        assert!(Cube::read(endless).is_none());
     }
 }

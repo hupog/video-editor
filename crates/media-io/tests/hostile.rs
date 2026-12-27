@@ -2,7 +2,7 @@
 
 use domain::{CancelFlag, MediaError, MediaProbe, TimeCode, TimeRange};
 use ffmpeg_next as ffmpeg;
-use media_io::{AudioFormat, Probe, VideoReader, read_audio, visit_audio};
+use media_io::{AudioFormat, PictureWriter, Probe, VideoReader, read_audio, visit_audio};
 use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
@@ -116,6 +116,52 @@ fn sound_with_a_gap(folder: &Path, gap_ms: i64) -> PathBuf {
     }
     output.write_trailer().unwrap();
     path
+}
+
+fn picture(path: &Path, side: u32) {
+    let mut writer = PictureWriter::single(path, (side, side)).unwrap();
+    writer.write(&vec![[0; 4]; (side * side) as usize]).unwrap();
+    writer.finish().unwrap();
+}
+
+fn sound_after_a_picture(folder: &Path, delay_ms: i64) -> PathBuf {
+    ffmpeg::init().unwrap();
+    let still = folder.join("still.png");
+    picture(&still, 32);
+    let path = folder.join("late.mkv");
+    let mut inputs =
+        [still, sound(folder, "source.wav")].map(|source| ffmpeg::format::input(&source).unwrap());
+    let mut output = ffmpeg::format::output(&path).unwrap();
+    for input in &inputs {
+        let parameters = input.stream(0).unwrap().parameters();
+        let id = parameters.id();
+        output.add_stream(id).unwrap().set_parameters(parameters);
+    }
+    output.write_header().unwrap();
+    for ((stream, delay), input) in [(0, 0), (1, delay_ms)].into_iter().zip(&mut inputs) {
+        let mut packet = ffmpeg::Packet::empty();
+        while packet.read(input).is_ok() {
+            packet.set_pts(Some(delay));
+            packet.set_dts(Some(delay));
+            packet.set_stream(stream);
+            packet.write_interleaved(&mut output).unwrap();
+        }
+    }
+    output.write_trailer().unwrap();
+    path
+}
+
+#[test]
+fn a_sound_that_starts_after_more_than_an_hour_is_refused() {
+    let folder = TempDir::new().unwrap();
+    let minutes = |count: i64| sound_after_a_picture(folder.path(), count * 60_000);
+    let read = |path: &Path| read_audio(path, None, MONO, &CancelFlag::default());
+    let length = read(&minutes(50)).unwrap().len() / 8000;
+    assert!((3000..=3002).contains(&length), "{length}");
+    let path = minutes(20 * 60);
+    assert!(matches!(read(&path), Err(MediaError::Unsupported(_))));
+    let visited = visit_audio(&path, MONO, &CancelFlag::default(), |_, _| {});
+    assert!(matches!(visited, Err(MediaError::Unsupported(_))));
 }
 
 #[test]
@@ -293,4 +339,21 @@ fn a_small_file_that_opens_as_a_huge_picture_is_refused_before_decoding() {
         VideoReader::open(&path),
         Err(MediaError::TooLarge)
     ));
+}
+
+#[test]
+fn a_percent_sign_in_the_name_of_a_picture_is_only_a_name() {
+    let folder = TempDir::new().unwrap();
+    let saved = |name: &str, side: u32| {
+        let path = folder.path().join(name);
+        picture(&path, side);
+        path
+    };
+    let wanted = saved("oferta 20%dto.png", 32);
+    assert_eq!(Probe.probe(&wanted).unwrap().width, 32);
+    saved("oferta 201to.png", 64);
+    assert_eq!(Probe.probe(&wanted).unwrap().width, 32);
+    let mut reader = VideoReader::open(&wanted).unwrap();
+    let picture = reader.picture_at(TimeCode::ZERO).unwrap().unwrap();
+    assert_eq!(picture.width(), 32);
 }

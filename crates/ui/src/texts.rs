@@ -9,7 +9,7 @@ pub(crate) enum Language {
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 const MISSING_FILE: &str = "a media file is missing: ";
 
-const REASONS: [(&str, &str, &str); 123] = [
+const REASONS: [(&str, &str, &str); 124] = [
     (
         MISSING_FILE,
         "Un vídeo o sonido ya no está donde estaba. Devuélvelo a su carpeta o impórtalo desde la nueva; tu montaje no cambia. Falta",
@@ -595,6 +595,11 @@ const REASONS: [(&str, &str, &str); 123] = [
         "the file is too large",
         "Ese archivo es demasiado grande para ser un montaje.",
         "That file is too large to be an edit.",
+    ),
+    (
+        "a caption can have at most",
+        "Un subtítulo admite hasta 8.000 letras. Repártelo en varios.",
+        "A caption takes up to 8,000 characters. Split it into several.",
     ),
     (
         "a name can have at most",

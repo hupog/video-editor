@@ -8,6 +8,7 @@ use render::{
     Planes, RenderError, SampleDepth, TextEngine, TextImage, TransferCurve, clips_near, layers_at,
 };
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -333,9 +334,7 @@ impl<'a> Ready<'a> {
 }
 
 fn cube(path: &str) -> Option<Cube> {
-    let found = std::fs::read_to_string(path)
-        .ok()
-        .and_then(|content| Cube::parse(&content));
+    let found = File::open(path).ok().and_then(Cube::read);
     if found.is_none() {
         tracing::warn!("a color file is missing or not valid");
     }

@@ -67,6 +67,7 @@ fn open(path: &Path) -> Result<ffmpeg::format::context::Input, MediaError> {
     measure::check(path)?;
     let mut options = ffmpeg::Dictionary::new();
     options.set("format_whitelist", SELF_CONTAINED);
+    options.set("pattern_type", "none");
     ffmpeg::format::input_with_dictionary(path, options).map_err(|error| match error {
         ffmpeg::Error::InvalidData
         | ffmpeg::Error::Other {

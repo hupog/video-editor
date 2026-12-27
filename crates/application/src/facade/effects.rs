@@ -1,3 +1,4 @@
+use super::colors::checked;
 use super::{Core, Shared};
 use crate::effects::preset;
 use crate::manual::find;
@@ -26,10 +27,7 @@ impl EffectPresetService for Core {
     }
 
     async fn save_effect_preset(&self, project: Uuid, clip: Uuid, name: String) -> Result<()> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(invalid("the name is empty"));
-        }
+        let name = checked(&name)?;
         let id = ProjectId::from_uuid(project);
         let (_, timeline) = self.shared.around(id, ClipId::from_uuid(clip))?;
         let effects = find(&timeline, clip)?.1.effects.clone();

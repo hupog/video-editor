@@ -56,13 +56,14 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - Las miniaturas aparecen antes, y abrir un proyecto con un historial largo congela menos la ventana.
 - Un archivo de sonido o un proyecto manipulados podían cerrar el programa o agotar la memoria. Las imágenes de más de 200 megapíxeles se rechazan.
 - Los nombres propuestos al exportar valen en cualquier sistema.
+- Una imagen con «%» en el nombre podía abrir otra distinta.
 - Los instaladores incluyen todas las licencias de terceros.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.
 - Desde la línea de comandos, exportar ya no sustituye un archivo que existe si no se añade `--replace`.
 - El permiso para la IA en la nube se vuelve a pedir una vez.
-- Los textos y las velocidades variables tienen un máximo: un título admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo y editando.
+- Los textos y las velocidades variables tienen un máximo: un título o un subtítulo admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo y editando.
 - Los instaladores no están firmados: Windows y macOS avisan al abrirlos.
 
 ## 0.0.1

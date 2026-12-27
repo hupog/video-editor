@@ -2,7 +2,6 @@ use crate::color::{CameraLog, ColorStep};
 use crate::effects::{BlendMode, Effect};
 use crate::graphics::{Graphic, Shape};
 use crate::ids::{AssetId, ClipId, GroupId, LinkId, MarkerId, SequenceId, StyleId, TrackId};
-use crate::limits;
 use crate::pace::Pace;
 use crate::steady::CameraPath;
 use crate::time::{Speed, TimeCode};
@@ -275,6 +274,8 @@ pub enum EditError {
     UnevenLink,
     #[error("a title can have at most {0} characters")]
     LongTitle(usize),
+    #[error("a caption can have at most {0} characters")]
+    LongCaption(usize),
     #[error("a name can have at most {0} characters")]
     LongName(usize),
     #[error("a note can have at most {0} characters")]
@@ -294,6 +295,7 @@ pub fn apply(
 ) -> Result<Timeline, EditError> {
     let mut draft = timeline.clone();
     for command in commands {
+        timeline.accepts(command)?;
         draft.edit(command)?;
         draft.normalize();
         draft.validate(assets)?;
@@ -303,7 +305,6 @@ pub fn apply(
 
 impl Timeline {
     pub(crate) fn edit(&mut self, command: &EditCommand) -> Outcome {
-        limits::check(command)?;
         match command {
             EditCommand::AddTrack {
                 id,

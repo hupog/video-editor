@@ -8,6 +8,7 @@ mod easing;
 mod editor;
 mod examples;
 mod exchange;
+mod file_names;
 mod focus;
 mod grading;
 mod inspector;

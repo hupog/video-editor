@@ -118,11 +118,15 @@ async fn saved_effects_are_used_by_name_on_other_clips_and_after_a_restart() {
     let kind = EffectKindDto::Glow;
     changed(&setup, clip, EffectChangeDto::Add { kind }).await;
     let core = &setup.core;
-    assert!(
-        core.save_effect_preset(setup.project, clip, " ".into())
-            .await
-            .is_err()
-    );
+    for name in [" ".into(), "a".repeat(61)] {
+        let refused = core.save_effect_preset(setup.project, clip, name).await;
+        assert!(
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("empty or too long")
+        );
+    }
     for _ in 0..2 {
         core.save_effect_preset(setup.project, clip, "Sueño".into())
             .await
