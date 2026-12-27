@@ -82,7 +82,6 @@ impl ClipType {
     pub const PICTURE: &[Self] = &[Self::Video, Self::Title, Self::Nested, Self::Shape];
     pub const GRADED: &[Self] = &[Self::Video, Self::Adjustment, Self::Nested];
     pub const PLAYED: &[Self] = &[Self::Video, Self::Sound, Self::Nested];
-    pub const HEARD: &[Self] = &[Self::Sound, Self::Nested];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

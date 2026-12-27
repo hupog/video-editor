@@ -703,8 +703,6 @@ pub struct ThumbnailDto {
     pub rgba: Vec<u8>,
 }
 
-pub const WAVEFORM_PEAKS_PER_SECOND: u32 = 50;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClipEdge {
