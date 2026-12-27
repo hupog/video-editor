@@ -2,7 +2,7 @@
 
 Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa el editor.
 
-## Sin publicar
+## 0.1.0
 
 ### Nuevo
 - **Pantalla a medida:** el clic derecho, el inspector y la barra enseñan solo las opciones del proyecto. **Más opciones…** da acceso a todas. La IA preselecciona según la petición y puede usar cualquiera.
@@ -35,31 +35,35 @@ Cada versión se publica desde `master`. Aquí se cuenta lo que nota quien usa e
 - **Efectos:** 21 efectos animables, modos de fusión, 22 transiciones, movimientos preparados y curvas de velocidad para la animación.
 - **Subtítulos en archivo:** se importan y exportan en SRT y VTT, y se corrigen, dividen y unen en una lista.
 - **Estabilizar vídeos movidos:** quita el temblor de la cámara con una fuerza ajustable y acerca la imagen lo justo para tapar los bordes.
+- **Exportar en HDR** (HLG o HDR10) con H.265 de 10 bits o ProRes. El vídeo HDR y log conserva las luces; el vídeo normal y los títulos quedan en el blanco de referencia.
+- **Color y máscaras:** ruedas, archivos LUT, viñeta, máscaras, capas de ajuste y fondo verde o azul.
+- **Sonido:** limpieza de voz, mezcla por pistas y volumen para redes (−14 LUFS).
+- **Encuadre automático:** mantiene una cara dentro de la imagen.
+- **Aprende de tus correcciones,** y puedes ver y borrar cada costumbre aprendida.
+- **Vídeos 4K** con copias ligeras para editar; se exporta desde el original.
+- **Aplicación:** tema claro, atajos que se pueden cambiar y aviso de versión nueva.
+- **macOS:** programa para Mac con chip de Apple (macOS 13 o posterior), sin firmar.
 
 ### Corregido
-- La vista previa no se dibujaba en la ventana del editor desde que se añadieron los LUT.
-- La IA local rechazaba todas las peticiones con versiones recientes de Ollama.
+- La IA cambia solo lo que pides, y todo el cambio se deshace en un paso.
+- El aviso de privacidad dice todo lo que sale, y los modelos de Ollama que funcionan en la nube piden permiso.
+- Sin conexión se explica el motivo y no se pierde la petición que habías escrito.
+- Si falta un vídeo o no queda espacio en el disco, el editor lo explica en vez de dar un código. En la vista previa solo desaparece ese clip.
 - Dos exportaciones a la vez podían quedarse bloqueadas.
-- Los vídeos de 10 bits perdían matices al leerse.
-- Un archivo de sonido manipulado cerraba el programa.
-- Un proyecto dañado con una velocidad imposible podía agotar la memoria.
-- Exportar a varios formatos podía sustituir vídeos anteriores.
-- La memoria crecía sin parar al leer vídeos y sonidos.
+- La memoria crecía sin parar al leer vídeos y sonidos, y el sonido de un vídeo largo ocupaba varios GB.
 - El sonido que no estaba a 48 kHz sonaba hasta 40 ms tarde y perdía fragmentos.
-- El sonido de un vídeo largo ocupaba varios GB y tardaba en empezar; ahora se mezcla por partes.
-- El editor redibujaba la ventana sin parar aunque no se hiciera nada.
-- Las miniaturas de un proyecto con muchos cortes tardaban el doble en aparecer.
-- Los colores elegidos para los textos salían más claros en la imagen.
-- Con dos ventanas abiertas, guardar a la vez imágenes fijas, estilos de color o efectos podía perder uno.
-- Los avisos al llevar o traer un montaje decían «1 transiciones»; ahora distinguen uno de varios.
-- Los textos y las velocidades variables tienen un máximo: un título admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo.
-- **Desanidar** quitaba los ajustes propios del clip sin decirlo. Ahora dice cuáles se pierden y pregunta antes.
-- Una imagen pequeña en disco pero enorme al abrirse podía agotar la memoria; ahora se rechaza por encima de 200 megapíxeles.
+- El editor redibujaba la ventana sin parar con un proyecto abierto, aunque no se hiciera nada.
+- Las miniaturas aparecen antes, y abrir un proyecto con un historial largo congela menos la ventana.
+- Un archivo de sonido o un proyecto manipulados podían cerrar el programa o agotar la memoria. Las imágenes de más de 200 megapíxeles se rechazan.
+- Los nombres propuestos al exportar valen en cualquier sistema.
+- Los instaladores incluyen todas las licencias de terceros.
 
 ### Ten en cuenta
 - Una versión anterior no puede abrir los proyectos después de usar esta.
 - Desde la línea de comandos, exportar ya no sustituye un archivo que existe si no se añade `--replace`.
 - El permiso para la IA en la nube se vuelve a pedir una vez.
+- Los textos y las velocidades variables tienen un máximo: un título admite 8.000 letras, un nombre 200, la nota de un marcador 2.000 y una velocidad variable 200 puntos. Lo ya guardado se sigue abriendo y editando.
+- Los instaladores no están firmados: Windows y macOS avisan al abrirlos.
 
 ## 0.0.1
 Primera versión: importar, transcribir, generar un borrador con IA, retocarlo a mano y exportar.
