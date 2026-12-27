@@ -74,8 +74,8 @@ fn is_local(address: &Url) -> bool {
 }
 
 fn runs_in_the_cloud(model: &str) -> bool {
-    model
-        .rsplit_once(':')
+    let name = model.trim().to_lowercase();
+    name.rsplit_once(':')
         .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
 }
 
@@ -259,7 +259,7 @@ mod tests {
             provider.is_remote()
         };
         let own = "http://localhost:11434";
-        for model in ["gpt-oss:120b-cloud", "glm-4.6:cloud"] {
+        for model in ["gpt-oss:120b-cloud", "glm-4.6:cloud", "Kimi-K2:1T-Cloud"] {
             assert!(is_remote(own, model), "{model}");
         }
         for model in ["gpt-oss:20b", "qwen3", "cloud-poet:7b"] {
