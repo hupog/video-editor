@@ -9,7 +9,7 @@ pub(crate) enum Language {
 const NO_SHARED_SOUND: &str = "no shared sound: ";
 const MISSING_FILE: &str = "a media file is missing: ";
 
-const REASONS: [(&str, &str, &str); 117] = [
+const REASONS: [(&str, &str, &str); 123] = [
     (
         MISSING_FILE,
         "Un vídeo o sonido ya no está donde estaba. Devuélvelo a su carpeta o impórtalo desde la nueva; tu montaje no cambia. Falta",
@@ -569,6 +569,32 @@ const REASONS: [(&str, &str, &str); 117] = [
         "a title can have at most",
         "Un título admite hasta 8.000 letras. Repártelo en varios.",
         "A title takes up to 8,000 characters. Split it into several.",
+    ),
+    (
+        "ends after 24 hours",
+        "Un montaje dura como mucho 24 horas.",
+        "An edit lasts at most 24 hours.",
+    ),
+    ("the name is empty", "Escribe un nombre.", "Write a name."),
+    (
+        "the clip has no effects",
+        "Este clip no tiene efectos que guardar.",
+        "This clip has no effects to save.",
+    ),
+    (
+        "no clips were chosen",
+        "Elige antes uno o varios clips.",
+        "Choose one or more clips first.",
+    ),
+    (
+        "the file cannot be read",
+        "No se puede leer ese archivo. Comprueba que existe y que no está abierto en otro programa.",
+        "That file cannot be read. Check that it exists and that no other program has it open.",
+    ),
+    (
+        "the file is too large",
+        "Ese archivo es demasiado grande para ser un montaje.",
+        "That file is too large to be an edit.",
     ),
     (
         "a name can have at most",
