@@ -15,8 +15,10 @@ use rusqlite::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -24,6 +26,7 @@ const MIGRATIONS: &[&str] = &[include_str!("schema.sql"), include_str!("examples
 const DOCUMENT_VERSION: u32 = 1;
 const BUSY_LIMIT: Duration = Duration::from_secs(5);
 const BUSY_PAUSE: Duration = Duration::from_millis(5);
+const FEWEST_STEPS: usize = 64;
 
 type Result<T> = std::result::Result<T, StorageError>;
 
@@ -44,6 +47,7 @@ struct Header {
 
 #[derive(Deserialize)]
 struct Opened<T> {
+    schema_version: u32,
     data: T,
 }
 
@@ -56,12 +60,37 @@ fn encode<T: Serialize>(data: &T) -> Result<String> {
 }
 
 fn decode<T: DeserializeOwned>(json: &str) -> Result<T> {
-    let header: Header = serde_json::from_str(json).map_err(failed)?;
-    if header.schema_version != DOCUMENT_VERSION {
-        return Err(StorageError::UnsupportedVersion(header.schema_version));
+    let opened = serde_json::from_str::<Opened<T>>(json);
+    let version = match &opened {
+        Ok(opened) => opened.schema_version,
+        Err(_) => {
+            let header: Header = serde_json::from_str(json).map_err(failed)?;
+            header.schema_version
+        }
+    };
+    if version != DOCUMENT_VERSION {
+        return Err(StorageError::UnsupportedVersion(version));
     }
-    let opened: Opened<T> = serde_json::from_str(json).map_err(failed)?;
-    Ok(opened.data)
+    opened.map(|opened| opened.data).map_err(failed)
+}
+
+type WrittenStep = (String, String);
+
+fn decode_steps(written: &[WrittenStep]) -> Result<Vec<(Delta, Delta)>> {
+    let decoded = |(forward, backward): &WrittenStep| Ok((decode(forward)?, decode(backward)?));
+    let workers = available_parallelism().map_or(1, usize::from);
+    let share = written.len().div_ceil(workers).max(FEWEST_STEPS);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = written
+            .chunks(share)
+            .map(|part| scope.spawn(move || part.iter().map(decoded).collect::<Result<Vec<_>>>()))
+            .collect();
+        let mut steps = Vec::with_capacity(written.len());
+        for part in parts {
+            steps.extend(part.join().unwrap_or_else(|panic| resume_unwind(panic))?);
+        }
+        Ok(steps)
+    })
 }
 
 fn parse_id(text: &str) -> Result<Uuid> {
@@ -414,21 +443,16 @@ impl ProjectRepository for SqliteRepository {
             )
             .map_err(failed)?;
         let rows = statement
-            .query_map([&key], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
+            .query_map([&key], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(failed)?;
-        let steps = rows
-            .map(|row| {
-                let (forward, backward) = row.map_err(failed)?;
-                Ok((decode(&forward)?, decode(&backward)?))
-            })
-            .collect::<Result<_>>()?;
+        let written: Vec<WrittenStep> = rows.collect::<rusqlite::Result<_>>().map_err(failed)?;
+        drop(statement);
+        drop(connection);
         Ok(StoredProject {
             project: Project { id, name },
+            steps: decode_steps(&written)?,
             timeline: decode(&timeline)?,
             revision: Revision(revision),
-            steps,
             cursor,
         })
     }
@@ -628,6 +652,22 @@ impl ExampleRepository for SqliteRepository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_is_refused_for_its_version_before_its_content() {
+        let read = |json: &str| decode::<bool>(json);
+        assert!(read(r#"{"schema_version":1,"data":true}"#).unwrap());
+        for data in ["true", "[7]"] {
+            let newer = format!(r#"{{"schema_version":2,"data":{data}}}"#);
+            assert!(matches!(
+                read(&newer),
+                Err(StorageError::UnsupportedVersion(2))
+            ));
+        }
+        for wrong in [r#"{"schema_version":1,"data":[7]}"#, "true", "{", ""] {
+            assert!(matches!(read(wrong), Err(StorageError::Failed(_))));
+        }
+    }
 
     #[test]
     fn a_design_saved_by_an_earlier_version_becomes_the_first_template() {
