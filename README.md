@@ -66,6 +66,10 @@ En la app, pestaña **Ajustes de IA** o botón **Cambiar IA** del editor. Por l�
 
 Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El editor no lee ni guarda sus credenciales. Esos programas guardan las conversaciones en su propia carpeta.
 
+**Qué se envía:** antes del primer envío a la nube, el editor enseña el texto que saldrá y pide permiso. Con él van las instrucciones fijas del editor y, mientras la IA trabaja, el resultado de cada cambio: textos, tiempos y nombres de archivos, pistas, estilos, efectos e imágenes guardados. Nunca vídeos, imágenes ni sonido. Claude Code y Codex pueden añadir datos técnicos, como el sistema y la carpeta temporal. Los modelos de Ollama que acaban en `cloud` y un Ollama en otro equipo también piden permiso.
+
+**Sin internet** funciona todo menos la IA en la nube, la búsqueda de medios y el aviso de versión nueva. La petición y el montaje se conservan.
+
 ## Atajos
 
 | Tecla | Acción |

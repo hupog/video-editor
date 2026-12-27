@@ -18,6 +18,17 @@ Reply with a JSON object with `message` (a short note) and `calls`, the list of 
 Each call has `name` and `arguments`, a JSON object encoded as a string that follows the tool's schema. \
 You will receive the result of every call in the next message.";
 const PAID_KEYS: [&str; 2] = ["ANTHROPIC_API_KEY", "CODEX_API_KEY"];
+const OFFLINE: [&str; 9] = [
+    "connection error",
+    "unable to connect",
+    "connection refused",
+    "econnrefused",
+    "enotfound",
+    "eai_again",
+    "fetch failed",
+    "error sending request",
+    "dns error",
+];
 const CLAUDE_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
 const CODEX_OFF: [&str; 10] = [
     "shell_tool",
@@ -146,6 +157,8 @@ fn failure(text: &str) -> AiError {
         AiError::UnknownModel
     } else if mentions(&["log in", "login", "logged", "sign in", "authenticat", "401"]) {
         AiError::Unauthorized
+    } else if mentions(&OFFLINE) {
+        AiError::Unavailable
     } else if mentions(&["limit", "overloaded", "429", "529"]) {
         AiError::RateLimited {
             retry_after_ms: None,
@@ -549,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_sign_in_and_a_spent_plan_are_told_apart() {
+    fn an_expired_sign_in_a_missing_connection_and_a_spent_plan_are_told_apart() {
         let expired = json!({"type": "turn.failed", "error": {
             "message": "Your access token could not be refreshed. Please log out and sign in again.",
         }});
@@ -567,6 +580,19 @@ mod tests {
         assert!(matches!(
             claude_answer(&unknown.to_string()),
             Err(AiError::UnknownModel)
+        ));
+        let offline =
+            json!({"is_error": true, "result": "API Error: Unable to connect to API (ENOTFOUND)"});
+        assert!(matches!(
+            claude_answer(&offline.to_string()),
+            Err(AiError::Unavailable)
+        ));
+        let offline = json!({"type": "turn.failed", "error": {
+            "message": "stream disconnected before completion: error sending request for url (https://example.test)",
+        }});
+        assert!(matches!(
+            codex_answer(&offline.to_string()),
+            Err(AiError::Unavailable)
         ));
         let spent = json!({"is_error": true, "result": "You've hit your session limit"});
         assert!(matches!(

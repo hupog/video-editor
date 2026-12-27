@@ -1,3 +1,4 @@
+mod assembly;
 mod montage;
 mod pace;
 
@@ -81,6 +82,10 @@ struct Person {
 impl Person {
     fn new() -> Self {
         let services = Arc::new(FakeServices::default());
+        Self::using(Arc::clone(&services) as SharedServices, services)
+    }
+
+    fn using(shared: SharedServices, services: Arc<FakeServices>) -> Self {
         let setup = Settings(Mutex::new(SetupDto {
             language: LanguageDto::Spanish,
             data_folder: "projects".into(),
@@ -92,7 +97,6 @@ impl Person {
             announce_versions: false,
             light_copies_gb: 20,
         }));
-        let shared = Arc::clone(&services) as SharedServices;
         let (app, task) = App::new(shared, Arc::new(Dark), Arc::new(setup), false);
         let mut person = Self {
             app,

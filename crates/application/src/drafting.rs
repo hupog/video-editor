@@ -406,6 +406,8 @@ pub(crate) struct Drafting {
     read_back: bool,
     summary: Option<String>,
     base: Timeline,
+    original: Timeline,
+    offered: Vec<(Option<SequenceId>, TrackId)>,
     sounds: rhythm::Sounds,
     kit: BrandKit,
     brand_choice: Option<bool>,
@@ -451,6 +453,8 @@ impl Drafting {
             read_back: false,
             summary: None,
             base: base.clone(),
+            original: base.clone(),
+            offered: Vec::new(),
             sounds: rhythm::Sounds::default(),
             kit: BrandKit::default(),
             brand_choice: None,
@@ -514,6 +518,7 @@ impl Drafting {
             if let Some(id) = found[index] {
                 resolved[index] = id;
             } else {
+                self.offered.push((self.scope, targets[index]));
                 self.edit(vec![EditCommand::AddTrack {
                     id: targets[index],
                     kind,
@@ -534,11 +539,38 @@ impl Drafting {
         &self.timeline
     }
 
-    pub(crate) fn into_commands(self) -> Vec<EditCommand> {
-        if self.fence.is_some() && self.commands.len() == self.prepared {
-            return Vec::new();
+    pub(crate) fn into_commands(
+        mut self,
+        more: Vec<EditCommand>,
+        catalog: Arc<AssetCatalog>,
+    ) -> Result<Vec<EditCommand>, String> {
+        let is_untouched = self.commands.len() == self.prepared && more.is_empty();
+        if self.fence.is_some() && is_untouched {
+            return Ok(Vec::new());
         }
-        self.commands
+        self.catalog = catalog;
+        self.edit_project(more)?;
+        if self.limits.is_none() {
+            self.remove_unused_tracks()?;
+            if self.project == self.original {
+                return Ok(Vec::new());
+            }
+        }
+        Ok(self.commands)
+    }
+
+    fn remove_unused_tracks(&mut self) -> Result<(), String> {
+        for (scope, id) in std::mem::take(&mut self.offered) {
+            let seen = self.seen_from(scope);
+            let is_unused = |track: &domain::Track| {
+                track.clips.is_empty() && track.state == domain::TrackState::default()
+            };
+            if seen.track(id).is_some_and(is_unused) {
+                let removed = vec![EditCommand::RemoveTrack { id }];
+                self.edit_project(EditCommand::inside(scope, removed))?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn summary(&self) -> Option<&str> {

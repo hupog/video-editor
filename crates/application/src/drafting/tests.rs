@@ -208,8 +208,9 @@ fn replaying_the_commands_gives_the_same_timeline() {
     draft.call("remove_clip", &json!({"ref": "c1"})).unwrap();
     let catalog = Arc::clone(&draft.catalog);
     let expected = draft.timeline.clone();
+    let commands = draft.into_commands(Vec::new(), Arc::clone(&catalog));
     assert_eq!(
-        apply(&start, &draft.into_commands(), &catalog).unwrap(),
+        apply(&start, &commands.unwrap(), &catalog).unwrap(),
         expected
     );
 }

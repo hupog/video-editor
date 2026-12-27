@@ -73,6 +73,12 @@ fn is_local(address: &Url) -> bool {
     )
 }
 
+fn runs_in_the_cloud(model: &str) -> bool {
+    let name = model.trim().to_lowercase();
+    name.rsplit_once(':')
+        .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
+}
+
 impl Ollama {
     pub fn new(base: &str, model: String) -> Result<Self, AiError> {
         let endpoint = Url::parse(base)
@@ -170,7 +176,7 @@ impl AiProvider for Ollama {
     }
 
     fn is_remote(&self) -> bool {
-        !is_local(&self.endpoint)
+        !is_local(&self.endpoint) || runs_in_the_cloud(&self.model)
     }
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
@@ -244,6 +250,22 @@ mod tests {
             .unwrap();
         });
         (address, served)
+    }
+
+    #[test]
+    fn a_model_that_runs_in_the_cloud_or_another_computer_is_remote() {
+        let is_remote = |base: &str, model: &str| {
+            let provider = Ollama::new(base, model.into()).unwrap();
+            provider.is_remote()
+        };
+        let own = "http://localhost:11434";
+        for model in ["gpt-oss:120b-cloud", "glm-4.6:cloud", "Kimi-K2:1T-Cloud"] {
+            assert!(is_remote(own, model), "{model}");
+        }
+        for model in ["gpt-oss:20b", "qwen3", "cloud-poet:7b"] {
+            assert!(!is_remote(own, model), "{model}");
+        }
+        assert!(is_remote("http://192.168.1.20:11434", "qwen3"));
     }
 
     #[tokio::test]

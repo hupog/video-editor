@@ -18,8 +18,15 @@ mod missing;
 mod montage;
 #[path = "workflow/nesting.rs"]
 mod nesting;
+#[cfg(unix)]
+#[path = "workflow/outbound.rs"]
+mod outbound;
 #[path = "workflow/publishing.rs"]
 mod publishing;
+#[path = "workflow/refining.rs"]
+mod refining;
+#[path = "workflow/remade.rs"]
+mod remade;
 #[path = "workflow/rhythm.rs"]
 mod rhythm;
 #[path = "workflow/sound.rs"]
@@ -844,6 +851,17 @@ async fn an_edit_made_while_the_assistant_works_does_not_lose_the_draft() {
     let edited = core.snapshot(project).await.unwrap();
     assert_eq!(edited.markers.len(), 1);
     assert_eq!(clips(&edited, TrackType::Video).len(), 1);
+}
+
+#[tokio::test]
+async fn the_news_of_a_job_end_with_it() {
+    let script = Script::new(false, vec![vec![clip("c1", 0, 4000), done()]]);
+    let Setup { core, project, .. } = setup(script).await;
+    let job = core.generate_draft(project, brief()).await.unwrap();
+    finish(&core, job).await;
+    let updates = core.watch(job).await.unwrap();
+    let all = tokio::time::timeout(Duration::from_secs(1), updates.collect::<Vec<_>>());
+    assert_eq!(all.await.unwrap().len(), 1);
 }
 
 #[tokio::test]

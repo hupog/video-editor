@@ -18,6 +18,10 @@ pub(crate) fn explain(error: &ServiceError) -> String {
             "falta el modelo de voz: elígelo en los Ajustes de la aplicación o con VIDEO_EDITOR_SPEECH_MODEL"
                 .into()
         }
+        ServiceError::Unavailable { service, .. } if service == "assistant" => {
+            "la IA no está disponible; si está en la nube, comprueba tu conexión a internet, o pruébala con «ai test»"
+                .into()
+        }
         ServiceError::Unavailable { service, .. } => format!("no disponible: {service}"),
         ServiceError::AssistantOff => {
             "no hay ninguna IA elegida para esta tarea: usa «ai set»".into()
