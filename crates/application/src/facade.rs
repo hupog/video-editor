@@ -1395,8 +1395,8 @@ fn check_luts(commands: &[TimelineCommandDto]) -> Result<()> {
         let TimelineCommandDto::SetLut { lut: Some(lut), .. } = command else {
             continue;
         };
-        let content = std::fs::read_to_string(&lut.path).unwrap_or_default();
-        if Cube::parse(&content).is_none() {
+        let file = std::fs::File::open(&lut.path).ok();
+        if file.and_then(Cube::read).is_none() {
             return Err(ServiceError::Invalid {
                 reason: "the color file is not a valid .cube".into(),
             });
