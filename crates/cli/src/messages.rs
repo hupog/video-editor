@@ -14,6 +14,10 @@ pub(crate) fn explain(error: &ServiceError) -> String {
         ServiceError::Unavailable { service, .. } if service == "web-busy" => {
             "esa web no admite más peticiones por ahora; espera o prueba con la otra".into()
         }
+        ServiceError::Unavailable { service, .. } if service == "assistant" => {
+            "la IA no está disponible; si está en la nube, comprueba tu conexión a internet, o pruébala con «ai test»"
+                .into()
+        }
         ServiceError::Unavailable { service, .. } => format!("no disponible: {service}"),
         ServiceError::AssistantOff => {
             "no hay ninguna IA elegida para esta tarea: usa «ai set»".into()

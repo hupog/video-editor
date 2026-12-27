@@ -703,8 +703,8 @@ impl Language {
                 .into(),
             ServiceError::Unavailable { .. } => self
                 .pick(
-                    "La IA no está disponible. Pruébala en Ajustes de IA; el resto del editor funciona.",
-                    "The assistant is unavailable. Test it in AI settings; the rest of the editor works.",
+                    "La IA no está disponible. Si está en la nube, comprueba tu conexión a internet; puedes probarla en Ajustes de IA. El resto del editor funciona.",
+                    "The assistant is unavailable. If it is in the cloud, check your internet connection; you can test it in AI settings. The rest of the editor works.",
                 )
                 .into(),
             ServiceError::AssistantOff => self

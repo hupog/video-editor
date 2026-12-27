@@ -1030,6 +1030,16 @@ impl Editor {
     }
 
     #[cfg(test)]
+    pub(crate) const fn project_id(&self) -> Uuid {
+        self.project.id
+    }
+
+    #[cfg(test)]
+    pub(crate) fn typed_request(&self) -> &str {
+        &self.request
+    }
+
+    #[cfg(test)]
     pub(crate) fn clip_count(&self) -> usize {
         self.clips().count()
     }
@@ -1997,6 +2007,7 @@ impl Editor {
                         Message::ConsentSaved,
                     );
                 }
+                self.give_request_back();
             }
             Message::RequestTyped(value) => self.request = value,
             Message::Dictate(target) => return self.dictate(target),
@@ -2032,6 +2043,7 @@ impl Editor {
             }
             Message::JobStarted(Err(ServiceError::ConsentRequired)) => return self.ask_consent(),
             Message::JobStarted(Err(error)) => {
+                self.give_request_back();
                 self.fail(&error, language);
                 return self.load_tools();
             }
@@ -2048,6 +2060,15 @@ impl Editor {
             other => return self.source_changed(&other, language),
         }
         Task::none()
+    }
+
+    fn give_request_back(&mut self) {
+        if let Some(AiRequestDto::Change { request } | AiRequestDto::ChangeWithin { request, .. }) =
+            &self.asked
+            && self.request.is_empty()
+        {
+            self.request.clone_from(request);
+        }
     }
 
     fn ask_consent(&mut self) -> Task<Message> {
@@ -2151,8 +2172,14 @@ impl Editor {
     fn job_finished(&mut self, status: JobStatusDto, language: Language) -> Task<Message> {
         match status.state {
             JobState::Queued | JobState::Running { .. } => self.jobs.push(status),
-            JobState::Failed { error } => self.fail(&error, language),
-            JobState::Cancelled => {}
+            JobState::Failed { .. } | JobState::Cancelled => {
+                if status.kind == JobKind::Refinement {
+                    self.give_request_back();
+                }
+                if let JobState::Failed { error } = status.state {
+                    self.fail(&error, language);
+                }
+            }
             JobState::Succeeded { outcome } => return self.job_done(outcome, language),
         }
         Task::none()
@@ -2176,6 +2203,7 @@ impl Editor {
             JobOutcome::AssetAnalyzed { .. } => self.load_assets(),
             JobOutcome::TimelineEdited { summary, .. } => {
                 self.replies.push(summary);
+                self.asked = None;
                 self.montage.limit = None;
                 Task::batch([self.reload(), self.load_tools()])
             }
@@ -3287,6 +3315,12 @@ fn consent(outbound: &str, language: Language) -> Element<'_, Message> {
             "This text will leave your computer for the cloud assistant. No video, picture or sound is sent. The permission also covers what you send later.",
         ))
         .size(13),
+        text(language.pick(
+            "Además van las instrucciones fijas del editor, sin datos tuyos. Mientras trabaja, la IA recibe el resultado de sus cambios: textos, tiempos y nombres de archivos, pistas, estilos, efectos e imágenes guardados. Tras un borrador se repiten tu petición y tu perfil para elegir las opciones de la pantalla. Claude Code y Codex pueden añadir datos técnicos, como el sistema y la carpeta temporal.",
+            "The fixed instructions of the editor go too, without your data. While it works, the assistant receives the result of its changes: texts, times and names of files, tracks, and saved looks, effects and stills. After a draft, your request and profile are sent again to choose the options on screen. Claude Code and Codex may add technical data, such as the system and the temporary folder.",
+        ))
+        .size(11)
+        .style(style::muted),
         scrollable(text(outbound).size(11).style(style::muted)).height(Fill),
         row![
             action(

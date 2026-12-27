@@ -262,12 +262,12 @@ fn option(label: &str, active: bool, event: Option<Event>) -> Element<'_, Event>
 const fn about(source: WebSourceDto, language: Language) -> &'static str {
     match source {
         WebSourceDto::Commons => language.pick(
-            "Solo material que permite vender y modificar. La licencia no cubre a las personas ni las marcas que salgan.",
-            "Only material you may sell and change. The license does not cover people or brands in it.",
+            "Solo se envían las palabras que buscas. Solo material que permite vender y modificar. La licencia no cubre a las personas ni las marcas que salgan.",
+            "Only the words you search for are sent. Only material you may sell and change. The license does not cover people or brands in it.",
         ),
         WebSourceDto::Openverse => language.pick(
-            "Hecho con la API de Openverse, que no respalda ni certifica esta aplicación. Admite pocas búsquedas al día (unas 10). Solo material que permite vender y modificar; comprueba la licencia en su página.",
-            "Made with the Openverse API, which does not endorse or certify this application. It allows few searches a day (about 10). Only material you may sell and change; check the license on its page.",
+            "Solo se envían las palabras que buscas. Hecho con la API de Openverse, que no respalda ni certifica esta aplicación. Admite pocas búsquedas al día (unas 10). Solo material que permite vender y modificar; comprueba la licencia en su página.",
+            "Only the words you search for are sent. Made with the Openverse API, which does not endorse or certify this application. It allows few searches a day (about 10). Only material you may sell and change; check the license on its page.",
         ),
     }
 }

@@ -6069,14 +6069,20 @@ dependencies = [
 name = "ui"
 version = "0.1.0"
 dependencies = [
+ "application",
  "async-trait",
  "bytemuck",
  "contract-tests",
  "contracts",
+ "domain",
  "futures-util",
  "iced",
  "iced_test",
  "rfd",
+ "serde_json",
+ "storage",
+ "tempfile",
+ "tokio",
  "tracing",
  "uuid",
  "video-surface",
