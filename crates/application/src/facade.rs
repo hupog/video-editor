@@ -798,7 +798,9 @@ impl Shared {
                 .map_err(mapping::invalid)?;
         }
         let summary = drafting.summary().unwrap_or_default().to_owned();
-        let mut commands = drafting.into_commands();
+        let mut commands = drafting
+            .into_commands(!framing.is_empty())
+            .map_err(mapping::invalid)?;
         commands.extend(framing);
         let edited = match self.edit(id, base, &commands, Origin::Assistant) {
             Err(ServiceError::Conflict { current_revision }) if !is_limited => {

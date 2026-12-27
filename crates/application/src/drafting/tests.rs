@@ -209,7 +209,7 @@ fn replaying_the_commands_gives_the_same_timeline() {
     let catalog = Arc::clone(&draft.catalog);
     let expected = draft.timeline.clone();
     assert_eq!(
-        apply(&start, &draft.into_commands(), &catalog).unwrap(),
+        apply(&start, &draft.into_commands(false).unwrap(), &catalog).unwrap(),
         expected
     );
 }
