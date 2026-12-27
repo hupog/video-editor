@@ -135,7 +135,13 @@ En **Exportar**, además del formato y la plataforma (si no ves algún ajuste, p
 
 Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva un número detrás. Lo mismo vale para el archivo de subtítulos: si junto al vídeo ya hay uno con ese nombre, se pregunta por él aparte.
 
-**Qué se conserva de los 10 bits:** el programa lee, mezcla y escribe con 10 bits de verdad en ProRes, DNxHR HQX y 444 y H.265 de 10 bits. Al leer, el color se reduce a 4:2:0 aunque el original tenga más. El resultado es siempre Rec. 709 (SDR): el material HDR se convierte, y no se exporta HDR. ProRes 4444 sale sin transparencia.
+**Qué se conserva de los 10 bits:** el programa lee, mezcla y escribe con 10 bits de verdad en ProRes, DNxHR HQX y 444 y H.265 de 10 bits. Al leer, el color se reduce a 4:2:0 aunque el original tenga más. ProRes 4444 sale sin transparencia.
+
+**HDR:** en «Color» eliges **Normal (SDR)**, **HDR (HLG)** o **HDR10 (PQ)**. Funciona con H.265 de 10 bits y con cualquier ProRes; con los demás archivos y con los ajustes de una plataforma está desactivado y el panel dice por qué. Si tu tarjeta gráfica no crea H.265 de 10 bits, usa ProRes, que no la necesita. La pantalla del editor sigue en color normal: el brillo de más solo se ve al abrir el archivo en una pantalla HDR.
+- **HLG** se ve bien también en pantallas normales y es lo que graban muchos móviles. **HDR10** guarda el brillo exacto y los datos de pantalla que piden los televisores.
+- El vídeo normal, los títulos, los subtítulos y los gráficos quedan en el blanco de referencia, 203 nits. El vídeo HLG, PQ y log conserva las luces por encima de ese blanco, hasta 1000 nits. El vídeo PQ que pase de ahí se limita a 1000, y el log se suaviza al acercarse.
+- Las curvas, los tintes, los archivos .cube, el grano y el bitono están pensados para el color normal. En las luces por encima del blanco se aplican como en el blanco y se conserva el brillo de más. Un .cube además deja el color dentro de Rec. 709.
+- HDR10 no lleva el brillo medio máximo (MaxFALL): el dato va como «desconocido», y el máximo como 1000 nits.
 
 **Lienzo y fotogramas:** en **Más opciones…**, *Lienzo y fotogramas* cambia el proyecto a 16:9, 9:16, 1:1, 4:5, 4:3, 1.85:1, 2.39:1 o las medidas que escribas, y sus fotogramas por segundo. Se deshace en un paso y cada clip sigue en su segundo exacto. La IA también puede hacerlo.
 
@@ -145,7 +151,7 @@ Ningún archivo se reemplaza sin que lo confirmes: si ya existe, el nuevo lleva 
 - Un EDL no dice sus fotogramas por segundo: se usan los del proyecto, así que ajústalos antes.
 - El FCPXML se ha validado con la definición de Apple y el EDL con las columnas de CMX3600, pero no se han abierto en esos programas.
 
-Por línea de comandos: `export <proyecto> <archivo> --as prores-hq --as wav --size 4K --fps 23.976 --quality high --sample-rate 48000 --from 1000 --to 5000 --replace`, `formats list`, `formats canvas <proyecto> 1920x804 --fps 24`, `formats send <proyecto> corte.fcpxml` y `formats bring <proyecto> corte.edl --media <carpeta> --fps 25 --check`.
+Por línea de comandos: `export <proyecto> <archivo> --as prores-hq --as wav --size 4K --fps 23.976 --quality high --sample-rate 48000 --from 1000 --to 5000 --replace`, `export <proyecto> <archivo> --as h265-10 --hdr pq` (o `hlg`), `formats list`, `formats canvas <proyecto> 1920x804 --fps 24`, `formats send <proyecto> corte.fcpxml` y `formats bring <proyecto> corte.edl --media <carpeta> --fps 25 --check`.
 
 ## Publicar
 La aplicación prepara el vídeo y su texto, pero no sube nada: lo publicas tú.
@@ -248,7 +254,7 @@ Con un vídeo, un clip anidado o una capa de ajuste elegido, el bloque **Color d
 | Panasonic V-Log | V-Gamut | *VARICAM V-Log/V-Gamut* |
 | DJI D-Log | D-Gamut | *White Paper on D-Log and D-Gamut* |
 
-El editor no adivina la cámara. Un vídeo grabado con otra gama, como S-Gamut3, o en D-Log M sale con los colores algo desviados. Los vídeos Rec.709, HLG y PQ y las imágenes sRGB se reconocen solos. **La exportación siempre es Rec.709: no hay salida en HDR.**
+El editor no adivina la cámara. Un vídeo grabado con otra gama, como S-Gamut3, o en D-Log M sale con los colores algo desviados. Los vídeos Rec.709, HLG y PQ y las imágenes sRGB se reconocen solos. La exportación es Rec.709, salvo que elijas HDR (consulta «Tipo de archivo»).
 
 La IA puede usar todo menos **Comparar** y seguir una cara con un paso: por ejemplo, «iguala el color de todos los planos al primero y ponles un aire cálido». Por comandos, `color looks` lista los estilos y `color --help`, las órdenes.
 

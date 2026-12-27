@@ -1,5 +1,6 @@
 use crate::effects::{ActiveEffect, Frame, Pass, Plan, Spot};
 use crate::gpu::RenderError;
+use crate::light::Light;
 use crate::passes::{Passes, Work};
 use crate::scene::MaskArea;
 use crate::text::TextImage;
@@ -190,14 +191,23 @@ pub struct Compositor {
     stride: u32,
     uploads: HashMap<ClipId, Uploaded>,
     frame: u64,
+    light: Light,
     passes: Option<Passes>,
     transparent: wgpu::TextureView,
 }
 
 impl Compositor {
     pub fn new(gpu: GpuHandle, size: (u32, u32)) -> Self {
+        Self::lit(gpu, size, Light::White)
+    }
+
+    pub fn in_hdr(gpu: GpuHandle, size: (u32, u32)) -> Self {
+        Self::lit(gpu, size, Light::Highlights)
+    }
+
+    fn lit(gpu: GpuHandle, size: (u32, u32), light: Light) -> Self {
         let device = &gpu.device;
-        let shader = device.create_shader_module(wgpu::include_wgsl!("compositor.wgsl"));
+        let shader = light.shader(device, "compositor", include_str!("compositor.wgsl"));
         let uniform_layout = uniform_layout(device);
         let texture_layout = texture_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -288,6 +298,7 @@ impl Compositor {
             stride,
             uploads: HashMap::new(),
             frame: 0,
+            light,
             passes: None,
             transparent: view(&composed_target(&gpu.device, (1, 1))),
             gpu,
@@ -532,11 +543,11 @@ impl Compositor {
                 self.write_uniforms(index, &uniforms(&finish, self.size));
             }
         }
-        let size = self.size;
+        let (size, light) = (self.size, self.light);
         let gpu = &self.gpu;
         let passes = self
             .passes
-            .get_or_insert_with(|| Passes::new(gpu.clone(), size));
+            .get_or_insert_with(|| Passes::new(gpu.clone(), size, light));
         passes.forget_old_curves();
         for drawing in drawings {
             passes.keep_curves(drawing.effects);

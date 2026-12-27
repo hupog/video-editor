@@ -1,8 +1,8 @@
 use super::*;
 use crate::{delivery, exchange};
 use contracts::{
-    FileFormatDto, FrameRateDto, QualityDto, ResolutionDto, SubtitleFormatDto, SubtitleOutputDto,
-    TimelineDto, TrackType,
+    DynamicRangeDto, FileFormatDto, FrameRateDto, QualityDto, ResolutionDto, SubtitleFormatDto,
+    SubtitleOutputDto, TimelineDto, TrackType,
 };
 
 fn exporting() -> Person {
@@ -39,7 +39,7 @@ fn a_cinema_file_is_chosen_with_the_keyboard_and_another_is_prepared_after_it() 
     save(&mut person, "corte.mov");
     person.tab_to("H.265");
     person.press(SPACE);
-    assert!(!person.look().shows("H.265 de 10 bits"));
+    assert!(!person.look().shows("H.265 de 10 bits (MP4)"));
     person.tab_to("Alta");
     person.press(SPACE);
     person.tab_to("Preparar otro después");
@@ -97,6 +97,46 @@ fn a_subtitle_file_beside_the_video_is_named_before_it_is_replaced() {
         .map(|settings| settings.replaces_subtitles)
         .collect();
     assert_eq!(answers, [false, true, false]);
+}
+
+#[test]
+fn hdr_is_offered_only_where_it_fits_and_the_panel_says_why() {
+    let mut person = exporting();
+    let toggle = editor::Message::Delivery(delivery::Message::MoreShown);
+    person.tell(Message::Editor(toggle));
+    assert!(
+        person
+            .look()
+            .shows("El HDR necesita ProRes: este ordenador")
+    );
+    person.tab_to("ProRes");
+    person.press(SPACE);
+    person.tab_to("HDR10 (PQ)");
+    person.press(SPACE);
+    assert!(
+        person
+            .look()
+            .shows("En esta pantalla lo ves en color normal")
+    );
+    person.tab_to("Preparar otro después");
+    person.press(SPACE);
+    save(&mut person, "corte.mov");
+    person.tab_to("TikTok");
+    person.press(SPACE);
+    assert!(person.look().shows("Quita la plataforma"));
+    save(&mut person, "corte.mov");
+    person.tab_to("TikTok");
+    person.press(SPACE);
+    person.tab_to("HDR (HLG)");
+    person.press(SPACE);
+    person.tab_to("H.264");
+    person.press(SPACE);
+    save(&mut person, "corte.mp4");
+    let exports = person.services.studio.exports.lock().unwrap().clone();
+    let ranges = exports.iter().map(|made| made.settings.dynamic_range);
+    let ranges: Vec<_> = ranges.collect();
+    let normal = DynamicRangeDto::Sdr;
+    assert_eq!(ranges, [DynamicRangeDto::Pq, normal, normal]);
 }
 
 #[test]

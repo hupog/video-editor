@@ -1,4 +1,5 @@
 mod encoders;
+mod mastering;
 mod measure;
 mod pictures;
 mod pixels;

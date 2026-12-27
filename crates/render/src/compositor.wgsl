@@ -120,37 +120,35 @@ fn camera_to_display(code: vec3<f32>, camera: f32) -> vec3<f32> {
         light = from_d_log(code);
         rows = mat3x3<f32>(1.6747, -0.5798, -0.0949, -0.0981, 1.334, -0.2359, -0.041, -0.243, 1.284);
     }
-    return max(light * rows, vec3<f32>(0.0));
+    return visible(light * rows);
 }
 
-fn roll_off(color: vec3<f32>) -> vec3<f32> {
-    let peak = max(max(color.r, color.g), color.b);
-    let knee = 0.7;
+fn roll_off(color: vec3<f32>, knee: f32, top: f32) -> vec3<f32> {
+    let peak = strongest(color);
     if (peak <= knee) {
         return color;
     }
-    let over = (peak - knee) / (1.0 - knee);
-    let mapped = knee + (1.0 - knee) * over / (1.0 + over);
+    let over = (peak - knee) / (top - knee);
+    let mapped = knee + (top - knee) * over / (1.0 + over);
     return color * (mapped / peak);
 }
 
 fn wide_to_709(color: vec3<f32>) -> vec3<f32> {
-    return max(vec3<f32>(
-        dot(color, vec3<f32>(1.6605, -0.5876, -0.0728)),
-        dot(color, vec3<f32>(-0.1246, 1.1329, -0.0083)),
-        dot(color, vec3<f32>(-0.0182, -0.1006, 1.1187)),
-    ), vec3<f32>(0.0));
+    if (HDR) {
+        return from_wide(color);
+    }
+    return max(from_wide(color), vec3<f32>(0.0));
 }
 
 fn graded(color: vec3<f32>) -> vec3<f32> {
     let exposed = color * exp2(layer.grade.x);
     let warmed = exposed * vec3<f32>(1.0 + layer.grade.w, 1.0, 1.0 - layer.grade.w);
-    let contrasted = max((warmed - 0.18) * layer.grade.y + 0.18, vec3<f32>(0.0));
+    let contrasted = visible((warmed - 0.18) * layer.grade.y + 0.18);
     let level = pow(clamp(dot(contrasted, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0), 1.0 / 2.2);
     let lift = layer.tone.x * (1.0 - smoothstep(0.0, 0.55, level)) + layer.tone.y * smoothstep(0.45, 1.0, level);
     let toned = contrasted * exp2(lift);
     let gray = dot(toned, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return max(mix(vec3<f32>(gray), toned, layer.grade.z), vec3<f32>(0.0));
+    return visible(mix(vec3<f32>(gray), toned, layer.grade.z));
 }
 
 fn curve_at(level: f32) -> f32 {
@@ -175,7 +173,7 @@ fn shaped(color: vec3<f32>) -> vec3<f32> {
     if (layer.shape.y < 0.5) {
         return color;
     }
-    var signal = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+    var signal = linear_to_srgb(clamp(within_white(color), vec3<f32>(0.0), vec3<f32>(1.0)));
     let level = dot(signal, vec3<f32>(0.2126, 0.7152, 0.0722));
     signal += layer.shadow_tint.rgb * (1.0 - smoothstep(0.0, 0.6, level));
     signal += layer.midtone_tint.rgb * (1.0 - abs(2.0 * level - 1.0));
@@ -187,7 +185,7 @@ fn shaped(color: vec3<f32>) -> vec3<f32> {
         let looked = textureSampleLevel(cube, linear_sampler, (signal * (size - 1.0) + 0.5) / size, 0.0).rgb;
         signal = mix(signal, clamp(looked, vec3<f32>(0.0), vec3<f32>(1.0)), layer.shape.z);
     }
-    return srgb_to_linear(signal);
+    return with_highlights(color, srgb_to_linear(signal), 1.0 - layer.shape.z);
 }
 
 fn screen_amount(signal: vec3<f32>) -> f32 {
@@ -263,9 +261,9 @@ fn nested(in: Varying) -> @location(0) vec4<f32> {
     var color = inner.rgb / max(inner.a, 0.0001);
     var opacity = layer.opacity * inner.a * mask_amount(in.uv);
     if (layer.key.x > 0.5) {
-        let signal = linear_to_srgb(clamp(color, vec3<f32>(0.0), vec3<f32>(1.0)));
+        let signal = linear_to_srgb(clamp(within_white(color), vec3<f32>(0.0), vec3<f32>(1.0)));
         opacity = opacity * (1.0 - screen_amount(signal));
-        color = srgb_to_linear(without_spill(signal));
+        color = with_highlights(color, srgb_to_linear(without_spill(signal)), 1.0);
     }
     return vec4<f32>(finished(color, in.uv) * opacity, opacity);
 }
@@ -313,8 +311,10 @@ fn video(in: Varying) -> @location(0) vec4<f32> {
     if (layer.wide_gamut > 0.5 && layer.transfer < 2.5) {
         color = wide_to_709(color);
     }
-    if (layer.transfer > 0.5) {
-        color = roll_off(color);
+    if (HDR && layer.transfer > 2.5) {
+        color = roll_off(color, 0.8 * PEAK, PEAK);
+    } else if (!HDR && layer.transfer > 0.5) {
+        color = roll_off(color, 0.7, 1.0);
     }
     opacity = opacity * mask_amount(in.shown);
     return vec4<f32>(finished(color, in.shown) * opacity, opacity);

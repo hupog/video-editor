@@ -45,7 +45,7 @@ fn turned_hue(color: vec3<f32>, hue: f32, span: f32) -> vec3<f32> {
 }
 
 fn recolored(color: vec3<f32>) -> vec3<f32> {
-    var signal = to_signal(color);
+    var signal = to_signal(within_white(color));
     let level = dot(signal, LUMINANCE);
     signal += grade.shadow_tint.rgb * (1.0 - smoothstep(0.0, 0.6, level));
     signal += grade.midtone_tint.rgb * (1.0 - abs(2.0 * level - 1.0));
@@ -71,13 +71,14 @@ fn recolored(color: vec3<f32>) -> vec3<f32> {
     }
     let gray = dot(signal, LUMINANCE);
     signal = mix(vec3<f32>(gray), signal, strength);
-    return to_linear(clamp(signal, vec3<f32>(0.0), vec3<f32>(1.0)));
+    let changed = to_linear(clamp(signal, vec3<f32>(0.0), vec3<f32>(1.0)));
+    return with_highlights(color, changed, clamp(strength, 0.0, 1.0));
 }
 
 fn regraded(color: vec3<f32>) -> vec3<f32> {
     let warmth = grade.basic.w;
     let balanced = color * exp2(grade.basic.x) * vec3<f32>(1.0 + warmth, 1.0 - grade.more.x, 1.0 - warmth);
-    let contrasted = max((balanced - 0.18) * grade.basic.y + 0.18, vec3<f32>(0.0));
+    let contrasted = visible((balanced - 0.18) * grade.basic.y + 0.18);
     let level = pow(clamp(dot(contrasted, LUMINANCE), 0.0, 1.0), 1.0 / 2.2);
     let lift = grade.more.y * (1.0 - smoothstep(0.0, 0.55, level)) + grade.more.z * smoothstep(0.45, 1.0, level);
     let toned = contrasted * exp2(lift);
@@ -95,7 +96,7 @@ fn chosen_tone(color: vec3<f32>) -> f32 {
     if (grade.tone.x < 0.5) {
         return 1.0;
     }
-    let signal = to_signal(color);
+    let signal = to_signal(within_white(color));
     let known = hue_saturation_span(signal);
     let ranges = grade.tone_ranges;
     var amount = within(known.y, ranges.x, ranges.y, grade.tone_soft.y);

@@ -3,6 +3,7 @@ mod effects;
 mod fonts;
 mod gpu;
 mod grades;
+mod light;
 mod master;
 mod paint;
 mod passes;

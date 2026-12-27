@@ -1,5 +1,6 @@
 use crate::effects::{ActiveEffect, LEVELS, Plan, Spot, StepData};
 use crate::grades::TABLE_SIZE;
+use crate::light::Light;
 use std::collections::HashMap;
 use std::num::NonZeroU64;
 use video_surface::GpuHandle;
@@ -35,20 +36,15 @@ pub(crate) enum Work {
 }
 
 impl Passes {
-    pub(crate) fn new(gpu: GpuHandle, size: (u32, u32)) -> Self {
+    pub(crate) fn new(gpu: GpuHandle, size: (u32, u32), light: Light) -> Self {
         let device = &gpu.device;
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("effects"),
-            source: wgpu::ShaderSource::Wgsl(
-                concat!(
-                    include_str!("passes.wgsl"),
-                    include_str!("effects.wgsl"),
-                    include_str!("transitions.wgsl"),
-                    include_str!("grades.wgsl")
-                )
-                .into(),
-            ),
-        });
+        let source = concat!(
+            include_str!("passes.wgsl"),
+            include_str!("effects.wgsl"),
+            include_str!("transitions.wgsl"),
+            include_str!("grades.wgsl")
+        );
+        let shader = light.shader(device, "effects", source);
         let data_layout = data_layout(device);
         let pictures_layout = pictures_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

@@ -2,7 +2,8 @@ use crate::mixer::{Mixer, Scene, Unreadable, check_recordings};
 use crate::painter::{Painter, Viewed, graphics};
 use audio::{LoudnessMeter, SOUND_BLOCK, amplify, frames, gain_for};
 use domain::{
-    CancelFlag, Container, ExportRequest, MediaError, TimeCode, VideoCodec, VideoExporter,
+    CancelFlag, Container, DynamicRange, Encoding, ExportRequest, MediaError, TimeCode, VideoCodec,
+    VideoExporter,
 };
 use media_io::{Mp4Writer, Nv12, PictureWriter, Pixels, VideoFormat, pixels, working_codecs};
 use render::{Master, MasterFrame, MasterKind, Nv12Frame, RenderError, headless_gpu};
@@ -141,11 +142,17 @@ enum Drawn {
     Master(MasterFrame),
 }
 
-fn master(gpu: &GpuHandle, size: (u32, u32), kind: Pixels) -> Result<Option<Master>, MediaError> {
-    let kind = match kind {
-        Pixels::Nv12 => return Ok(None),
-        Pixels::TenBitSignal => MasterKind::TenBitSignal,
-        Pixels::Colors => MasterKind::Colors,
+fn master(
+    gpu: &GpuHandle,
+    size: (u32, u32),
+    encoding: &Encoding,
+) -> Result<Option<Master>, MediaError> {
+    let kind = match (pixels(encoding), encoding.range) {
+        (Pixels::TenBitSignal, DynamicRange::Sdr) => MasterKind::TenBitSignal,
+        (Pixels::TenBitSignal, DynamicRange::Hlg) => MasterKind::Hlg,
+        (Pixels::TenBitSignal, DynamicRange::Pq) => MasterKind::Pq,
+        (Pixels::Nv12, _) => return Ok(None),
+        (Pixels::Colors, _) => MasterKind::Colors,
     };
     let master = Master::new(gpu.clone(), size, kind);
     master.map(Some).map_err(graphics)
@@ -159,8 +166,12 @@ impl<'a> Artist<'a> {
         Ok(Self {
             request,
             fonts,
-            master: master(&gpu, size, pixels(&request.encoding))?,
-            painter: Painter::new(gpu, size, fonts),
+            master: master(&gpu, size, &request.encoding)?,
+            painter: if request.encoding.range == DynamicRange::Sdr {
+                Painter::new(gpu, size, fonts)
+            } else {
+                Painter::in_hdr(gpu, size, fonts)
+            },
         })
     }
 

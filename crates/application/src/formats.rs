@@ -1,9 +1,11 @@
 use crate::manual;
 use crate::mapping::invalid;
-use contracts::{ExportSettingsDto, FileFormatDto, FrameRateDto, Preset, QualityDto, Result};
+use contracts::{
+    DynamicRangeDto, ExportSettingsDto, FileFormatDto, FrameRateDto, Preset, QualityDto, Result,
+};
 use domain::{
-    Asset, Canvas, Container, DnxHr, EditCommand, Encoding, FrameRate, ProRes, TimeCode, TimeRange,
-    Timeline, VideoCodec,
+    Asset, Canvas, Container, DnxHr, DynamicRange, EditCommand, Encoding, FrameRate, ProRes,
+    TimeCode, TimeRange, Timeline, VideoCodec,
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -125,7 +127,25 @@ impl Delivery<'_> {
             codec: codec(file).unwrap_or_default(),
             video_bit_rate: self.bit_rate(file, canvas, usual)?,
             sample_rate,
+            range: self.dynamic_range(file)?,
         })
+    }
+
+    fn dynamic_range(&self, file: FileFormatDto) -> Result<DynamicRange> {
+        let range = match self.settings.dynamic_range {
+            DynamicRangeDto::Sdr => return Ok(DynamicRange::Sdr),
+            DynamicRangeDto::Hlg => DynamicRange::Hlg,
+            DynamicRangeDto::Pq => DynamicRange::Pq,
+        };
+        if self.preset.is_some() {
+            return Err(invalid(
+                "the settings of a platform are not HDR; export without a platform",
+            ));
+        }
+        if !file.carries_hdr() {
+            return Err(invalid("HDR needs 10-bit H.265 (h265-10) or ProRes"));
+        }
+        Ok(range)
     }
 
     fn bit_rate(

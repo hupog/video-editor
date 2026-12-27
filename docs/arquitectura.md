@@ -286,7 +286,7 @@ Audio → decodificación → mezcla por bloques de 0,25 s → bloques listos, s
 - **Medidores:** picos por ventanas de 50 ms, calculados al mezclar y publicados con cada bloque. El hilo del reproductor lee los del instante que se oye; la función de audio no hace nada nuevo.
 - Conversión de color y composición en shaders, en espacio lineal Rec. 709.
 - Los pasos de color (`grades.rs`) van en pasadas propias antes de la corrección básica y los efectos, cada una con su textura de curvas; un clip sin pasos no tiene coste. La cámara log se convierte al leer el fotograma.
-- **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
+- **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer, salvo al exportar en HDR.
 - **Efectos:** pasos aparte del compositor (`render/src/passes.rs`), que solo se crean si algún clip tiene efectos, modo de fusión o transición. Los desenfoques grandes se calculan en copias de 1/2 a 1/16. Un plan en CPU (`render/src/effects.rs`) decide los pasos.
 - **Estabilización:** `media-analysis/src/camera.rs` sigue esquinas entre fotogramas grises de 360 px como máximo y guarda desplazamiento, giro y tamaño de cada uno. El recorrido va en el timeline (`steady.rs`), una vez por tramo de recurso, así que cortar un clip no lo copia. El suavizado se calcula al dibujar, con el tiempo del fotograma que de verdad se enseña, y solo cambia de dónde se lee la imagen (`uv_*`): no hay pasada ni uniform nuevos, y máscaras, efectos y encuadre no se mueven.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.
@@ -313,6 +313,8 @@ pub trait VideoSurface: Send + Sync {
 **Codificadores H.265, por orden:** Windows, `hevc_nvenc` → `hevc_qsv` → `hevc_amf` → `hevc_mf` → `libkvazaar` (procesador, 8 bits). macOS, `hevc_videotoolbox`. En 10 bits no hay alternativa por procesador. ProRes usa `prores_ks`; DNxHR, `dnxhd`. Todos están en la compilación LGPL.
 
 **Salida de 10 bits:** el compositor trabaja en coma flotante de 16 bits. `render::Master` lee esa imagen con 10 bits y color 4:4:4, y `media-io` la reduce a lo que pide cada codificador. H.264 y H.265 de 8 bits siguen por NV12.
+
+**Salida en HDR:** la imagen se mezcla igual que en SDR, en luz lineal con primarios Rec. 709 y 1,0 = 203 nits, para que el material SDR salga idéntico. `Compositor::in_hdr` compila los mismos sombreadores con `HDR = true`: no recorta por encima de 1 y admite valores negativos, que son los colores de BT.2020 fuera de Rec. 709. Los pasos que trabajan entre 0 y 1 (curvas, tintes, .cube, grano) reciben el color dividido por su canal más alto y devuelven ese brillo al final (`light.wgsl`). `render::Master` pasa a BT.2020, limita a 1000 nits y aplica HLG o PQ. La vista previa usa siempre el compositor SDR. `media-io::mastering` escribe los datos de HDR10 en el flujo H.265 (SEI) y en el archivo (`mdcv` y `clli`), sin depender del codificador.
 
 **Licencia de FFmpeg:** compilación LGPL v3 con enlace dinámico. El instalador debe incluir la licencia, indicar cómo obtener el código fuente y permitir sustituir las DLL. Las patentes de H.264 y AAC son un asunto aparte que conviene consultar con legal. La versión se fija y se archiva con su hash, porque la descarga "latest" cambia a diario.
 

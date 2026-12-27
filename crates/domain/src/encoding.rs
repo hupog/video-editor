@@ -65,12 +65,21 @@ impl VideoCodec {
     ];
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DynamicRange {
+    #[default]
+    Sdr,
+    Hlg,
+    Pq,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Encoding {
     pub container: Container,
     pub codec: VideoCodec,
     pub video_bit_rate: usize,
     pub sample_rate: u32,
+    pub range: DynamicRange,
 }
 
 impl Default for Encoding {
@@ -80,6 +89,7 @@ impl Default for Encoding {
             codec: VideoCodec::default(),
             video_bit_rate: 12_000_000,
             sample_rate: 48_000,
+            range: DynamicRange::default(),
         }
     }
 }

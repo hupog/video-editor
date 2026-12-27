@@ -1,5 +1,6 @@
 use crate::compositor::{begin, linear_sampler, pipeline, view, wait_for};
 use crate::gpu::RenderError;
+use crate::light::Light;
 use video_surface::GpuHandle;
 
 const SHADER: &str = concat!(
@@ -12,6 +13,8 @@ const PIXEL_BYTES: u32 = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MasterKind {
     TenBitSignal,
+    Hlg,
+    Pq,
     Colors,
 }
 
@@ -38,14 +41,13 @@ impl Master {
         if bytes > device.limits().max_buffer_size {
             return Err(RenderError::TooLarge);
         }
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("master"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
-        });
-        let fragment = match kind {
-            MasterKind::TenBitSignal => "ten_bit_signal",
-            MasterKind::Colors => "colors",
+        let (fragment, light) = match kind {
+            MasterKind::TenBitSignal => ("ten_bit_signal", Light::White),
+            MasterKind::Hlg => ("hlg_signal", Light::Highlights),
+            MasterKind::Pq => ("pq_signal", Light::Highlights),
+            MasterKind::Colors => ("colors", Light::White),
         };
+        let shader = light.shader(device, "master", SHADER);
         let format = wgpu::TextureFormat::Rgba16Uint;
         let target = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("master"),

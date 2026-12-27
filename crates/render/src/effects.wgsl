@@ -65,7 +65,7 @@ fn sharpened(uv: vec2<f32>) -> vec4<f32> {
         around += taken(uv + offset * step);
     }
     let sharp = color.rgb + (color.rgb - around.rgb / 9.0) * work.first_values.x;
-    return vec4<f32>(max(sharp, vec3<f32>(0.0)), color.a);
+    return vec4<f32>(visible(sharp), color.a);
 }
 
 fn bright_parts(uv: vec2<f32>) -> vec4<f32> {
@@ -102,11 +102,12 @@ fn grain_at(place: vec2<f32>, moment: i32) -> f32 {
 
 fn grainy(uv: vec2<f32>) -> vec4<f32> {
     let color = taken(uv);
-    let signal = to_signal(plain(color));
+    let signal = to_signal(within_white(plain(color)));
     let level = dot(signal, LUMINANCE);
     let noise = grain_at(uv * work.size.xy / work.first_values.y, i32(work.first_values.z));
     let strength = work.first_values.x * (1.0 - 0.6 * abs(2.0 * level - 1.0));
-    return vec4<f32>(to_linear(clamp(signal + noise * strength, vec3<f32>(0.0), vec3<f32>(1.0))) * color.a, color.a);
+    let noisy = to_linear(clamp(signal + noise * strength, vec3<f32>(0.0), vec3<f32>(1.0)));
+    return vec4<f32>(with_highlights(plain(color), noisy, 1.0) * color.a, color.a);
 }
 
 fn split_colors(uv: vec2<f32>, before: vec2<f32>, after: vec2<f32>) -> vec4<f32> {
@@ -209,8 +210,8 @@ fn leaking(uv: vec2<f32>) -> vec4<f32> {
 
 fn toned(uv: vec2<f32>) -> vec4<f32> {
     let color = taken(uv);
-    let level = dot(to_signal(plain(color)), LUMINANCE);
-    let painted = to_linear(mix(to_signal(work.tint.rgb), to_signal(work.other_tint.rgb), level));
+    let level = dot(to_signal(within_white(plain(color))), LUMINANCE);
+    let painted = to_linear(mix(to_signal(work.tint.rgb), to_signal(work.other_tint.rgb), level)) * above_white(plain(color));
     return vec4<f32>(mix(color.rgb, painted * color.a, work.first_values.x), color.a);
 }
 

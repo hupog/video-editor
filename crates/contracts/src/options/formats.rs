@@ -27,8 +27,8 @@ pub(super) const OPTIONS: &[ToolOption] = &[
         ClipType::NONE,
         ("Tipo de archivo", "File type"),
         (
-            "Exporta en H.265, ProRes o DNxHR, solo el sonido, o imágenes sueltas.",
-            "Exports as H.265, ProRes or DNxHR, only the sound, or single pictures.",
+            "Exporta en H.265, ProRes o DNxHR, también en HDR, solo el sonido, o imágenes sueltas.",
+            "Exports as H.265, ProRes or DNxHR, in HDR too, only the sound, or single pictures.",
         ),
     ),
     ToolOption::new(

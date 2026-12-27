@@ -2,10 +2,10 @@ use super::examples::{draft, ready};
 use super::publishing::Recorder;
 use super::*;
 use contracts::{
-    ExchangeKindDto, ExchangeService, FileFormatDto, FrameRateDto, ImportEditDto, LossKindDto,
-    QualityDto, ResolutionDto,
+    DynamicRangeDto, ExchangeKindDto, ExchangeService, FileFormatDto, FrameRateDto, ImportEditDto,
+    LossKindDto, PlatformDto, QualityDto, ResolutionDto,
 };
-use domain::{Container, FrameRate, ProRes, VideoCodec};
+use domain::{Container, DynamicRange, FrameRate, ProRes, VideoCodec};
 
 const SECOND: i64 = contracts::TICKS_PER_SECOND;
 
@@ -143,6 +143,44 @@ async fn sound_pictures_and_a_still_have_their_own_name_and_part() {
         let is_still = file == FileFormatDto::Still;
         assert_eq!(frames, is_still.then_some(150..151));
     }
+}
+
+#[tokio::test]
+async fn hdr_reaches_only_the_files_that_can_carry_it() {
+    let recorder = Arc::new(Recorder::default());
+    let setup = montage(&recorder).await;
+    let usual = ExportSettingsDto {
+        dynamic_range: DynamicRangeDto::Pq,
+        ..ExportSettingsDto::default()
+    };
+    for (file, name) in FileFormatDto::ALL.into_iter().zip(0..) {
+        let settings = ExportSettingsDto { file, ..usual };
+        let output = setup.folder.path().join(format!("{name}.mp4"));
+        let wanted = ExportDto {
+            settings,
+            ..options(output.display().to_string())
+        };
+        let started = setup.core.export(setup.project, wanted).await;
+        assert_eq!(started.is_ok(), file.carries_hdr(), "{file:?}");
+        if let Ok(job) = started {
+            finish(&setup.core, job).await;
+            let made = recorder.0.lock().unwrap().pop().unwrap();
+            assert_eq!(made.encoding.range, DynamicRange::Pq);
+        }
+    }
+    let settings = ExportSettingsDto {
+        file: FileFormatDto::ProResHq,
+        ..usual
+    };
+    let for_platform = ExportDto {
+        settings,
+        platform: Some(PlatformDto::ALL[0]),
+        ..options(setup.folder.path().join("x.mov").display().to_string())
+    };
+    let refused = setup.core.export(setup.project, for_platform).await;
+    assert!(matches!(refused, Err(ServiceError::Invalid { .. })));
+    let old: ExportSettingsDto = serde_json::from_str(r#"{"file":"h265"}"#).unwrap();
+    assert_eq!(old.dynamic_range, DynamicRangeDto::Sdr);
 }
 
 #[tokio::test]
