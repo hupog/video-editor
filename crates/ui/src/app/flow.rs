@@ -1,4 +1,5 @@
 mod montage;
+mod pictures;
 
 use super::*;
 use crate::focus::testing::{Screen, Seen, pressed, released};

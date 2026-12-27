@@ -3,9 +3,9 @@ use iced::event::Status;
 use iced::keyboard::key::{NativeCode, Physical};
 use iced::keyboard::{self, Key, Location, Modifiers};
 use iced::widget::Id;
-use iced::{Element, Event, Font, Pixels, Rectangle, Renderer, Size, mouse, window};
+use iced::{Element, Event, Font, Pixels, Rectangle, Renderer, Size, Theme, mouse, window};
 use iced_test::core::clipboard;
-use iced_test::core::renderer::Headless;
+use iced_test::core::renderer::{self, Headless};
 use iced_test::runtime::user_interface::{Cache, UserInterface};
 use std::time::Instant;
 
@@ -152,6 +152,31 @@ impl Screen {
         let mut shown = UserInterface::build(view, self.size, cache, &mut self.renderer);
         shown.operate(&self.renderer, operation);
         self.cache = Some(shown.into_cache());
+    }
+
+    pub(crate) fn picture<Message>(
+        &mut self,
+        view: Element<'_, Message>,
+        theme: &Theme,
+        pixels: Size<u32>,
+    ) -> Vec<u8> {
+        let cache = self.cache.take().unwrap_or_default();
+        let mut shown = UserInterface::build(view, self.size, cache, &mut self.renderer);
+        let style = renderer::Style {
+            text_color: theme.palette().text,
+        };
+        let redraw = Event::Window(window::Event::RedrawRequested(Instant::now()));
+        shown.update(
+            &[redraw],
+            self.cursor,
+            &mut self.renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        shown.draw(&mut self.renderer, theme, &style, self.cursor);
+        self.cache = Some(shown.into_cache());
+        let background = theme.palette().background;
+        Headless::screenshot(&mut self.renderer, pixels, 1.0, background)
     }
 
     pub(crate) fn look<Message>(&mut self, view: Element<'_, Message>) -> Seen {
