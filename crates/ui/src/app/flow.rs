@@ -1,6 +1,7 @@
 mod assembly;
 mod montage;
 mod pace;
+mod pictures;
 
 use super::*;
 use crate::focus::testing::{Screen, Seen, pressed, released};
