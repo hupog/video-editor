@@ -123,6 +123,9 @@ impl Timeline {
                 self.accepts_marker(marker)
             }
             EditCommand::SetPace { pace, .. } => self.accepts_pace(pace),
+            EditCommand::InNested { commands, .. } => {
+                commands.iter().try_for_each(|own| self.accepts(own))
+            }
             _ => Ok(()),
         }
     }
@@ -134,7 +137,7 @@ mod tests {
     use crate::animated::{Easing, Keyframe};
     use crate::edit::tests::{VIDEO, assets, clip_id, sample, seconds};
     use crate::edit::{Placement, apply};
-    use crate::ids::{MarkerId, StyleId, TrackId};
+    use crate::ids::{MarkerId, SequenceId, StyleId, TrackId};
     use crate::time::{Speed, TimeCode};
     use crate::timeline::{Title, TrackKind};
 
@@ -310,6 +313,11 @@ mod tests {
             placement: Placement::Strict,
         };
         assert!(apply(&saved, std::slice::from_ref(&copy), &assets()).is_ok());
+        let cut = EditCommand::RemoveClips {
+            clips: vec![clip_id(70)],
+            ripple: false,
+        };
+        assert!(apply(&saved, &[cut, copy.clone()], &assets()).is_ok());
         assert_eq!(refused(copy), Some(EditError::LongTitle(8_000)));
     }
 
@@ -322,5 +330,14 @@ mod tests {
         saved.clip_mut(clip_id(0)).unwrap().pace = pace;
         let accepts = |points: usize| saved.accepts(&ramp(points)).is_ok();
         assert_eq!([299, 300, 301].map(accepts), [true, true, false]);
+    }
+
+    #[test]
+    fn the_limits_reach_the_clips_inside_others() {
+        let inside = EditCommand::InNested {
+            sequence: SequenceId::generate(),
+            commands: vec![named(201)],
+        };
+        assert_eq!(refused(inside), Some(EditError::LongName(200)));
     }
 }

@@ -295,6 +295,7 @@ pub fn apply(
 ) -> Result<Timeline, EditError> {
     let mut draft = timeline.clone();
     for command in commands {
+        timeline.accepts(command)?;
         draft.edit(command)?;
         draft.normalize();
         draft.validate(assets)?;
@@ -304,7 +305,6 @@ pub fn apply(
 
 impl Timeline {
     pub(crate) fn edit(&mut self, command: &EditCommand) -> Outcome {
-        self.accepts(command)?;
         match command {
             EditCommand::AddTrack {
                 id,
