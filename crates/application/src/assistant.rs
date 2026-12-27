@@ -173,6 +173,9 @@ async fn converse(
         let mut needs_correction = calls.is_empty();
         let mut results: Vec<ToolResult> = Vec::with_capacity(calls.len());
         for call in calls {
+            if drafting.summary().is_some() {
+                return Ok(usage);
+            }
             let failed_before = results.iter().any(|result| result.is_error);
             let finishes = call.name == "finish_draft";
             let outcome = if failed_before && finishes {
