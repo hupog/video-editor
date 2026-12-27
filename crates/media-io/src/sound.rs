@@ -97,9 +97,9 @@ impl SoundReader {
     }
 
     fn next_near(&mut self, cancel: &CancelFlag) -> Result<Option<(i64, Vec<f32>)>, MediaError> {
-        let before = self.cursor;
+        let end = self.cursor.unwrap_or(0);
         let found = self.next_samples(cancel)?;
-        let gap = before.zip(found.as_ref()).map(|(end, (at, _))| at - end);
+        let gap = found.as_ref().map(|(at, _)| at.saturating_sub(end));
         if gap.is_some_and(|gap| gap > self.format.frames(LONGEST_GAP)) {
             return Err(MediaError::Unsupported(
                 "the sound has a gap of more than an hour".into(),
