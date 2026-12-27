@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: **propuesta, pendiente de aprobación**. Fecha: 2026-12-24.
+Estado: **en uso**. Escrita el 24-12-2026, antes del código; las secciones 2 a 16 mezclan lo construido y el diseño previsto.
 Requisitos de origen: `../video-editor-prompt.md`. Plan: `plan-iteraciones.md`. Spike: `plan-spike.md`.
 
 ## 1. Decisiones ya tomadas
@@ -9,11 +9,11 @@ Requisitos de origen: `../video-editor-prompt.md`. Plan: `plan-iteraciones.md`. 
 |---|---|
 | Equipos de referencia | Sobremesa: Ryzen 7 8700F, RTX 5060 Ti 16 GB, Windows 11. Portátil: MacBook Air M3 |
 | Edición manual | Editor completo al estilo de Premiere o DaVinci. La IA solo crea el punto de partida |
-| macOS | Iteración 4. Hasta entonces, solo Windows |
+| macOS | Hay `.dmg` para Apple Silicon, compilado y probado en GitHub; falta probar la ventana en un Mac |
 | IA en portátiles | Principalmente en la nube |
 | LLM local | Se evalúa en el sobremesa y se descarta si no cumple los criterios de `plan-spike.md` |
-| Datos a la nube | Texto y miniaturas, con aviso antes del primer envío. Nunca vídeo ni audio completos |
-| Claves | Una por usuario, en el llavero del sistema |
+| Datos a la nube | Solo texto y números, con aviso antes del primer envío. Nunca vídeo ni audio completos |
+| Claves | En la variable `ANTHROPIC_API_KEY`; el editor no guarda ninguna |
 | Objetivo de 60 s | Desde "Generar", con el análisis terminado |
 | Exportación sin GPU compatible | H.264 de Media Foundation. Sin x264 |
 | YouTube, Instagram, TikTok | No se descarga de ellos |
@@ -44,7 +44,9 @@ Vista previa, exportación y CLI comparten el mismo motor y los mismos shaders. 
 `contracts` debe poder viajar por red, así que no puede contener tipos de `wgpu`. `video-surface` los aísla. `ui` puede depender de `contracts`, `ui-kit` y `video-surface`.
 
 ### 2.5 `rusqlite` en lugar de `sqlx`
-SQLite es síncrono y `sqlite-vec` se registra por FFI. `rusqlite` en un hilo dedicado es más directo.
+SQLite es síncrono. `rusqlite` en un hilo dedicado es más directo.
+
+Los vídeos de ejemplo se comparan en Rust, sin `sqlite-vec`: son decenas o cientos de filas y se comparan palabras y perfil, no vectores de un modelo. Se evita una dependencia nativa en C en Windows y macOS. Si algún día hay un modelo de *embeddings* y miles de filas, el cambio queda detrás de `ExampleRepository`.
 
 ### 2.6 SDK oficial de Claude
 Existe un SDK oficial de Rust, `anthropic`, en beta (0.1.x). Se usa con versión fijada, detrás de `AiProvider`. `reqwest` queda para proveedores compatibles con OpenAI y medios web.
@@ -130,7 +132,7 @@ Traits con `async-trait`, `Send + Sync`, usables como `Arc<dyn …>`.
 | `WebMediaService` | `search`, `download -> JobId` (iteración 2) |
 | `EventStream` | `subscribe(filter)` |
 
-`preview_outbound` devuelve el texto y las miniaturas exactas que se enviarían. Alimenta el aviso de privacidad.
+`preview_outbound` devuelve el texto exacto que se enviaría. Alimenta el aviso de privacidad.
 
 **Reglas**
 - `apply` es atómico: se aplican todos los comandos o ninguno. Si `expected_revision` no es la actual, devuelve `Conflict`.
@@ -179,8 +181,9 @@ Cada evento lleva `version`, `sequence`, `timestamp` y, si procede, `job_id`. `o
 |---|---|---|
 | `AiProvider`, `AiConnections` | `ai-providers`: API de Claude, Ollama, y Claude Code o Codex con la suscripción del usuario | otros proveedores |
 | `MediaProbe` | `media-io` | |
-| `MediaAnalyzer` | `pipeline`: Whisper, silencios y escenas | caras, ritmo, embeddings |
+| `MediaAnalyzer` | `pipeline`: Whisper, silencios, escenas y ritmo | caras, embeddings |
 | `VideoExporter` | `pipeline`: decodificar, componer y codificar | proxies |
+| `CameraMeter` | `pipeline`: recorrido de la cámara para estabilizar | |
 | `ProjectRepository`, `SettingsRepository` | `storage` (SQLite) | sincronización opcional |
 
 Decodificador, compositor, mezclador y transcriptor no son puertos: solo los usa `pipeline`, y se prueban por separado. Se añadirá un puerto cuando haya una segunda implementación.
@@ -214,10 +217,10 @@ La interfaz lo mostrará por fases. Las filas marcadas con * aún no están en e
 | Pistas | Número libre de vídeo y audio; bloquear, silenciar, solo, ocultar y activar como destino |
 | Vídeo y audio enlazados | Clips separados con un `link_id`; se editan juntos o se desenlazan |
 | Propiedades animables | Posición, escala, rotación, opacidad, volumen y parámetros de efecto son `Animated<T>`: valor fijo o fotogramas clave con curva |
-| Efectos * | Lista ordenada por clip, pista y secuencia; cada uno se activa o reordena |
+| Efectos | Lista ordenada por clip y capa de ajuste (`effects.rs`); cada uno se activa, se reordena y anima sus valores |
 | Secuencias anidadas * | Un proyecto tiene varias; una secuencia puede ser un clip de otra (secuencias anidadas) |
 | Marcadores | En la secuencia |
-| Transiciones | En el clip entrante, con tipo y duración |
+| Transiciones | En el clip entrante, con tipo, duración y curva. Cada lado se dibuja en su propio lienzo y un paso los une |
 
 **Operaciones profesionales**, como comandos con inverso y disponibles también para la IA: insertar y sobrescribir, levantar y extraer, recorte *ripple*, *roll*, *slip* y *slide*, cuchilla en todas las pistas, cerrar huecos, selección múltiple, copiar y pegar atributos, y edición en tres puntos desde el monitor de origen.
 
@@ -273,12 +276,19 @@ La interfaz lo mostrará por fases. Las filas marcadas con * aún no están en e
 ```
 Original o proxy → decodificación → cola acotada → textura GPU → compositor ┬→ VideoSurface → visor
                                                                             └→ NV12 → codificador
-Audio → decodificación → mezcla → anillo sin bloqueos → cpal (reloj maestro)
+Audio → decodificación → mezcla por bloques de 0,25 s → bloques listos, sin bloqueos → cpal (reloj maestro)
 ```
 
 - El reloj de audio manda. El vídeo repite o descarta fotogramas para seguirlo. Sin salida de audio se usa un reloj monotónico.
+- El sonido se mezcla solo alrededor del cabezal (10 s por delante) y la exportación lo mezcla según lo escribe, así que la memoria no depende de la duración. Atenuación, limpieza de voz, cambios de velocidad y secuencias anidadas conservan su estado entre bloques.
+- **Efectos de sonido:** filtros, envolventes y reverberación propios en `audio/src/rack.rs`, sin latencia, así que no mueven el sonido respecto a la imagen. Orden por clip: limpieza → velocidad → puerta → ecualizador → eses → compresor → reverberación → lado → volumen, fundidos y atenuación. Orden por pista: suma de clips → efectos → volumen de la pista. Trabajan muestra a muestra, así que el tamaño del bloque no cambia el resultado, y al saltar se procesa antes el tiempo que tarda en asentarse su estado. Con velocidad variable, al revés o conservando el tono, los efectos actúan sobre el sonido ya cambiado; al conservar el tono, un salto elige otros empalmes, así que suena igual pero las muestras no son las mismas. La cola de la reverberación se suma después del final del clip, hasta el final del montaje o del clip anidado.
+- Solo tienen suma propia las pistas con efectos y, en la vista previa, las que se miden (`mixer/strip.rs`). Sin efectos, las muestras son las de siempre. La atenuación escucha las voces con los efectos de su clip y sin los de su pista.
+- **Medidores:** picos por ventanas de 50 ms, calculados al mezclar y publicados con cada bloque. El hilo del reproductor lee los del instante que se oye; la función de audio no hace nada nuevo.
 - Conversión de color y composición en shaders, en espacio lineal Rec. 709.
-- **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer.
+- Los pasos de color (`grades.rs`) van en pasadas propias antes de la corrección básica y los efectos, cada una con su textura de curvas; un clip sin pasos no tiene coste. La cámara log se convierte al leer el fotograma.
+- **Material de móvil:** hay que admitir rotación, frecuencia variable y HDR (HLG, 10 bits), habituales en iPhone. HDR se convierte a SDR al componer, salvo al exportar en HDR.
+- **Efectos:** pasos aparte del compositor (`render/src/passes.rs`), que solo se crean si algún clip tiene efectos, modo de fusión o transición. Los desenfoques grandes se calculan en copias de 1/2 a 1/16. Un plan en CPU (`render/src/effects.rs`) decide los pasos.
+- **Estabilización:** `media-analysis/src/camera.rs` sigue esquinas entre fotogramas grises de 360 px como máximo y guarda desplazamiento, giro y tamaño de cada uno. El recorrido va en el timeline (`steady.rs`), una vez por tramo de recurso, así que cortar un clip no lo copia. El suavizado se calcula al dibujar, con el tiempo del fotograma que de verdad se enseña, y solo cambia de dónde se lee la imagen (`uv_*`): no hay pasada ni uniform nuevos, y máscaras, efectos y encuadre no se mueven.
 - Textos con `cosmic-text`, el mismo motor en vista previa y exportación. Las fuentes se incluyen en la app.
 - Proxy: H.264, 1080 px como máximo en el lado corto, fotogramas clave frecuentes y frecuencia constante.
 
@@ -299,6 +309,12 @@ pub trait VideoSurface: Send + Sync {
 **Alternativa evaluada:** grafos de filtros de FFmpeg para exportar. Se descarta porque obligaría a mantener dos motores y la vista previa dejaría de coincidir con el resultado.
 
 **Codificadores H.264, por orden:** Windows, `h264_nvenc` → `h264_qsv` → `h264_amf` → `h264_mf`. macOS, `h264_videotoolbox`. Se prueba uno real al arrancar, no basta con que aparezca en la lista.
+
+**Codificadores H.265, por orden:** Windows, `hevc_nvenc` → `hevc_qsv` → `hevc_amf` → `hevc_mf` → `libkvazaar` (procesador, 8 bits). macOS, `hevc_videotoolbox`. En 10 bits no hay alternativa por procesador. ProRes usa `prores_ks`; DNxHR, `dnxhd`. Todos están en la compilación LGPL.
+
+**Salida de 10 bits:** el compositor trabaja en coma flotante de 16 bits. `render::Master` lee esa imagen con 10 bits y color 4:4:4, y `media-io` la reduce a lo que pide cada codificador. H.264 y H.265 de 8 bits siguen por NV12.
+
+**Salida en HDR:** la imagen se mezcla igual que en SDR, en luz lineal con primarios Rec. 709 y 1,0 = 203 nits, para que el material SDR salga idéntico. `Compositor::in_hdr` compila los mismos sombreadores con `HDR = true`: no recorta por encima de 1 y admite valores negativos, que son los colores de BT.2020 fuera de Rec. 709. Los pasos que trabajan entre 0 y 1 (curvas, tintes, .cube, grano) reciben el color dividido por su canal más alto y devuelven ese brillo al final (`light.wgsl`). `render::Master` pasa a BT.2020, limita a 1000 nits y aplica HLG o PQ. La vista previa usa siempre el compositor SDR. `media-io::mastering` escribe los datos de HDR10 en el flujo H.265 (SEI) y en el archivo (`mdcv` y `clli`), sin depender del codificador.
 
 **Licencia de FFmpeg:** compilación LGPL v3 con enlace dinámico. El instalador debe incluir la licencia, indicar cómo obtener el código fuente y permitir sustituir las DLL. Las patentes de H.264 y AAC son un asunto aparte que conviene consultar con legal. La versión se fija y se archiva con su hash, porque la descarga "latest" cambia a diario.
 
@@ -322,13 +338,14 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 - **Transcripción:** Whisper large-v3-turbo como candidato en ambos equipos, con modelos menores como reserva. Vulkan en Windows, para no depender de NVIDIA, y Metal en macOS.
 - **Caras:** `ort` con DirectML o CoreML. Solo detección, sin identificar personas. El modelo debe permitir uso comercial.
 - **Silencios y escenas:** implementación propia en Rust.
+- **Ritmo:** implementación propia en Rust: subidas de energía por bandas, tempo por autocorrelación y seguimiento de golpes. Un análisis antiguo se completa al usar la canción.
 - Los modelos se descargan bajo demanda y se verifica su hash.
-- Los embeddings pasan a la iteración 2, donde se usan por primera vez.
 
 ## 13. Datos y almacenamiento
 
 | Tabla | Contenido |
 |---|---|
+| `example` | huella de estilo de cada proyecto exportado o vídeo de ejemplo, con su petición, su perfil y lo que se dice |
 | `setting` | perfil editorial y permiso de nube |
 | `project` | nombre, fechas, revisión actual |
 | `asset` | ruta, hash, tipo, metadatos, licencia, origen |
@@ -339,21 +356,23 @@ El planificador asigna cupos por recurso: GPU 1, CPU según núcleos menos 2, re
 | `ai_draft` | brief, modelo, revisión inicial, tokens, coste, latencia |
 | `export` | revisión, preset, ruta, valoración |
 
-Iteración 2: `style_fingerprint`, `preference`, `embedding`.
+Las preferencias aprendidas se guardan en `setting`.
 
 Cada edición es una transacción. Guarda el timeline completo y el paso de deshacer, así que tras un cierre inesperado se abre la última edición confirmada, con su historial. La diferencia entre `ai_draft` y `export` es la señal de aprendizaje, y se guarda desde el primer día.
 
 ```
-%LOCALAPPDATA%\VideoEditor\        macOS: ~/Library/Application Support/VideoEditor/
-  library.db   settings.toml   media/   models/   logs/
-  projects/<id>/{thumbnails,exports}
-  cache/{proxies,waveforms}         regenerable, 20 GB por defecto, borra lo menos usado
+<carpeta de los proyectos>          %LOCALAPPDATA%\video-editor si no se cambia
+  projects.sqlite                   proyectos, historial, ajustes de la IA y versiones
+  web-media/   brand/   models/     originales: no se borran solos
+  light-copies/                     regenerable, 20 GB por defecto, borra lo menos usado
+  logs/
+<carpeta de configuración>/video-editor/settings.json
 ```
 
 Los originales no se copian: se guarda ruta y hash, y se avisa si desaparecen. Se copian solo los medios descargados.
 
 ## 14. Seguridad y privacidad
-- Primer envío a la nube bloqueado con `ConsentRequired` hasta aceptar el aviso. Miniaturas desactivables.
+- Primer envío a la nube bloqueado con `ConsentRequired` hasta aceptar el aviso.
 - Con un modelo local seleccionado, el proveedor de nube ni se construye. Una prueba lo comprueba.
 - Cada fichero importado se valida por contenido, tamaño y duración. FFmpeg procesa datos no confiables, así que se mantiene actualizado.
 - Los registros no contienen claves, transcripciones ni briefs.
@@ -376,7 +395,7 @@ Los originales no se copian: se guarda ruta y hash, y se avisa si desaparecen. S
 | Iced no rinde o su dispositivo limita el compositor | Spike antes de construir la interfaz |
 | Iced 0.14 tiene un año y fija `wgpu` 27 | `wgpu` solo aparece en `render`, `video-surface` y `ui` |
 | No hay Mac para probar | macOS se aborda en la iteración 4 |
-| `ort` en versión candidata, `sqlite-vec` y SDK de Claude por debajo de 1.0 | Versiones fijadas y detrás de puertos |
+| `ort` en versión candidata y SDK de Claude por debajo de 1.0 | Versiones fijadas y detrás de puertos |
 | Alcance del editor: Premiere y DaVinci llevan décadas de desarrollo | Se construye por fases, empezando por las operaciones de uso diario |
 | Varias pistas de vídeo simultáneas saturan la decodificación | Prueba A8 del spike; decodificación por hardware y proxies |
 | Calidad de los borradores | Conjunto fijo de briefs y material para comparar cambios |

@@ -1,24 +1,26 @@
 use super::*;
+use crate::animated::{Animated, Easing, Keyframe};
+use crate::effects::{EffectKind, EffectParameter};
 use crate::history::{History, Revision};
 use crate::ids::{AssetId, SequenceId};
-use crate::timeline::AssetFacts;
+use crate::timeline::{AssetFacts, MaskShape};
 use proptest::prelude::*;
 use uuid::Uuid;
 
 const ASSET: AssetId = AssetId::from_uuid(Uuid::from_u128(1));
-const VIDEO: TrackId = TrackId::from_uuid(Uuid::from_u128(10));
-const AUDIO: TrackId = TrackId::from_uuid(Uuid::from_u128(11));
-const CAPTIONS: TrackId = TrackId::from_uuid(Uuid::from_u128(12));
+pub(crate) const VIDEO: TrackId = TrackId::from_uuid(Uuid::from_u128(10));
+pub(crate) const AUDIO: TrackId = TrackId::from_uuid(Uuid::from_u128(11));
+pub(crate) const CAPTIONS: TrackId = TrackId::from_uuid(Uuid::from_u128(12));
 
-fn seconds(value: i64) -> TimeCode {
+pub(crate) fn seconds(value: i64) -> TimeCode {
     TimeCode::from_millis(value * 1000)
 }
 
-fn clip_id(value: u128) -> ClipId {
+pub(crate) fn clip_id(value: u128) -> ClipId {
     ClipId::from_uuid(Uuid::from_u128(100 + value))
 }
 
-fn assets() -> AssetCatalog {
+pub(crate) fn assets() -> AssetCatalog {
     let facts = AssetFacts {
         duration: Some(seconds(100)),
         has_video: true,
@@ -27,7 +29,7 @@ fn assets() -> AssetCatalog {
     AssetCatalog::from([(ASSET, facts)])
 }
 
-fn footage(id: u128, start: i64, length: i64, source: i64) -> Clip {
+pub(crate) fn footage(id: u128, start: i64, length: i64, source: i64) -> Clip {
     let content = Content::Asset {
         asset_id: ASSET,
         source_start: seconds(source),
@@ -48,12 +50,12 @@ fn caption(id: u128, start: i64, length: i64) -> Clip {
     Clip::new(clip_id(id), seconds(start), seconds(length), content)
 }
 
-fn linked(mut clip: Clip, link: u128) -> Clip {
+pub(crate) fn linked(mut clip: Clip, link: u128) -> Clip {
     clip.link = Some(LinkId::from_uuid(Uuid::from_u128(link)));
     clip
 }
 
-fn sample() -> Timeline {
+pub(crate) fn sample() -> Timeline {
     let base = Timeline::new(SequenceId::from_uuid(Uuid::from_u128(9)), Canvas::VERTICAL).unwrap();
     let track = |id, kind, index| EditCommand::AddTrack {
         id,
@@ -84,7 +86,7 @@ fn edited(command: EditCommand) -> Result<Timeline, EditError> {
     apply(&sample(), &[command], &assets())
 }
 
-fn layout(timeline: &Timeline, track: TrackId) -> Vec<(i64, i64)> {
+pub(crate) fn layout(timeline: &Timeline, track: TrackId) -> Vec<(i64, i64)> {
     let clips = &timeline.track(track).unwrap().clips;
     clips
         .iter()
@@ -299,6 +301,47 @@ fn a_clip_cannot_read_beyond_its_source() {
 }
 
 #[test]
+fn a_clip_cannot_end_after_the_longest_edit() {
+    let picture = AssetId::from_uuid(Uuid::from_u128(77));
+    let still = AssetFacts {
+        duration: None,
+        has_video: true,
+        has_audio: false,
+    };
+    let add = |length| {
+        let content = Content::Asset {
+            asset_id: picture,
+            source_start: TimeCode::ZERO,
+            speed: Speed::NORMAL,
+        };
+        let clip = Clip::new(ClipId::generate(), TimeCode::ZERO, length, content);
+        let track = TrackId::generate();
+        let commands = [
+            EditCommand::AddTrack {
+                id: track,
+                kind: TrackKind::Video,
+                name: "V".into(),
+                index: 0,
+            },
+            EditCommand::AddClips {
+                clips: vec![(track, clip)],
+                placement: Placement::Strict,
+            },
+        ];
+        apply(&sample(), &commands, &{
+            let mut known = assets();
+            known.insert(picture, still);
+            known
+        })
+    };
+    assert!(add(seconds(24 * 3600)).is_ok());
+    assert!(matches!(
+        add(seconds(24 * 3600 + 1)),
+        Err(EditError::Violation(Violation::TooLong(_)))
+    ));
+}
+
+#[test]
 fn a_failed_batch_changes_nothing() {
     let mut history = History::new(sample(), Revision(1));
     let commands = [
@@ -497,7 +540,7 @@ fn any_placement() -> impl Strategy<Value = Placement> {
     ]
 }
 
-fn any_command() -> impl Strategy<Value = EditCommand> {
+pub(crate) fn any_command() -> impl Strategy<Value = EditCommand> {
     let edge = prop_oneof![Just(Edge::Start), Just(Edge::End)];
     let mode = prop_oneof![
         Just(TrimMode::Normal),
@@ -602,4 +645,155 @@ proptest! {
         prop_assert_eq!((clip.start, clip.end()), (start, cut));
         prop_assert_eq!((right.start, right.end()), (cut, end));
     }
+}
+
+#[test]
+fn an_old_fixed_mask_still_loads_and_a_moving_one_is_cut_with_its_clip() {
+    let saved = r#"{"shape":"ellipse","x":0.5,"y":0.4,"width":0.6,"height":0.3,"feather":0.1,"inverted":true}"#;
+    let old: Mask = serde_json::from_str(saved).unwrap();
+    assert_eq!(old.x, Animated::Fixed(0.5));
+    assert_eq!(old.height, Animated::Fixed(0.3));
+
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let masked = |x| EditCommand::SetMask {
+        clip: clip_id(0),
+        mask: Some(Mask { x, ..old.clone() }),
+    };
+    let moving = Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 0.8)]);
+    let split = EditCommand::Split {
+        clip: clip_id(0),
+        at: seconds(1),
+    };
+    let before = apply(&sample(), &[masked(moving.clone())], &assets()).unwrap();
+    let after = apply(&before, &[split], &assets()).unwrap();
+    let shown = |timeline: &Timeline, at: TimeCode| {
+        let clip = timeline.tracks()[0].clip_at(at).unwrap();
+        clip.mask.as_ref().unwrap().x.sample(at - clip.start)
+    };
+    for millis in [0, 500, 1000, 1500, 2500] {
+        let at = TimeCode::from_millis(millis);
+        assert!((shown(&before, at) - shown(&after, at)).abs() < 1e-4);
+    }
+    let read: Timeline = serde_json::from_value(serde_json::to_value(&after).unwrap()).unwrap();
+    assert_eq!(read, after);
+    let outside = Animated::Keyframes(vec![keyframe(0, 5.0)]);
+    assert!(apply(&sample(), &[masked(outside)], &assets()).is_err());
+}
+
+#[test]
+fn a_moving_mask_stays_on_its_picture_when_the_speed_or_the_source_changes() {
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let clip = clip_id(0);
+    let mask = Mask {
+        shape: MaskShape::Ellipse,
+        x: Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 0.8)]),
+        y: Animated::Fixed(0.5),
+        width: Animated::Fixed(0.2),
+        height: Animated::Fixed(0.2),
+        feather: 0.1,
+        inverted: false,
+        follows: false,
+    };
+    let set_mask = EditCommand::SetMask {
+        clip,
+        mask: Some(mask),
+    };
+    let before = apply(&sample(), &[set_mask], &assets()).unwrap();
+    let shown_at = |timeline: &Timeline, source: TimeCode| {
+        let found = &timeline.tracks()[0].clips[0];
+        let Content::Asset {
+            source_start,
+            speed,
+            ..
+        } = found.content
+        else {
+            panic!("the clip plays media");
+        };
+        let elapsed = speed.source_to_timeline(source - source_start);
+        found.mask.as_ref().unwrap().x.sample(elapsed)
+    };
+    let start = before.tracks()[0].clips[0].source_range().unwrap().start();
+    let faster = EditCommand::SetSpeed {
+        clip,
+        speed: Speed::new(2, 1).unwrap(),
+        ripple: false,
+    };
+    let slipped = EditCommand::Slip {
+        clip,
+        delta: seconds(1),
+    };
+    for commands in [
+        vec![faster.clone()],
+        vec![slipped.clone()],
+        vec![faster, slipped],
+    ] {
+        let after = apply(&before, &commands, &assets()).unwrap();
+        for millis in [1500, 2000, 2500] {
+            let source = start + TimeCode::from_millis(millis);
+            let (expected, shown) = (shown_at(&before, source), shown_at(&after, source));
+            assert!((expected - shown).abs() < 1e-4, "{shown} {commands:?}");
+        }
+    }
+}
+
+#[test]
+fn effects_keep_their_values_when_the_clip_is_cut_and_are_never_repeated() {
+    let clip = clip_id(0);
+    let keyframe = |at, value| Keyframe {
+        at: seconds(at),
+        value,
+        easing: Easing::Linear,
+    };
+    let mut blur = Effect::new(EffectKind::GaussianBlur);
+    let moving = Animated::Keyframes(vec![keyframe(0, 0.0), keyframe(4, 80.0)]);
+    blur.values.insert(EffectParameter::Amount, moving);
+    let add = EditCommand::SetEffects {
+        clip,
+        effects: vec![blur.clone()],
+    };
+    let blend = EditCommand::SetBlend {
+        clip,
+        blend: BlendMode::Screen,
+    };
+    let before = apply(&sample(), &[add, blend], &assets()).unwrap();
+    let split = EditCommand::Split {
+        clip,
+        at: seconds(1),
+    };
+    let after = apply(&before, &[split], &assets()).unwrap();
+    let shown = |timeline: &Timeline, at: TimeCode| {
+        let clip = timeline.tracks()[0].clip_at(at).unwrap();
+        assert_eq!(clip.blend, BlendMode::Screen);
+        clip.effects[0].sample(EffectParameter::Amount, at - clip.start)
+    };
+    for millis in [500, 1500, 2500] {
+        let at = TimeCode::from_millis(millis);
+        assert!((shown(&before, at) - shown(&after, at)).abs() < 1e-3);
+    }
+    let repeated = EditCommand::SetEffects {
+        clip,
+        effects: vec![blur.clone(), blur],
+    };
+    assert!(apply(&sample(), &[repeated], &assets()).is_err());
+}
+
+#[test]
+fn a_clip_saved_before_the_effects_existed_still_loads() {
+    let mut saved = serde_json::to_value(sample()).unwrap();
+    let clip = &mut saved["tracks"][0]["clips"][0];
+    assert!(clip.get("effects").is_none());
+    clip.as_object_mut().unwrap().remove("blend");
+    clip["transition_in"] = serde_json::json!({"kind": "slide_left", "duration": 1000});
+    let read: Timeline = serde_json::from_value(saved).unwrap();
+    let clip = &read.tracks()[0].clips[0];
+    assert!(clip.effects.is_empty() && clip.blend == BlendMode::Normal);
+    assert_eq!(clip.transition_in.unwrap().easing, Easing::Linear);
 }

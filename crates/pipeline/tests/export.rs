@@ -68,7 +68,7 @@ fn picture_and_sound_stay_together_across_cuts() {
     let source = flashing_source(folder.path(), 12);
     let output = folder.path().join("out.mp4");
     let cuts = [(8500, 10_500), (1500, 3500), (5700, 7700)];
-    GpuExporter
+    GpuExporter::default()
         .export(
             &request(&source, output.clone(), &cuts),
             &CancelFlag::default(),
@@ -95,11 +95,29 @@ fn square_and_horizontal_videos_are_exported_in_their_size() {
         let assets = request.assets.values();
         let catalog: AssetCatalog = assets.map(|asset| (asset.id, asset.facts())).collect();
         request.timeline = Arc::new(apply(&request.timeline, &change, &catalog).unwrap());
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let info = Probe.probe(&output).unwrap();
         assert_eq!((info.width, info.height), (width, height));
+    }
+}
+
+#[test]
+fn a_transparent_image_lets_the_background_through() {
+    let folder = TempDir::new().unwrap();
+    let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+    for name in ["half-transparent.png", "half-transparent.webp"] {
+        let output = folder.path().join(format!("{name}.mp4"));
+        let request = request(&media.join(name), output.clone(), &[(0, 500)]);
+        GpuExporter::default()
+            .export(&request, &CancelFlag::default(), &|_| {})
+            .unwrap();
+        let mut reader = VideoReader::open(&output).unwrap();
+        let picture = reader.next_picture().unwrap().unwrap();
+        let row = &picture.plane(0)[picture.stride(0) * 960..];
+        assert!(row[200].abs_diff(235) <= 3, "white is {}", row[200]);
+        assert!(row[900].abs_diff(16) <= 3, "transparent is {}", row[900]);
     }
 }
 
@@ -111,7 +129,7 @@ fn cancelling_is_quick_and_leaves_no_files() {
     let request = request(&source, output, &[(0, 60_000)]);
     let cancel = CancelFlag::default();
     let stopped = std::thread::scope(|scope| {
-        let export = scope.spawn(|| GpuExporter.export(&request, &cancel, &|_| {}));
+        let export = scope.spawn(|| GpuExporter::default().export(&request, &cancel, &|_| {}));
         std::thread::sleep(Duration::from_millis(1500));
         let asked = Instant::now();
         assert!(
@@ -135,7 +153,7 @@ fn phone_footage_is_exported() {
     for name in ["rotated.mp4", "hdr_hlg.mp4", "vfr.mp4"] {
         let output = results.join(name);
         let request = request(&media.join(name), output.clone(), &[(500, 3500)]);
-        GpuExporter
+        GpuExporter::default()
             .export(&request, &CancelFlag::default(), &|_| {})
             .unwrap();
         let length = Probe.probe(&output).unwrap().duration.unwrap();

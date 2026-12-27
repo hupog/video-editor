@@ -82,7 +82,7 @@ impl shader::Pipeline for Pipeline {
     clippy::cast_precision_loss,
     reason = "picture sizes stay far below the f32 integer limit"
 )]
-fn fit(picture: (u32, u32), area: Rectangle) -> [f32; 2] {
+pub(crate) fn fit(picture: (u32, u32), area: Rectangle) -> [f32; 2] {
     let picture = picture.0 as f32 / picture.1.max(1) as f32;
     let area = area.width / area.height.max(1.0);
     if picture > area {

@@ -1,6 +1,6 @@
 use crate::history::{Delta, Origin, Revision};
-use crate::ids::ProjectId;
-use crate::time::TimeRange;
+use crate::ids::{ProjectId, VersionId};
+use crate::time::{TimeCode, TimeRange};
 use crate::timeline::Timeline;
 use serde::{Deserialize, Serialize};
 
@@ -40,12 +40,21 @@ pub struct ModelChoice {
 pub struct AiChoices {
     pub drafts: Option<ModelChoice>,
     pub changes: Option<ModelChoice>,
+    #[serde(default)]
+    pub posts: Option<ModelChoice>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Brief {
     pub text: String,
     pub duration: TimeRange,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VoiceScript {
+    pub script: String,
+    #[serde(default)]
+    pub directions: String,
 }
 
 #[derive(Clone, Debug)]
@@ -75,4 +84,13 @@ pub struct DraftRecord {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub latency_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Version {
+    pub id: VersionId,
+    pub name: String,
+    pub saved_ms: u64,
+    pub duration: TimeCode,
+    pub clips: usize,
 }

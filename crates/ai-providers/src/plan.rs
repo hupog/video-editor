@@ -17,6 +17,18 @@ const REPLY_RULES: &str = "\
 Reply with a JSON object with `message` (a short note) and `calls`, the list of tool calls you request, in order. \
 Each call has `name` and `arguments`, a JSON object encoded as a string that follows the tool's schema. \
 You will receive the result of every call in the next message.";
+const PAID_KEYS: [&str; 2] = ["ANTHROPIC_API_KEY", "CODEX_API_KEY"];
+const OFFLINE: [&str; 9] = [
+    "connection error",
+    "unable to connect",
+    "connection refused",
+    "econnrefused",
+    "enotfound",
+    "eai_again",
+    "fetch failed",
+    "error sending request",
+    "dns error",
+];
 const CLAUDE_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
 const CODEX_OFF: [&str; 10] = [
     "shell_tool",
@@ -145,6 +157,8 @@ fn failure(text: &str) -> AiError {
         AiError::UnknownModel
     } else if mentions(&["log in", "login", "logged", "sign in", "authenticat", "401"]) {
         AiError::Unauthorized
+    } else if mentions(&OFFLINE) {
+        AiError::Unavailable
     } else if mentions(&["limit", "overloaded", "429", "529"]) {
         AiError::RateLimited {
             retry_after_ms: None,
@@ -235,6 +249,14 @@ fn turn(answer: Answer) -> Result<AssistantTurn, AiError> {
     })
 }
 
+fn without_paid_keys(program: &str) -> Command {
+    let mut command = Command::new(program);
+    for name in PAID_KEYS {
+        command.env_remove(name);
+    }
+    command
+}
+
 impl Plan {
     pub const fn new(program: PlanProgram, model: String) -> Self {
         Self { program, model }
@@ -294,7 +316,7 @@ impl Plan {
     }
 
     fn native(&self, arguments: &[String], schema: Option<&Path>) -> Command {
-        let mut command = Command::new(self.name());
+        let mut command = without_paid_keys(self.name());
         command.args(arguments).current_dir(std::env::temp_dir());
         if let Some(schema) = schema {
             command.arg("--output-schema").arg(schema);
@@ -302,15 +324,35 @@ impl Plan {
         command
     }
 
+    fn inside_login_shell(&self, arguments: &[String], schema: Option<&Path>) -> Command {
+        let mut command = without_paid_keys("/bin/zsh");
+        command
+            .args([
+                "-ilc",
+                "unset ANTHROPIC_API_KEY CODEX_API_KEY; exec \"$@\"",
+                "zsh",
+                self.name(),
+            ])
+            .args(arguments)
+            .current_dir(std::env::temp_dir());
+        if let Some(schema) = schema {
+            command.arg("--output-schema").arg(schema);
+        }
+        command
+    }
+
     fn inside_wsl(&self, arguments: &[String], schema: Option<&Path>) -> Command {
-        let mut command = Command::new("wsl.exe");
+        let mut command = without_paid_keys("wsl.exe");
         command.args(["-e", "sh", "-lc"]);
         if let Some(schema) = schema {
-            let script = "cd \"${TMPDIR:-/tmp}\" && schema=$(wslpath -a \"$1\") && shift && exec \"$@\" --output-schema \"$schema\"";
+            let script = "unset ANTHROPIC_API_KEY CODEX_API_KEY; cd \"${TMPDIR:-/tmp}\" && schema=$(wslpath -a \"$1\") && shift && exec \"$@\" --output-schema \"$schema\"";
             let schema = schema.to_string_lossy().replace('\\', "/");
             command.args([script, "sh", &schema]);
         } else {
-            command.args(["cd \"${TMPDIR:-/tmp}\" && exec \"$@\"", "sh"]);
+            command.args([
+                "unset ANTHROPIC_API_KEY CODEX_API_KEY; cd \"${TMPDIR:-/tmp}\" && exec \"$@\"",
+                "sh",
+            ]);
         }
         command.arg(self.name()).args(arguments);
         command
@@ -325,6 +367,9 @@ impl Plan {
         let output = match run(self.native(arguments, schema), text).await {
             Err(error) if error.kind() == ErrorKind::NotFound && cfg!(windows) => {
                 run(self.inside_wsl(arguments, schema), text).await
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound && cfg!(target_os = "macos") => {
+                run(self.inside_login_shell(arguments, schema), text).await
             }
             result => result,
         }
@@ -474,6 +519,34 @@ mod tests {
     }
 
     #[test]
+    fn a_plan_never_uses_a_key_that_is_billed_apart() {
+        let plan = Plan::new(PlanProgram::Claude, String::new());
+        for command in [
+            plan.native(&[], None),
+            plan.inside_login_shell(&[], None),
+            plan.inside_wsl(&[], None),
+        ] {
+            let removed = |name: &str| {
+                command
+                    .as_std()
+                    .get_envs()
+                    .any(|(key, value)| key == name && value.is_none())
+            };
+            assert!(PAID_KEYS.iter().all(|name| removed(name)));
+        }
+        let script = |command: &Command| -> String {
+            let arguments = command.as_std().get_args();
+            arguments.map(|part| part.to_string_lossy()).collect()
+        };
+        for shell in [
+            plan.inside_login_shell(&[], None),
+            plan.inside_wsl(&[], None),
+        ] {
+            assert!(script(&shell).contains("unset ANTHROPIC_API_KEY CODEX_API_KEY"));
+        }
+    }
+
+    #[test]
     fn codex_events_become_a_turn() {
         let reply = json!({"message": "", "calls": [{"name": "add_clip", "arguments": "{}"}]});
         let events = [
@@ -489,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_sign_in_and_a_spent_plan_are_told_apart() {
+    fn an_expired_sign_in_a_missing_connection_and_a_spent_plan_are_told_apart() {
         let expired = json!({"type": "turn.failed", "error": {
             "message": "Your access token could not be refreshed. Please log out and sign in again.",
         }});
@@ -507,6 +580,19 @@ mod tests {
         assert!(matches!(
             claude_answer(&unknown.to_string()),
             Err(AiError::UnknownModel)
+        ));
+        let offline =
+            json!({"is_error": true, "result": "API Error: Unable to connect to API (ENOTFOUND)"});
+        assert!(matches!(
+            claude_answer(&offline.to_string()),
+            Err(AiError::Unavailable)
+        ));
+        let offline = json!({"type": "turn.failed", "error": {
+            "message": "stream disconnected before completion: error sending request for url (https://example.test)",
+        }});
+        assert!(matches!(
+            codex_answer(&offline.to_string()),
+            Err(AiError::Unavailable)
         ));
         let spent = json!({"is_error": true, "result": "You've hit your session limit"});
         assert!(matches!(

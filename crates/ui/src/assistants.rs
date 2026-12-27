@@ -1,10 +1,9 @@
 use crate::SharedServices;
+use crate::focus::{button, choices, control};
 use crate::style;
 use crate::texts::Language;
 use contracts::{AiConnectionDto, AiModelDto, AiSettingsDto, Result, ServiceError};
-use iced::widget::{
-    Column, Row, button, checkbox, column, container, row, scrollable, text, text_input,
-};
+use iced::widget::{Column, Row, checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Center, Element, Fill, Task};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,6 +12,7 @@ use std::sync::Arc;
 pub(crate) enum Job {
     Drafts,
     Changes,
+    Posts,
 }
 
 #[derive(Clone, Debug)]
@@ -70,16 +70,16 @@ const fn hint(connection: AiConnectionDto, language: Language) -> &'static str {
             "Uses Ollama. Nothing leaves your computer.",
         ),
         AiConnectionDto::ClaudePlan => language.pick(
-            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos y tu petición.",
-            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos and your request to Anthropic.",
+            "Usa Claude Code con tu sesión iniciada y gasta el cupo de tu plan. Envía a Anthropic lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Claude Code with your own sign-in and your plan's allowance. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
         AiConnectionDto::ChatGptPlan => language.pick(
-            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos y tu petición.",
-            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos and your request to OpenAI.",
+            "Usa Codex con tu sesión iniciada y gasta el cupo de tu plan. Envía a OpenAI lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Uses Codex with your own sign-in and your plan's allowance. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to OpenAI.",
         ),
         AiConnectionDto::ClaudeKey => language.pick(
-            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos y tu petición.",
-            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos and your request to Anthropic.",
+            "Se paga por uso con la clave de ANTHROPIC_API_KEY. Envía a Anthropic lo que se dice en los vídeos, sus títulos y subtítulos, tu petición, tu perfil y las medidas y frases de tus vídeos de ejemplo.",
+            "Pay per use with the key in ANTHROPIC_API_KEY. Sends what is said in the videos, their titles and captions, your request, your profile and the measures and lines of your example videos to Anthropic.",
         ),
     }
 }
@@ -142,6 +142,7 @@ impl Assistants {
         match job {
             Job::Drafts => self.settings.drafts.as_ref(),
             Job::Changes => self.settings.changes.as_ref(),
+            Job::Posts => self.settings.posts.as_ref(),
         }
     }
 
@@ -152,9 +153,20 @@ impl Assistants {
 
     pub(crate) fn summary(&self, job: Job, language: Language) -> String {
         self.chosen(job).map_or_else(
-            || language.pick("Sin IA", "No AI").into(),
+            || self.without_choice(job, language).into(),
             |chosen| format!("{} · {}", label(chosen.connection, language), chosen.model),
         )
+    }
+
+    const fn without_choice(&self, job: Job, language: Language) -> &'static str {
+        if matches!(job, Job::Posts) && !self.settings.is_off() {
+            language.pick(
+                "La de los borradores, con un modelo más ligero si lo hay",
+                "The one for drafts, with a lighter model if there is one",
+            )
+        } else {
+            language.pick("Sin IA", "No AI")
+        }
     }
 
     fn choose(
@@ -168,6 +180,7 @@ impl Assistants {
         match job {
             Job::Drafts => self.settings.drafts = chosen,
             Job::Changes => self.settings.changes = chosen,
+            Job::Posts => self.settings.posts = chosen,
         }
         let services = Arc::clone(services);
         let settings = self.settings.clone();
@@ -257,7 +270,7 @@ impl Assistants {
                 "Choose which AI does each thing. Changes are saved automatically.",
             ))
             .size(12)
-            .color(style::MUTED),
+            .style(style::muted),
         ]
         .spacing(18);
         if let Some(error) = &self.failure {
@@ -281,6 +294,14 @@ impl Assistants {
                 ),
                 language,
             ))
+            .push(self.job(
+                Job::Posts,
+                pick(
+                    "Escribir el título, la descripción y los hashtags",
+                    "Write the title, the description and the hashtags",
+                ),
+                language,
+            ))
             .push(fixed(
                 pick("Transcribir lo que se dice", "Transcribe speech"),
                 pick(
@@ -296,14 +317,17 @@ impl Assistants {
                 ),
             ))
             .push(
-                checkbox(self.consent)
-                    .label(pick(
-                        "Permitir enviar textos y miniaturas a la IA en la nube",
-                        "Allow sending text and thumbnails to the cloud assistant",
-                    ))
-                    .on_toggle(Message::ConsentChanged)
-                    .size(16)
-                    .text_size(12),
+                control(
+                    checkbox(self.consent)
+                        .label(pick(
+                            "Permitir enviar textos y números a la IA en la nube. Nunca imágenes, vídeos ni sonido",
+                            "Allow sending text and numbers to the cloud assistant. Never pictures, videos or sound",
+                        ))
+                        .on_toggle(Message::ConsentChanged)
+                        .size(16)
+                        .text_size(12),
+                )
+                .press(Some(Message::ConsentChanged(!self.consent))),
             );
         scrollable(content.padding([0, 12])).height(Fill).into()
     }
@@ -311,7 +335,7 @@ impl Assistants {
     fn job(&self, job: Job, title: &'static str, language: Language) -> Element<'_, Message> {
         let connection = self.connection(job);
         let off = chip(
-            language.pick("Sin IA", "No AI").into(),
+            self.without_choice(job, language).into(),
             connection.is_none(),
             Message::ConnectionChosen(job, None),
         );
@@ -327,7 +351,7 @@ impl Assistants {
         let view = Column::new()
             .spacing(8)
             .push(text(title).size(14))
-            .push(connections.push(off).wrap().vertical_spacing(6));
+            .push(choices(connections.push(off).wrap().vertical_spacing(6)));
         let Some(connection) = connection else {
             return view.into();
         };
@@ -338,7 +362,7 @@ impl Assistants {
             .push(
                 text(hint(connection, language))
                     .size(12)
-                    .color(style::MUTED),
+                    .style(style::muted),
             )
             .push(self.models(job, connection, chosen, language));
         match chosen {
@@ -379,17 +403,17 @@ impl Assistants {
                 Message::OtherOpened(job),
             ));
         let title = if chosen.is_some() {
-            text(language.pick("Modelo", "Model")).color(style::MUTED)
+            text(language.pick("Modelo", "Model")).style(style::muted)
         } else {
             text(language.pick("Elige un modelo para terminar", "Choose a model to finish"))
-                .color(style::ACCENT)
+                .style(text::primary)
         };
         let mut view = Column::new().spacing(8).push(title.size(12));
         if let Some(Err(error)) = found {
             view = view.push(
                 text(remedy(connection, error, language))
                     .size(12)
-                    .color(style::PLAYHEAD),
+                    .style(text::danger),
             );
         }
         view = view.push(models.wrap().vertical_spacing(6));
@@ -417,9 +441,9 @@ impl Assistants {
             .filter(|(model, _)| model == chosen)
             .map(|(_, check)| check);
         let running = matches!(check, Some(Check::Running));
-        let (result, color) = match check {
-            None => (String::new(), style::MUTED),
-            Some(Check::Running) => (language.pick("Probando…", "Testing…").into(), style::MUTED),
+        let (result, tone): (_, fn(&iced::Theme) -> text::Style) = match check {
+            None => (String::new(), style::muted),
+            Some(Check::Running) => (language.pick("Probando…", "Testing…").into(), style::muted),
             Some(Check::Passed(elapsed)) => (
                 format!(
                     "{} ({}.{} s)",
@@ -427,17 +451,17 @@ impl Assistants {
                     elapsed / 1000,
                     elapsed % 1000 / 100
                 ),
-                style::GOOD,
+                text::success,
             ),
             Some(Check::Failed(error)) => {
-                (remedy(chosen.connection, error, language), style::PLAYHEAD)
+                (remedy(chosen.connection, error, language), text::danger)
             }
         };
         row![
             button(text(language.pick("Probar", "Test")).size(12))
                 .style(style::quiet)
                 .on_press_maybe((!running).then(|| Message::Test(chosen.clone()))),
-            text(result).size(12).color(color).width(Fill),
+            text(result).size(12).style(tone).width(Fill),
         ]
         .spacing(10)
         .align_y(Center)
@@ -448,7 +472,7 @@ impl Assistants {
 fn fixed<'a>(title: &'static str, detail: &'static str) -> Element<'a, Message> {
     column![
         text(title).size(14),
-        text(detail).size(12).color(style::MUTED),
+        text(detail).size(12).style(style::muted),
     ]
     .spacing(6)
     .into()
@@ -480,6 +504,7 @@ mod tests {
             settings: AiSettingsDto {
                 drafts: Some(plan.clone()),
                 changes: Some(model(AiConnectionDto::ChatGptPlan, "gpt-5.6-terra")),
+                posts: None,
             },
             models: HashMap::from([
                 (

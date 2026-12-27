@@ -1,40 +1,51 @@
-use crate::mixer::{Mixer, Unreadable};
-use crate::painter::Painter;
+use crate::painter::{Painter, Side, Viewed};
+use crate::soundtrack::{SoundOrders, feed_sound};
 use audio::AudioOutput;
 use domain::{
-    Asset, AssetId, CancelFlag, PlaybackEngine, PlaybackState, TICKS_PER_SECOND, TimeCode, Timeline,
+    Asset, AssetId, ColorStepId, Compared, Comparison, Levels, LightCopies, PlaybackEngine,
+    PlaybackState, TICKS_PER_SECOND, TimeCode, Timeline,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
-use video_surface::{GpuHandle, SurfaceFrame, VideoSurface};
+use video_surface::{
+    DeviceLostReason, GpuHandle, Picture, SurfaceFrame, SurfaceSample, VideoSurface,
+};
 
 const DISPLAY_DELAY_NS: i64 = 16_000_000;
 const PREPARE_AHEAD: TimeCode = TimeCode::from_millis(1000);
 const TICK: Duration = Duration::from_millis(2);
+const SAMPLE_PAUSE: Duration = Duration::from_millis(100);
 const IDLE: Duration = Duration::from_millis(200);
 
 type Assets = HashMap<AssetId, Asset>;
 
 enum Command {
     Attach(GpuHandle),
-    Show(Arc<Timeline>, Arc<Assets>),
-    Mixed(u64, Vec<[f32; 2]>),
+    Show(Arc<Timeline>, Arc<Assets>, Arc<Assets>),
     Play,
     Pause,
     Seek(TimeCode),
+    WatchColors(bool),
+    Compare(Option<Comparison>),
+    Reveal(Option<ColorStepId>),
 }
 
 #[derive(Default)]
 struct Status {
     state: PlaybackState,
+    levels: Levels,
     frame: Option<SurfaceFrame>,
+    sample: Option<Arc<SurfaceSample>>,
 }
 
 pub struct Player {
     commands: Mutex<Sender<Command>>,
     status: Arc<Mutex<Status>>,
+    is_lost: Arc<AtomicBool>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -43,16 +54,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Default for Player {
     fn default() -> Self {
+        Self::new(PathBuf::default())
+    }
+}
+
+impl Player {
+    pub fn new(fonts: PathBuf) -> Self {
         let (sender, receiver) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = Arc::clone(&status);
-        let mixed = sender.clone();
-        std::thread::spawn(move || Engine::new(shared, mixed).run(&receiver));
+        std::thread::spawn(move || Engine::new(shared, fonts).run(&receiver));
         Self {
             commands: Mutex::new(sender),
             status,
+            is_lost: Arc::default(),
         }
     }
+}
+
+fn is_failure(reason: DeviceLostReason) -> bool {
+    reason != DeviceLostReason::Destroyed
 }
 
 impl Player {
@@ -64,8 +85,18 @@ impl Player {
 }
 
 impl PlaybackEngine for Player {
-    fn show(&self, timeline: Arc<Timeline>, assets: Assets) {
-        self.send(Command::Show(timeline, Arc::new(assets)));
+    fn show(&self, timeline: Arc<Timeline>, assets: Assets, light: LightCopies) {
+        let mut pictures = assets.clone();
+        for (id, path) in light {
+            if let Some(asset) = pictures.get_mut(&id) {
+                asset.path = path;
+            }
+        }
+        self.send(Command::Show(
+            timeline,
+            Arc::new(assets),
+            Arc::new(pictures),
+        ));
     }
 
     fn play(&self) {
@@ -84,15 +115,46 @@ impl PlaybackEngine for Player {
     fn state(&self) -> PlaybackState {
         lock(&self.status).state
     }
+
+    fn levels(&self) -> Levels {
+        lock(&self.status).levels.clone()
+    }
+
+    fn compare(&self, comparison: Option<Comparison>) {
+        self.send(Command::Compare(comparison));
+    }
+
+    fn reveal(&self, step: Option<ColorStepId>) {
+        self.send(Command::Reveal(step));
+    }
 }
 
 impl VideoSurface for Player {
     fn attach(&self, gpu: GpuHandle) {
+        let is_lost = Arc::clone(&self.is_lost);
+        gpu.device.set_device_lost_callback(move |reason, _| {
+            if is_failure(reason) {
+                tracing::error!("the graphics card stopped responding");
+                is_lost.store(true, Ordering::Release);
+            }
+        });
         self.send(Command::Attach(gpu));
     }
 
     fn latest_frame(&self) -> Option<SurfaceFrame> {
         lock(&self.status).frame.clone()
+    }
+
+    fn watch_colors(&self, watching: bool) {
+        self.send(Command::WatchColors(watching));
+    }
+
+    fn latest_sample(&self) -> Option<Arc<SurfaceSample>> {
+        lock(&self.status).sample.clone()
+    }
+
+    fn is_lost(&self) -> bool {
+        self.is_lost.load(Ordering::Acquire)
     }
 }
 
@@ -100,15 +162,21 @@ struct Engine {
     status: Arc<Mutex<Status>>,
     output: AudioOutput,
     gpu: Option<GpuHandle>,
+    fonts: PathBuf,
     painter: Option<Painter>,
     scene: Option<(Arc<Timeline>, Arc<Assets>)>,
-    mixing: (Sender<Request>, u64),
+    sound: SoundOrders,
     playing: bool,
     drawn: Option<TimeCode>,
     sequence: u64,
+    watching: bool,
+    overloaded: bool,
+    sampled: Option<Instant>,
+    comparison: Option<Comparison>,
+    still: Option<Picture>,
+    viewed: Option<Viewed>,
+    revealed: Option<ColorStepId>,
 }
-
-type Request = (u64, Arc<Timeline>, Arc<Assets>);
 
 fn nanos(time: TimeCode) -> i64 {
     let value = i128::from(time.ticks()) * 1_000_000_000 / i128::from(TICKS_PER_SECOND);
@@ -120,43 +188,34 @@ fn time(nanos: i64) -> TimeCode {
     TimeCode::from_ticks(i64::try_from(ticks).unwrap_or(i64::MAX))
 }
 
-fn mix_requests(requests: &Receiver<Request>, results: &Sender<Command>) {
-    let mut mixer = Mixer::default();
-    while let Ok(mut request) = requests.recv() {
-        while let Ok(newer) = requests.try_recv() {
-            request = newer;
-        }
-        let (generation, timeline, assets) = request;
-        match mixer.mix(
-            &timeline,
-            &assets,
-            Unreadable::Silence,
-            &CancelFlag::default(),
-        ) {
-            Ok(mix) => {
-                if results.send(Command::Mixed(generation, mix)).is_err() {
-                    return;
-                }
-            }
-            Err(error) => tracing::warn!(%error, "the sound could not be prepared"),
-        }
-    }
+fn is_overloaded(master: [f32; 2]) -> bool {
+    master.iter().any(|peak| *peak >= 1.0)
 }
 
 impl Engine {
-    fn new(status: Arc<Mutex<Status>>, results: Sender<Command>) -> Self {
-        let (requests, received) = channel();
-        std::thread::spawn(move || mix_requests(&received, &results));
+    fn new(status: Arc<Mutex<Status>>, fonts: PathBuf) -> Self {
+        let output = AudioOutput::open();
+        let feed = output.feed();
+        let (sender, requests) = channel();
+        std::thread::spawn(move || feed_sound(&requests, feed));
         Self {
             status,
-            output: AudioOutput::open(),
+            output,
             gpu: None,
+            fonts,
             painter: None,
             scene: None,
-            mixing: (requests, 0),
+            sound: SoundOrders::new(sender),
             playing: false,
             drawn: None,
             sequence: 0,
+            watching: false,
+            overloaded: false,
+            sampled: None,
+            comparison: None,
+            still: None,
+            viewed: None,
+            revealed: None,
         }
     }
 
@@ -170,7 +229,7 @@ impl Engine {
                         self.handle(command);
                     }
                 }
-                Err(RecvTimeoutError::Timeout) => self.output.release_old_mixes(),
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.present();
@@ -182,30 +241,37 @@ impl Engine {
             Command::Attach(gpu) => {
                 self.gpu = Some(gpu);
                 self.painter = None;
+                self.look_again(false);
+            }
+            Command::Show(timeline, assets, pictures) => {
+                self.sound.show(Arc::clone(&timeline), assets);
+                self.scene = Some((timeline, pictures));
+                self.look_again(true);
+            }
+            Command::WatchColors(watching) => {
+                self.watching = watching;
+                self.sampled = None;
                 self.drawn = None;
             }
-            Command::Show(timeline, assets) => {
-                self.mixing.1 += 1;
-                let request = (self.mixing.1, Arc::clone(&timeline), Arc::clone(&assets));
-                if self.mixing.0.send(request).is_err() {
-                    tracing::error!("the sound thread is not running");
-                }
-                self.scene = Some((timeline, assets));
-                self.drawn = None;
+            Command::Compare(comparison) => {
+                let with = |own: &Option<Comparison>| own.as_ref().map(|own| own.with.clone());
+                let is_same = with(&self.comparison) == with(&comparison);
+                self.comparison = comparison;
+                self.look_again(is_same);
             }
-            Command::Mixed(generation, mix) => {
-                if generation == self.mixing.1 {
-                    self.output.set_mix(mix);
-                }
+            Command::Reveal(step) => {
+                self.revealed = step;
+                self.look_again(true);
             }
             Command::Play => {
                 let ended = self.scene.as_ref().is_some_and(|(timeline, _)| {
                     time(self.output.position_ns(0)) >= timeline.duration()
                 });
                 if ended {
-                    self.output.seek_ns(0);
+                    self.go_to(0);
                 }
                 self.playing = true;
+                self.overloaded = false;
                 self.output.set_playing(true);
             }
             Command::Pause => {
@@ -217,16 +283,66 @@ impl Engine {
                 self.pause_at(shown);
             }
             Command::Seek(to) => {
-                self.output.seek_ns(nanos(to));
+                self.go_to(nanos(to));
                 self.drawn = None;
             }
+        }
+    }
+
+    fn look_again(&mut self, keeps_still: bool) {
+        self.drawn = None;
+        self.viewed = None;
+        if !keeps_still {
+            self.still = None;
+        }
+    }
+
+    fn still(&self, gpu: &GpuHandle, size: (u32, u32)) -> Option<Picture> {
+        let Some(Compared::Still(still, assets)) = self.comparison.as_ref().map(|own| &own.with)
+        else {
+            return None;
+        };
+        let mut painter = Painter::new(gpu.clone(), size, &self.fonts);
+        let drawn = painter.compose(&still.timeline, assets, still.at, &Viewed::default());
+        drawn
+            .inspect_err(|error| tracing::warn!(%error, "a saved picture could not be drawn"))
+            .ok()?;
+        Some(painter.surface(0).view)
+    }
+
+    fn prepare_view(&mut self, timeline: &Timeline, size: (u32, u32)) {
+        if self.viewed.is_some() {
+            return;
+        }
+        if self.still.is_none()
+            && let Some(gpu) = &self.gpu
+        {
+            self.still = self.still(gpu, size);
+        }
+        let compared = self.comparison.as_ref().and_then(|own| {
+            let other = match own.with {
+                Compared::WithoutColor => Side::WithoutColor(Arc::new(timeline.without_color())),
+                Compared::Still(..) => Side::Still(self.still.clone()?),
+            };
+            Some((other, own.split))
+        });
+        self.viewed = Some(Viewed {
+            side: compared,
+            revealed: self.revealed,
+        });
+    }
+
+    fn go_to(&mut self, nanos: i64) {
+        self.output.seek_ns(nanos);
+        if self.output.ready_sample().is_none() {
+            self.sound.again();
         }
     }
 
     fn pause_at(&mut self, position: TimeCode) {
         self.playing = false;
         self.output.set_playing(false);
-        self.output.seek_ns(nanos(position));
+        self.go_to(nanos(position));
         self.drawn = None;
     }
 
@@ -254,15 +370,18 @@ impl Engine {
             .is_some_and(|painter| painter.size() != size)
         {
             self.painter = None;
+            self.look_again(false);
         }
+        self.prepare_view(&timeline, size);
         let Some(gpu) = &self.gpu else {
             return;
         };
-        let painter = self
-            .painter
-            .get_or_insert_with(|| Painter::new(gpu.clone(), size));
+        let painter = self.painter.get_or_insert_with(|| {
+            Painter::new(gpu.clone(), size, &self.fonts).leaving_out_unreadable_clips()
+        });
         let started = Instant::now();
-        if let Err(error) = painter.compose(&timeline, &assets, frame) {
+        let viewed = self.viewed.get_or_insert_default();
+        if let Err(error) = painter.compose(&timeline, &assets, frame, viewed) {
             tracing::warn!(%error, "a frame could not be drawn");
         }
         if self.playing {
@@ -273,10 +392,31 @@ impl Engine {
         self.sequence += 1;
         let surface = painter.surface(self.sequence);
         lock(&self.status).frame = Some(surface);
+        let recent = |at: Instant| self.playing && at.elapsed() < SAMPLE_PAUSE;
+        if !self.watching || self.sampled.is_some_and(recent) {
+            return;
+        }
+        self.sampled = Some(Instant::now());
+        match painter.sample() {
+            Ok(rgba) => {
+                let sequence = self.sequence;
+                lock(&self.status).sample = Some(Arc::new(SurfaceSample { rgba, sequence }));
+            }
+            Err(error) => tracing::warn!(%error, "the colors could not be measured"),
+        }
     }
 
-    fn report(&self, position: TimeCode) {
-        lock(&self.status).state = PlaybackState {
+    fn report(&mut self, position: TimeCode) {
+        let (tracks, master) = self.output.levels().unwrap_or_default();
+        self.overloaded |= is_overloaded(master);
+        let levels = Levels {
+            tracks,
+            master,
+            overloaded: self.overloaded,
+        };
+        let mut status = lock(&self.status);
+        status.levels = levels;
+        status.state = PlaybackState {
             playing: self.playing,
             position,
         };

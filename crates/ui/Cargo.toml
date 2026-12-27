@@ -16,7 +16,15 @@ uuid.workspace = true
 video-surface.workspace = true
 
 [dev-dependencies]
+application.workspace = true
+async-trait.workspace = true
+contract-tests.workspace = true
+domain.workspace = true
 iced_test = "0.14"
+serde_json.workspace = true
+storage.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

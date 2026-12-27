@@ -3,9 +3,18 @@
     reason = "this crate only runs inside tests, where a broken rule must stop the test"
 )]
 
+mod exchange;
 mod fake;
+mod rhythm;
+mod studio;
+mod toolbox;
 
 pub use fake::FakeServices;
+pub use studio::Studio;
+pub use toolbox::Tools;
+mod subtitles;
+mod support;
+pub use support::Storeroom;
 
 use contracts::{
     AiConnectionDto, AiModelDto, AiSettingsDto, CONTRACT_VERSION, EditorialProfileDto, EventStream,
@@ -122,6 +131,7 @@ async fn settings(services: &impl SettingsService) {
             model: "sonnet".into(),
         }),
         changes: None,
+        posts: None,
     };
     services.save_ai_settings(chosen.clone()).await.unwrap();
     assert_eq!(services.ai_settings().await.unwrap(), chosen);

@@ -1,4 +1,14 @@
+mod commons;
+mod format;
+mod library;
+mod openverse;
+
+pub use library::Library;
+
+use domain::{UNFINISHED_PREFIX, UNFINISHED_SUFFIX};
 use reqwest::Client;
+use reqwest::header::LOCATION;
+use reqwest::redirect::Policy;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::File;
@@ -31,7 +41,7 @@ pub enum DownloadError {
     Cancelled,
 }
 
-fn hex(digest: &[u8]) -> String {
+pub(crate) fn hex(digest: &[u8]) -> String {
     digest.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
         text
@@ -54,6 +64,13 @@ fn is_expected(path: &Path, file: &RemoteFile<'_>) -> std::io::Result<bool> {
     }
 }
 
+pub(crate) fn unfinished(folder: &Path) -> std::io::Result<NamedTempFile> {
+    tempfile::Builder::new()
+        .prefix(UNFINISHED_PREFIX)
+        .suffix(UNFINISHED_SUFFIX)
+        .tempfile_in(folder)
+}
+
 pub fn download(
     file: &RemoteFile<'_>,
     folder: &Path,
@@ -64,13 +81,29 @@ pub fn download(
     if is_expected(&target, file)? {
         return Ok(target);
     }
-    let partial = NamedTempFile::new_in(folder)?;
+    let partial = unfinished(folder)?;
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?
         .block_on(fetch(file, &partial, keep_going))?;
     partial.persist(&target).map_err(|error| error.error)?;
     Ok(target)
+}
+
+pub async fn latest_version(repository: &str) -> Result<Option<String>, reqwest::Error> {
+    let client = Client::builder()
+        .connect_timeout(CONNECT_LIMIT)
+        .timeout(SILENCE_LIMIT)
+        .redirect(Policy::none())
+        .build()?;
+    let page = format!("{repository}/releases/latest");
+    let answer = client.head(page).send().await?.error_for_status()?;
+    let version = answer
+        .headers()
+        .get(LOCATION)
+        .and_then(|target| target.to_str().ok()?.rsplit_once("/tag/v"))
+        .map(|(_, version)| version.to_owned());
+    Ok(version)
 }
 
 async fn fetch(
@@ -156,5 +189,30 @@ mod tests {
         let cancelled = download(&file(&serve_once(), HELLO), folder.path(), |_| false);
         assert!(matches!(cancelled, Err(DownloadError::Cancelled)));
         assert!(is_empty(&folder));
+    }
+
+    #[tokio::test]
+    async fn the_latest_version_is_read_from_the_redirect() {
+        let answer = |head: &'static str| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 1024]).unwrap();
+                stream.write_all(head.as_bytes()).unwrap();
+            });
+            format!("http://{address}")
+        };
+        let found = answer(
+            "HTTP/1.1 302 Found\r\nLocation: http://x/releases/tag/v1.2.3\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(
+            latest_version(&found).await.unwrap().as_deref(),
+            Some("1.2.3")
+        );
+        let none = answer(
+            "HTTP/1.1 302 Found\r\nLocation: http://x/releases\r\nContent-Length: 0\r\n\r\n",
+        );
+        assert_eq!(latest_version(&none).await.unwrap(), None);
     }
 }

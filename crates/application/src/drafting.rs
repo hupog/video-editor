@@ -1,22 +1,40 @@
+mod brand;
+pub(crate) mod colors;
+mod effects;
+mod limits;
+mod montage;
+mod nesting;
+pub(crate) mod options;
+mod rhythm;
+mod sound;
+mod titles;
+
+use crate::branding::is_logo_track;
+pub(crate) use limits::Limit;
+
 use crate::captions;
 use crate::manual::retimed;
 use domain::{
-    Analysis, AssetCatalog, AssetId, Brief, Clip, ClipId, Content, Edge, EditCommand, FrameRate,
-    LinkId, Placement, Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId,
-    TrackKind, TrimMode, apply,
+    Analysis, Animated, AssetCatalog, AssetId, BrandKit, Brief, Clip, ClipId, Content, Easing,
+    Edge, EditCommand, EffectPreset, Fence, FrameRate, Keyframe, LinkId, Placement, SequenceId,
+    Speed, StyleId, TimeCode, TimeRange, Timeline, Title, ToolSpec, TrackId, TrackKind, Transform,
+    TrimMode, apply,
 };
+pub(crate) use rhythm::OnlySound;
 use schemars::{JsonSchema, schema_for};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::Arc;
+use titles::SetTextDesign;
 
 const TITLE_DURATION: TimeCode = TimeCode::from_millis(3000);
 const CHECK_CHANGE: &str = "\
 Not closed yet. This is the edit as it is now. Check only that the request was done. \
 If it was, call finish_draft now without touching anything else. If it was not, correct it and call finish_draft again.";
 const SHORTEST_CLIP: TimeCode = TimeCode::from_millis(400);
+const TRANSITION: TimeCode = TimeCode::from_millis(500);
 const READ_BACK: &str = "\
 Not closed yet. This is what the viewer will hear, clip by clip. \
 Remove every clip said to the film crew instead of the viewer, such as asking whether the take was good or offering to repeat it, \
@@ -34,7 +52,7 @@ struct SetPlan {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AddClip {
-    #[schemars(description = "New short unique name for this clip, such as c1.")]
+    #[schemars(description = "New unique name, such as c1.")]
     r#ref: String,
     asset_ref: String,
     source_in_ms: i64,
@@ -53,9 +71,7 @@ struct TrimClip {
 #[serde(deny_unknown_fields)]
 struct MoveClip {
     r#ref: String,
-    #[schemars(
-        description = "The clip that will come right after it: the first clip of the order to become the first one. Use an empty string to move to the end."
-    )]
+    #[schemars(description = "The clip that will come right after it. Empty moves it to the end.")]
     before_ref: String,
 }
 
@@ -94,10 +110,31 @@ struct SetCaptionStyle {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct NewCaption {
-    #[schemars(description = "The caption to change, such as s1.")]
+struct SetZoom {
     r#ref: String,
-    #[schemars(description = "Its new text. Use an empty string to hide the caption.")]
+    #[schemars(description = "100 fills the picture. From 100 to 300.")]
+    start_percent: u16,
+    #[schemars(description = "The same as the start for no movement.")]
+    end_percent: u16,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetSound {
+    r#ref: String,
+    #[schemars(description = "0 keeps the recorded volume. From -40 to 12.")]
+    #[serde(default)]
+    volume_db: Option<i8>,
+    #[serde(default)]
+    clean_voice: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NewCaption {
+    #[schemars(description = "Such as s1.")]
+    r#ref: String,
+    #[schemars(description = "An empty string hides the caption.")]
     text: String,
 }
 
@@ -118,13 +155,49 @@ struct FinishDraft {
     summary: String,
 }
 
-fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NestClips {
+    #[schemars(description = "Clips of the main track that follow each other.")]
+    refs: Vec<String>,
+    #[schemars(description = "New unique name, such as n1.")]
+    r#ref: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NestedClip {
+    r#ref: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CloseNested {}
+
+fn color(text: &str) -> Result<[u8; 3], String> {
+    let digits = text.trim().trim_start_matches('#');
+    let part = |index: usize| {
+        digits
+            .get(index..index + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+    };
+    match (digits.len(), part(0), part(2), part(4)) {
+        (6, Some(red), Some(green), Some(blue)) => Ok([red, green, blue]),
+        _ => Err(format!("{text} is not a color such as #FFD52E")),
+    }
+}
+
+pub(crate) fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     let mut input_schema = schema_for!(T).to_value();
     if let Some(object) = input_schema.as_object_mut() {
         object.remove("$schema");
         object.remove("title");
+        object
+            .entry("properties")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
     }
-    remove_number_formats(&mut input_schema);
+    shorten(&mut input_schema);
+    write_once(&mut input_schema);
     ToolSpec {
         name: name.into(),
         description: description.into(),
@@ -132,20 +205,120 @@ fn spec<T: JsonSchema>(name: &str, description: &str) -> ToolSpec {
     }
 }
 
-fn remove_number_formats(schema: &mut Value) {
+fn is_nothing(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::Array(items) => items.is_empty(),
+        Value::Number(number) => number.as_i64() == Some(0),
+        _ => false,
+    }
+}
+
+fn shorten(schema: &mut Value) {
     match schema {
         Value::Object(fields) => {
-            if fields.get("type").is_some_and(|kind| kind == "integer") {
+            if fields.get("format").is_some_and(Value::is_string) {
                 fields.remove("format");
             }
-            fields.values_mut().for_each(remove_number_formats);
+            for bound in ["minimum", "maximum"] {
+                if fields.get(bound).is_some_and(Value::is_number) {
+                    fields.remove(bound);
+                }
+            }
+            if fields.get("default").is_some_and(is_nothing) {
+                fields.remove("default");
+            }
+            if let Some(Value::Array(kinds)) = fields.get("anyOf")
+                && let [Value::Object(own), Value::Object(null)] = &kinds[..]
+                && null.get("type").is_some_and(|kind| kind == "null")
+            {
+                let own = own.clone();
+                fields.remove("anyOf");
+                fields.extend(own);
+            }
+            if let Some(Value::Array(kinds)) = fields.get("type")
+                && let [kind, Value::String(null)] = &kinds[..]
+                && null == "null"
+            {
+                let kind = kind.clone();
+                fields.insert("type".into(), kind);
+            }
+            fields.values_mut().for_each(shorten);
         }
-        Value::Array(items) => items.iter_mut().for_each(remove_number_formats),
+        Value::Array(items) => items.iter_mut().for_each(shorten),
         _ => {}
     }
 }
 
-pub(crate) fn tools() -> Vec<ToolSpec> {
+fn write_once(schema: &mut Value) {
+    let definitions = schema
+        .as_object_mut()
+        .and_then(|fields| fields.remove("$defs"));
+    let Some(Value::Object(mut definitions)) = definitions else {
+        return;
+    };
+    let count = |value: &Value, name: &str| {
+        let pointer = format!("\"#/$defs/{name}\"");
+        value.to_string().matches(&pointer).count()
+    };
+    let names: Vec<String> = definitions.keys().cloned().collect();
+    for name in names {
+        let Some(own) = definitions.remove(&name) else {
+            continue;
+        };
+        let inside: usize = definitions.values().map(|other| count(other, &name)).sum();
+        if inside + count(schema, &name) == 1 {
+            place_definition(schema, &name, &own);
+            definitions
+                .values_mut()
+                .for_each(|other| place_definition(other, &name, &own));
+        } else {
+            definitions.insert(name, own);
+        }
+    }
+    if !definitions.is_empty()
+        && let Some(fields) = schema.as_object_mut()
+    {
+        fields.insert("$defs".into(), Value::Object(definitions));
+    }
+}
+
+fn place_definition(schema: &mut Value, name: &str, own: &Value) {
+    match schema {
+        Value::Object(fields) => {
+            let pointer = format!("#/$defs/{name}");
+            if fields.get("$ref").and_then(Value::as_str) == Some(&pointer) {
+                fields.remove("$ref");
+                for (key, value) in own.as_object().into_iter().flatten() {
+                    fields.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            fields
+                .values_mut()
+                .for_each(|field| place_definition(field, name, own));
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| place_definition(item, name, own)),
+        _ => {}
+    }
+}
+
+fn tools(kit: &BrandKit) -> Vec<ToolSpec> {
+    let mut tools = editing_tools();
+    tools.extend(montage::tools());
+    tools.extend(rhythm::tools());
+    tools.push(effects::tool());
+    tools.extend(options::tools());
+    tools.extend(brand::tools(kit));
+    tools.push(spec::<FinishDraft>(
+        "finish_draft",
+        "Validates and closes the edit. Call it last.",
+    ));
+    tools
+}
+
+fn editing_tools() -> Vec<ToolSpec> {
     vec![
         spec::<SetPlan>("set_plan", "Records the narrative plan before editing."),
         spec::<AddClip>(
@@ -156,10 +329,7 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "trim_clip",
             "Changes which part of the source a clip shows. Later clips move to stay adjacent.",
         ),
-        spec::<MoveClip>(
-            "move_clip",
-            "Changes the position of a clip in the main track.",
-        ),
+        spec::<MoveClip>("move_clip", "Moves a clip in the main track."),
         spec::<RemoveClip>("remove_clip", "Removes a clip and closes the gap."),
         spec::<AddTitle>("add_title", "Shows a title over the start of a clip."),
         spec::<RemoveTitle>("remove_title", "Removes the titles shown over a clip."),
@@ -167,17 +337,42 @@ pub(crate) fn tools() -> Vec<ToolSpec> {
             "set_caption_style",
             "Sets the caption style for the whole video.",
         ),
-        spec::<ReadCaptions>(
-            "read_captions",
-            "Lists the captions on screen with their refs and texts.",
+        spec::<SetTextDesign>(
+            "set_text_design",
+            "Changes the look and the animation of the texts and shapes.",
         ),
+        spec::<effects::SetTransition>(
+            "set_transition",
+            "Sets how a clip appears after the previous one.",
+        ),
+        spec::<SetZoom>(
+            "set_zoom",
+            "Enlarges the picture of a clip, still or moving slowly.",
+        ),
+        spec::<SetSound>(
+            "set_sound",
+            "Changes the volume of a clip or cleans its voice.",
+        ),
+        spec::<ReadCaptions>("read_captions", "Lists the captions with their refs."),
         spec::<SetCaptions>(
             "set_captions",
-            "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time on screen. Send as many as you can in one call.",
+            "Changes the text of captions, to translate or correct them, or hides them. Each one keeps its time. Send many in one call.",
         ),
-        spec::<FinishDraft>(
-            "finish_draft",
-            "Validates and closes the edit. Call it last.",
+        spec::<NestClips>(
+            "nest_clips",
+            "Turns clips, with their sound, titles and captions, into one.",
+        ),
+        spec::<NestedClip>(
+            "unnest_clip",
+            "Puts the clips of a nested clip back in the timeline.",
+        ),
+        spec::<NestedClip>(
+            "open_nested",
+            "Opens a nested clip. The other tools then work inside, with the refs this returns.",
+        ),
+        spec::<CloseNested>(
+            "close_nested",
+            "Goes back to the edit outside the nested clip.",
         ),
     ]
 }
@@ -191,10 +386,16 @@ pub(crate) struct Source {
 
 pub(crate) struct Drafting {
     timeline: Timeline,
+    project: Timeline,
+    scope: Option<SequenceId>,
+    outer: Vec<Option<SequenceId>>,
     catalog: Arc<AssetCatalog>,
     sources: HashMap<String, (AssetId, Source)>,
     clips: HashMap<String, ClipId>,
     caption_refs: Vec<ClipId>,
+    other_refs: Vec<ClipId>,
+    library: options::Library,
+    followed: Vec<options::Followed>,
     commands: Vec<EditCommand>,
     main: TrackId,
     sound: TrackId,
@@ -204,11 +405,22 @@ pub(crate) struct Drafting {
     limits: Option<TimeRange>,
     read_back: bool,
     summary: Option<String>,
+    base: Timeline,
+    original: Timeline,
+    offered: Vec<(Option<SequenceId>, TrackId)>,
+    sounds: rhythm::Sounds,
+    kit: BrandKit,
+    brand_choice: Option<bool>,
+    presets: Vec<EffectPreset>,
+    fence: Option<Fence>,
+    prepared: usize,
+    palette: colors::Palette,
 }
 
 impl Drafting {
     pub(crate) fn new(
         base: &Timeline,
+        scope: Option<SequenceId>,
         catalog: Arc<AssetCatalog>,
         sources: Vec<(AssetId, Source)>,
         brief: Option<&Brief>,
@@ -221,10 +433,16 @@ impl Drafting {
         let missing = TrackId::generate;
         let mut draft = Self {
             timeline: base.clone(),
+            project: base.clone(),
+            scope,
+            outer: Vec::new(),
             catalog,
             sources,
             clips: HashMap::new(),
             caption_refs: Vec::new(),
+            other_refs: Vec::new(),
+            library: options::Library::default(),
+            followed: Vec::new(),
             commands: Vec::new(),
             main: missing(),
             sound: missing(),
@@ -234,20 +452,27 @@ impl Drafting {
             limits: brief.map(|brief| brief.duration),
             read_back: false,
             summary: None,
+            base: base.clone(),
+            original: base.clone(),
+            offered: Vec::new(),
+            sounds: rhythm::Sounds::default(),
+            kit: BrandKit::default(),
+            brand_choice: None,
+            presets: Vec::new(),
+            fence: None,
+            prepared: 0,
+            palette: colors::Palette::default(),
         };
         if brief.is_some() {
             draft.clear()?;
         }
-        draft.prepare_tracks()?;
-        draft.name_captions();
-        let main = draft.timeline.track(draft.main).ok_or("no main track")?;
-        draft.clips = main
-            .clips
-            .iter()
-            .enumerate()
-            .map(|(index, clip)| (format!("c{}", index + 1), clip.id))
-            .collect();
+        draft.enter(scope)?;
+        draft.base = draft.timeline.clone();
         Ok(draft)
+    }
+
+    pub(crate) fn tools(&self) -> Vec<ToolSpec> {
+        tools(&self.kit)
     }
 
     fn clear(&mut self) -> Result<(), String> {
@@ -271,7 +496,7 @@ impl Drafting {
             self.timeline
                 .tracks()
                 .iter()
-                .filter(|track| track.kind == kind)
+                .filter(|track| track.kind == kind && !track.state.locked && !is_logo_track(track))
                 .nth(position)
                 .map(|track| track.id)
         };
@@ -293,6 +518,7 @@ impl Drafting {
             if let Some(id) = found[index] {
                 resolved[index] = id;
             } else {
+                self.offered.push((self.scope, targets[index]));
                 self.edit(vec![EditCommand::AddTrack {
                     id: targets[index],
                     kind,
@@ -305,8 +531,46 @@ impl Drafting {
         Ok(())
     }
 
-    pub(crate) fn into_commands(self) -> Vec<EditCommand> {
-        self.commands
+    pub(crate) const fn scope(&self) -> Option<SequenceId> {
+        self.scope
+    }
+
+    pub(crate) const fn timeline(&self) -> &Timeline {
+        &self.timeline
+    }
+
+    pub(crate) fn into_commands(
+        mut self,
+        more: Vec<EditCommand>,
+        catalog: Arc<AssetCatalog>,
+    ) -> Result<Vec<EditCommand>, String> {
+        let is_untouched = self.commands.len() == self.prepared && more.is_empty();
+        if self.fence.is_some() && is_untouched {
+            return Ok(Vec::new());
+        }
+        self.catalog = catalog;
+        self.edit_project(more)?;
+        if self.limits.is_none() {
+            self.remove_unused_tracks()?;
+            if self.project == self.original {
+                return Ok(Vec::new());
+            }
+        }
+        Ok(self.commands)
+    }
+
+    fn remove_unused_tracks(&mut self) -> Result<(), String> {
+        for (scope, id) in std::mem::take(&mut self.offered) {
+            let seen = self.seen_from(scope);
+            let is_unused = |track: &domain::Track| {
+                track.clips.is_empty() && track.state == domain::TrackState::default()
+            };
+            if seen.track(id).is_some_and(is_unused) {
+                let removed = vec![EditCommand::RemoveTrack { id }];
+                self.edit_project(EditCommand::inside(scope, removed))?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn summary(&self) -> Option<&str> {
@@ -336,6 +600,7 @@ impl Drafting {
                 );
             }
         }
+        text.push_str(&self.describe_sounds());
         text
     }
 
@@ -349,6 +614,9 @@ impl Drafting {
             let (Content::Asset { asset_id, .. }, Some(range)) =
                 (&clip.content, clip.source_range())
             else {
+                text.push_str(&self.describe_nested(clip));
+                text.push_str(&Self::describe_look(clip));
+                text.push_str(&self.describe_sound(clip));
                 continue;
             };
             let asset = self
@@ -358,13 +626,16 @@ impl Drafting {
                 .map_or("?", |(name, _)| name.as_str());
             let _ = writeln!(
                 text,
-                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms, says: {}",
+                "{name}: asset {asset} source {}-{} ms, shown at {}-{} ms{}, says: {}",
                 range.start().as_millis(),
                 range.end().as_millis(),
                 clip.start.as_millis(),
                 clip.end().as_millis(),
+                montage::notes(clip),
                 self.spoken(clip)
             );
+            text.push_str(&Self::describe_look(clip));
+            text.push_str(&self.describe_sound(clip));
             for id in self.titles_over(clip) {
                 if let Some((_, title)) = self.timeline.clip(id)
                     && let Content::Title { title } = &title.content
@@ -373,10 +644,15 @@ impl Drafting {
                 }
             }
         }
+        text.push_str(&self.describe_music());
         let captions = self.describe_captions();
         if !captions.is_empty() {
             let _ = write!(text, "Captions on screen:\n{captions}");
         }
+        if !self.presets.is_empty() {
+            let _ = writeln!(text, "{}", self.describe_presets());
+        }
+        text.push_str(&self.describe_others());
         text
     }
 
@@ -388,6 +664,14 @@ impl Drafting {
     }
 
     pub(crate) fn call(&mut self, name: &str, input: &Value) -> Result<String, String> {
+        if self.fence.is_some() {
+            self.call_within_limits(name, input)
+        } else {
+            self.call_tool(name, input)
+        }
+    }
+
+    fn call_tool(&mut self, name: &str, input: &Value) -> Result<String, String> {
         match name {
             "set_plan" => {
                 let plan: SetPlan = parse(input)?;
@@ -433,21 +717,96 @@ impl Drafting {
                 }])?;
                 Ok("ok".into())
             }
+            "set_text_design" => self.set_text_design(&parse(input)?),
+            "set_transition" => self.set_transition(&parse(input)?),
+            "set_zoom" => self.set_zoom(&parse(input)?),
+            "set_sound" => self.set_sound(&parse(input)?),
             "read_captions" => {
                 let ReadCaptions {} = parse(input)?;
                 Ok(self.describe_captions())
             }
             "set_captions" => self.set_captions(&parse(input)?),
+            "set_music" => self.set_music(&parse(input)?),
+            "cut_on_beat" => self.cut_on_beat(&parse(input)?),
+            "remove_pauses" => self.remove_pauses(&parse(input)?),
+            "nest_clips" => self.nest_clips(parse(input)?),
+            "unnest_clip" => {
+                let request: NestedClip = parse(input)?;
+                self.unnest_clip(&request.r#ref)
+            }
+            "open_nested" => {
+                let request: NestedClip = parse(input)?;
+                self.open_nested(&request.r#ref)
+            }
+            "close_nested" => {
+                let CloseNested {} = parse(input)?;
+                self.close_nested()
+            }
+            "use_brand_template" => self.use_brand_template(input),
+            "set_brand" => self.set_brand(input),
             "finish_draft" => self.finish(parse(input)?),
-            _ => Err(format!("unknown tool {name}")),
+            "set_effect" => self.set_effect(&parse(input)?),
+            _ => self.call_montage(name, input),
         }
     }
 
+    fn set_zoom(&mut self, request: &SetZoom) -> Result<String, String> {
+        let (start, end) = (request.start_percent, request.end_percent);
+        if ![start, end].iter().all(|zoom| (100..=300).contains(zoom)) {
+            return Err("a zoom goes from 100 to 300".into());
+        }
+        let clip = self.target(&request.r#ref)?;
+        let keyframe = |at, zoom| Keyframe {
+            at,
+            value: f32::from(zoom) / 100.0,
+            easing: Easing::Linear,
+        };
+        let scale = if start == end {
+            Animated::Fixed(f32::from(start) / 100.0)
+        } else {
+            Animated::Keyframes(vec![
+                keyframe(TimeCode::ZERO, start),
+                keyframe(clip.duration, end),
+            ])
+        };
+        self.edit(vec![EditCommand::SetTransform {
+            clip: clip.id,
+            transform: Transform {
+                scale,
+                ..clip.transform.clone()
+            },
+        }])?;
+        Ok("ok".into())
+    }
+
+    fn set_sound(&mut self, request: &SetSound) -> Result<String, String> {
+        let audio = self.sounding(&self.target(&request.r#ref)?)?;
+        let mut sound = audio.sound.clone();
+        if let Some(volume) = request.volume_db {
+            if !(-40..=12).contains(&volume) {
+                return Err("the volume goes from -40 to 12".into());
+            }
+            sound.gain_db = Animated::Fixed(f32::from(volume));
+        }
+        if let Some(clean) = request.clean_voice {
+            sound.clean_voice = clean;
+        }
+        let clip = audio.id;
+        self.edit(vec![EditCommand::SetSound { clip, sound }])?;
+        Ok("ok".into())
+    }
+
     fn edit(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {
-        self.timeline =
-            apply(&self.timeline, &commands, &self.catalog).map_err(|error| error.to_string())?;
+        self.edit_project(EditCommand::inside(self.scope, commands))
+    }
+
+    fn edit_project(&mut self, commands: Vec<EditCommand>) -> Result<(), String> {
+        self.project =
+            apply(&self.project, &commands, &self.catalog).map_err(|error| error.to_string())?;
+        self.look();
         self.commands.extend(commands);
         self.name_captions();
+        self.name_others();
         Ok(())
     }
 
@@ -578,6 +937,9 @@ impl Drafting {
             at,
         )?;
         self.clips.insert(request.r#ref, id);
+        if let Some(next) = self.first_protected_after() {
+            self.reorder(id, Some(next))?;
+        }
         Ok(self.status())
     }
 
@@ -719,7 +1081,10 @@ impl Drafting {
         at: TimeCode,
     ) -> Vec<(TrackId, Clip)> {
         source.analysis.as_ref().map_or_else(Vec::new, |analysis| {
-            captions::for_segment(&analysis.transcript, range, at, &self.style)
+            let longest = captions::longest(self.timeline.text_style());
+            let design = (&self.style, longest);
+            let clips = captions::for_segment(&analysis.transcript, range, at, design);
+            captions::moving_like(self.timeline.track(self.captions), clips)
                 .into_iter()
                 .map(|clip| (self.captions, clip))
                 .collect()
@@ -760,11 +1125,12 @@ impl Drafting {
         &mut self,
         change: impl FnOnce(&mut Self) -> Result<(), String>,
     ) -> Result<String, String> {
-        let (timeline, commands) = (self.timeline.clone(), self.commands.len());
+        let (project, commands) = (self.project.clone(), self.commands.len());
         match change(self) {
             Ok(()) => Ok(self.status()),
             Err(error) => {
-                self.timeline = timeline;
+                self.project = project;
+                self.look();
                 self.commands.truncate(commands);
                 Err(error)
             }
@@ -786,6 +1152,9 @@ impl Drafting {
         else {
             return Err("only media clips can change".into());
         };
+        if !clip.pace.is_steady() {
+            return Err("this clip has its own speed ramp, still or backwards playback; put its speed back to normal with copy_settings first".into());
+        }
         let speed = *speed;
         let asset_ref = self
             .sources
@@ -979,6 +1348,11 @@ impl Drafting {
     }
 
     fn finish(&mut self, request: FinishDraft) -> Result<String, String> {
+        if let Some(first) = self.outer.first().copied() {
+            self.outer.clear();
+            self.enter(first)?;
+        }
+        self.fit_music()?;
         let duration = self.main_end();
         if duration == TimeCode::ZERO {
             return Err("the timeline is empty".into());
@@ -1020,7 +1394,7 @@ impl Drafting {
     fn spoken(&self, clip: &Clip) -> String {
         let (Content::Asset { asset_id, .. }, Some(range)) = (&clip.content, clip.source_range())
         else {
-            return String::new();
+            return self.spoken_inside(clip);
         };
         let words = self
             .sources

@@ -1,3 +1,6 @@
+mod options;
+mod rhythm;
+
 use super::*;
 use domain::{AssetFacts, Canvas, SequenceId, Transcript, TranscriptSegment, TranscriptWord};
 use serde_json::json;
@@ -43,7 +46,7 @@ fn drafting_on(timeline: &Timeline, asset: AssetId, brief: Option<&Brief>) -> Dr
         analysis: Some(analysis()),
     };
     let catalog = Arc::new(AssetCatalog::from([(asset, facts)]));
-    Drafting::new(timeline, catalog, vec![(asset, source)], brief).unwrap()
+    Drafting::new(timeline, None, catalog, vec![(asset, source)], brief).unwrap()
 }
 
 fn brief() -> Brief {
@@ -205,15 +208,58 @@ fn replaying_the_commands_gives_the_same_timeline() {
     draft.call("remove_clip", &json!({"ref": "c1"})).unwrap();
     let catalog = Arc::clone(&draft.catalog);
     let expected = draft.timeline.clone();
+    let commands = draft.into_commands(Vec::new(), Arc::clone(&catalog));
     assert_eq!(
-        apply(&start, &draft.into_commands(), &catalog).unwrap(),
+        apply(&start, &commands.unwrap(), &catalog).unwrap(),
         expected
     );
 }
 
 #[test]
+fn the_brand_is_used_by_name() {
+    let draft = drafting_on(&base(), AssetId::generate(), None);
+    let mut draft = draft.with_brand(kit()).unwrap();
+    draft
+        .call("set_text_design", &json!({"text_color": "ROJO vivo"}))
+        .unwrap();
+    assert_eq!(draft.timeline.text_style().fill, [200, 10, 10]);
+    let wrong = draft.call("use_brand_template", &json!({"name": "Otra"}));
+    assert!(wrong.unwrap_err().contains("\"Titular\""));
+    draft
+        .call("use_brand_template", &json!({"name": "titular"}))
+        .unwrap();
+    assert_eq!(draft.timeline.text_style().fill, [255; 3]);
+    draft.call("set_brand", &json!({"shown": false})).unwrap();
+    assert_eq!(draft.brand_choice(), Some(false));
+    let plain = drafting_on(&base(), AssetId::generate(), None);
+    assert_eq!(plain.describe_brand(), "");
+    assert_eq!(plain.tools().len() + 2, draft.tools().len());
+}
+
+fn kit() -> BrandKit {
+    BrandKit {
+        colors: vec![domain::BrandColor {
+            name: "Rojo vivo".into(),
+            value: [200, 10, 10],
+        }],
+        logos: vec![domain::BrandFile {
+            name: "Logo".into(),
+            file: "logo.png".into(),
+        }],
+        templates: vec![domain::BrandTemplate {
+            name: "Titular".into(),
+            style: domain::TextStyle::default(),
+            captions: StyleId::new("word"),
+        }],
+        ..BrandKit::default()
+    }
+}
+
+#[test]
 fn tool_schemas_are_closed_objects() {
-    for tool in tools() {
+    let complete = drafting_on(&base(), AssetId::generate(), None);
+    let complete = complete.with_brand(kit()).unwrap();
+    for tool in complete.tools() {
         assert_eq!(tool.input_schema["additionalProperties"], json!(false));
         assert_eq!(tool.input_schema["type"], json!("object"));
     }
@@ -374,4 +420,216 @@ fn captions_can_be_translated_and_hidden_without_losing_their_time() {
     assert_eq!(times(&draft), before[1..]);
     assert!(draft.describe_timeline().contains("s2: w"));
     assert!(draft.call("set_captions", &hide).is_err());
+}
+
+#[test]
+fn texts_transitions_zoom_and_sound_follow_the_request() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 4000, 6000);
+    draft
+        .call(
+            "set_text_design",
+            &json!({"text_color": "#102030", "size_percent": 130}),
+        )
+        .unwrap();
+    draft
+        .call("set_transition", &json!({"ref": "c2", "style": "dissolve"}))
+        .unwrap();
+    draft
+        .call(
+            "set_zoom",
+            &json!({"ref": "c1", "start_percent": 100, "end_percent": 120}),
+        )
+        .unwrap();
+    draft
+        .call(
+            "set_sound",
+            &json!({"ref": "c1", "volume_db": -6, "clean_voice": true}),
+        )
+        .unwrap();
+    let timeline = draft.timeline();
+    assert_eq!(timeline.text_style().fill, [16, 32, 48]);
+    let main: Vec<_> = timeline
+        .tracks()
+        .iter()
+        .find(|track| track.kind == TrackKind::Video)
+        .unwrap()
+        .clips
+        .iter()
+        .collect();
+    assert!(main[1].transition_in.is_some());
+    let middle = main[0].transform.scale.sample(ms(1500));
+    assert!((middle - 1.1).abs() < 1e-3);
+    let sound = timeline
+        .clips()
+        .find(|(track, _)| track.kind == TrackKind::Audio)
+        .unwrap()
+        .1;
+    assert!(
+        sound.sound.clean_voice && (sound.sound.gain_db.sample(TimeCode::ZERO) + 6.0).abs() < 1e-3
+    );
+    for (name, input) in [
+        ("set_text_design", json!({"text_color": "red"})),
+        ("set_text_design", json!({"size_percent": 900})),
+        (
+            "set_zoom",
+            json!({"ref": "c1", "start_percent": 20, "end_percent": 120}),
+        ),
+        ("set_sound", json!({"ref": "c9", "volume_db": 1})),
+    ] {
+        assert!(draft.call(name, &input).is_err(), "{name} {input}");
+    }
+}
+
+#[test]
+fn clips_are_nested_opened_and_put_back_by_the_assistant() {
+    let asset = AssetId::generate();
+    let mut draft = drafting_on(&base(), asset, Some(&brief()));
+    add(&mut draft, "c1", 0, 2000);
+    add(&mut draft, "c2", 10_000, 12_000);
+    add(&mut draft, "c3", 20_000, 22_000);
+    let before = draft.timeline.clone();
+    let apart = json!({"refs": ["c1", "c3"], "ref": "n1"});
+    assert!(draft.call("nest_clips", &apart).is_err());
+    assert_eq!(draft.timeline, before);
+    let together = json!({"refs": ["c2", "c3"], "ref": "n1"});
+    let status = draft.call("nest_clips", &together).unwrap();
+    assert_eq!(status, "ok, order: c1 n1, total duration 6.0s");
+    let shown = draft.describe_timeline();
+    assert!(shown.contains("n1: nested clip with 2 clips"), "{shown}");
+    assert!(shown.contains("says: w10 w11 w20 w21"), "{shown}");
+
+    let inside = draft.call("open_nested", &json!({"ref": "n1"})).unwrap();
+    assert!(
+        inside.contains("c1: asset a1 source 10000-12000"),
+        "{inside}"
+    );
+    draft.call("remove_clip", &json!({"ref": "c2"})).unwrap();
+    let outside = draft.call("close_nested", &json!({})).unwrap();
+    assert!(
+        outside.contains("c2: nested clip with 1 clips"),
+        "{outside}"
+    );
+    assert!(draft.call("close_nested", &json!({})).is_err());
+
+    draft.call("unnest_clip", &json!({"ref": "c2"})).unwrap();
+    assert_eq!(order(&draft), [(0, 0), (2000, 10_000)]);
+    let replayed = apply(&base(), &draft.commands, &draft.catalog).unwrap();
+    assert_eq!(replayed.tracks(), draft.timeline.tracks());
+}
+
+#[test]
+fn the_assistant_is_told_what_unnesting_drops() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000);
+    let nest = json!({"refs": ["c1"], "ref": "n1"});
+    draft.call("nest_clips", &nest).unwrap();
+    let faster = json!({"refs": ["n1"], "changes": [{"property": "speed", "value": [200]}]});
+    draft.call("adjust_clips", &faster).unwrap();
+    let told = draft.call("unnest_clip", &json!({"ref": "n1"})).unwrap();
+    assert!(told.contains("n1 had its own speed, now lost"), "{told}");
+    let nest = json!({"refs": ["c1"], "ref": "n2"});
+    draft.call("nest_clips", &nest).unwrap();
+    let told = draft.call("unnest_clip", &json!({"ref": "n2"})).unwrap();
+    assert!(!told.contains("lost"), "{told}");
+}
+
+#[test]
+fn finishing_inside_a_nested_clip_checks_the_whole_edit() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), Some(&brief()));
+    add(&mut draft, "c1", 0, 3000);
+    add(&mut draft, "c2", 10_000, 13_000);
+    draft
+        .call("nest_clips", &json!({"refs": ["c2"], "ref": "n1"}))
+        .unwrap();
+    draft.call("open_nested", &json!({"ref": "n1"})).unwrap();
+    let done = json!({"summary": "Listo"});
+    let read = draft.call("finish_draft", &done).unwrap();
+    assert!(
+        read.contains("c1: w0 w1 w2") && read.contains("c2: w10"),
+        "{read}"
+    );
+    assert_eq!(draft.scope(), None);
+}
+
+#[test]
+fn every_tool_says_its_properties_even_without_any() {
+    for tool in tools(&kit()) {
+        assert!(tool.input_schema["properties"].is_object(), "{}", tool.name);
+    }
+}
+
+#[test]
+fn the_assistant_uses_every_effect_and_can_change_animate_and_remove_it() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 4000);
+    let kinds = serde_json::to_value(schema_for!(domain::EffectKind)).unwrap();
+    let guide = super::effects::tool().description;
+    for kind in kinds["enum"].as_array().unwrap() {
+        let name = kind.as_str().unwrap();
+        assert!(
+            guide.contains(&format!(" {name}:")),
+            "{name} is not explained"
+        );
+        for remove in [false, true] {
+            let input = json!({"ref": "c1", "effect": name, "remove": remove});
+            draft.call("set_effect", &input).unwrap();
+        }
+    }
+    let glow = |values| json!({"ref": "c1", "effect": "glow", "values": values});
+    let border = json!({"ref": "c1", "effect": "border", "colors": ["#FF0000"], "position": 0});
+    draft.call("set_effect", &glow(json!([]))).unwrap();
+    draft.call("set_effect", &border).unwrap();
+    let size = json!([{"name": "size", "value": 90}]);
+    draft.call("set_effect", &glow(size)).unwrap();
+    let points = json!({"ref": "c1", "effect": "glow", "curve": "ease_in", "values": [
+        {"name": "amount", "at_ms": 0, "value": 0},
+        {"name": "amount", "at_ms": 1000, "value": 100}]});
+    draft.call("set_effect", &points).unwrap();
+    let clip = draft.find("c1").unwrap();
+    assert_eq!(clip.effects.len(), 2);
+    assert_eq!(clip.effects[0].colors, [[255, 0, 0]]);
+    let shown = |parameter, at| clip.effects[1].sample(parameter, ms(at));
+    assert!((shown(domain::EffectParameter::Size, 0) - 90.0).abs() < 1e-4);
+    assert!(shown(domain::EffectParameter::Amount, 500) < 40.0);
+    assert!(draft.describe_timeline().contains("effect: glow"));
+    let wrong = glow(json!([{"name": "size", "value": 500}]));
+    assert!(draft.call("set_effect", &wrong).is_err());
+}
+
+#[test]
+fn the_assistant_reaches_every_transition_blend_mode_and_movement() {
+    let mut draft = drafting_on(&base(), AssetId::generate(), None);
+    add(&mut draft, "c1", 0, 4000);
+    let schemas = [
+        ("set_transition", "style"),
+        ("adjust_clips", "blend"),
+        ("adjust_clips", "movement"),
+    ];
+    for (tool, field) in schemas {
+        let spec = tools(&kit())
+            .into_iter()
+            .find(|spec| spec.name == tool)
+            .unwrap();
+        let written = spec.input_schema["properties"][field].clone();
+        let names = written["enum"].as_array().unwrap_or_else(|| {
+            panic!("{tool} has no plain list of names: {written}");
+        });
+        assert!(names.len() >= 9);
+        for name in names {
+            let mut input = if tool == "adjust_clips" {
+                json!({"refs": ["c1"]})
+            } else {
+                json!({"ref": "c1"})
+            };
+            input[field] = name.clone();
+            draft.call(tool, &input).unwrap();
+        }
+    }
+    let slow = json!({"ref": "c1", "style": "iris", "duration_ms": 1500, "curve": "smooth"});
+    draft.call("set_transition", &slow).unwrap();
+    let transition = draft.find("c1").unwrap().transition_in.unwrap();
+    assert_eq!(transition.duration, ms(1500));
+    assert_eq!(transition.easing, Easing::Smooth);
 }

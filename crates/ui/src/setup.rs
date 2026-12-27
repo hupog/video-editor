@@ -1,9 +1,10 @@
+use crate::focus::{self, button, control};
 use crate::style;
 use crate::texts::Language;
 use contracts::{DownloadDto, SetupDto, SetupError, SetupService};
 use iced::task::Handle;
 use iced::widget::{
-    Column, button, column, container, progress_bar, row, scrollable, text, text_input,
+    Column, checkbox, column, container, progress_bar, row, scrollable, text, text_input,
 };
 use iced::{Center, Element, Fill, Size, Task};
 use std::path::PathBuf;
@@ -18,6 +19,7 @@ pub(crate) enum Field {
     DataFolder,
     SpeechModel,
     OllamaUrl,
+    LightCopies,
 }
 
 #[derive(Clone, Debug)]
@@ -26,6 +28,7 @@ pub(crate) enum Message {
     Browse(Field),
     Browsed(Field, Option<PathBuf>),
     LanguageChanged,
+    AnnounceChosen(bool),
     Download,
     Downloading(DownloadDto),
     StopDownload,
@@ -68,6 +71,10 @@ const fn explain(error: SetupError, language: Language) -> &'static str {
         SetupError::OllamaUrl => language.pick(
             "La dirección de Ollama no es válida. Debe empezar por http.",
             "The Ollama address is not valid. It must start with http.",
+        ),
+        SetupError::LightCopies => language.pick(
+            "El espacio para copias ligeras tiene que ser de 1 GB como mínimo.",
+            "The space for light copies must be at least 1 GB.",
         ),
         SetupError::NotSaved => language.pick(
             "No se han podido guardar los ajustes.",
@@ -114,6 +121,9 @@ impl Form {
                         self.values.speech_model = Some(value).filter(|value| !value.is_empty());
                     }
                     Field::OllamaUrl => self.values.ollama_url = value,
+                    Field::LightCopies => {
+                        self.values.light_copies_gb = value.parse().unwrap_or_default();
+                    }
                 }
             }
             Message::Browsed(field, Some(path)) => {
@@ -127,6 +137,7 @@ impl Form {
             Message::LanguageChanged => {
                 self.values.language = self.language().other().into();
             }
+            Message::AnnounceChosen(announce) => self.values.announce_versions = announce,
             Message::Download => {
                 self.failure = None;
                 let steps = self
@@ -188,7 +199,7 @@ impl Form {
                     "Check these values. You can change them at any time in Settings.",
                 ))
                 .size(13)
-                .color(style::MUTED),
+                .style(style::muted),
             );
         }
         content = content
@@ -222,13 +233,22 @@ impl Form {
                 &self.values.ollama_url,
                 Field::OllamaUrl,
                 language,
-            ));
-        if let Some(error) = self.failure {
-            content = content.push(
-                text(explain(error, language))
-                    .size(13)
-                    .color(style::PLAYHEAD),
+            ))
+            .push(self.light_copies_field())
+            .push(
+                control(
+                    checkbox(self.values.announce_versions)
+                        .label(pick(
+                            "Avisar cuando haya una versión nueva (consulta GitHub al abrir)",
+                            "Tell me about new versions (asks GitHub when opening)",
+                        ))
+                        .text_size(13)
+                        .on_toggle(Message::AnnounceChosen),
+                )
+                .press(Some(Message::AnnounceChosen(!self.values.announce_versions))),
             );
+        if let Some(error) = self.failure {
+            content = content.push(text(explain(error, language)).size(13).style(text::danger));
         }
         let save = if self.first_run {
             pick("Empezar", "Start")
@@ -245,6 +265,24 @@ impl Form {
         ]
         .spacing(12)
         .into()
+    }
+
+    fn light_copies_field(&self) -> Element<'_, Message> {
+        let pick = |spanish, english| self.language().pick(spanish, english);
+        let limit = Some(self.values.light_copies_gb).filter(|limit| *limit > 0);
+        field(
+            pick(
+                "Espacio máximo para copias ligeras (GB)",
+                "Most space for light copies (GB)",
+            ),
+            pick(
+                "Son copias pequeñas de los vídeos grandes. Al pasar de aquí se borran las menos usadas y se rehacen cuando hacen falta.",
+                "They are small copies of large videos. Above this, the least used ones are deleted and made again when needed.",
+            ),
+            &limit.map_or_default(|limit| limit.to_string()),
+            Field::LightCopies,
+            self.language(),
+        )
     }
 
     fn download_view(&self) -> Element<'_, Message> {
@@ -276,7 +314,7 @@ impl Form {
                     "The download failed. Check your connection and the free space.",
                 ))
                 .size(12)
-                .color(style::PLAYHEAD)
+                .style(text::danger)
                 .width(Fill),
                 start(pick("Reintentar", "Try again")),
             ]
@@ -307,7 +345,7 @@ fn field<'a>(
     ]
     .spacing(8)
     .align_y(Center);
-    if field != Field::OllamaUrl {
+    if matches!(field, Field::DataFolder | Field::SpeechModel) {
         entry = entry.push(
             button(text(language.pick("Elegir…", "Browse…")).size(12))
                 .style(style::quiet)
@@ -316,7 +354,7 @@ fn field<'a>(
     }
     column![
         text(title).size(14),
-        text(detail).size(12).color(style::MUTED),
+        text(detail).size(12).style(style::muted),
         entry,
     ]
     .spacing(6)
@@ -324,11 +362,8 @@ fn field<'a>(
 }
 
 fn page(form: &Form) -> Element<'_, Message> {
-    container(form.view())
-        .padding(24)
-        .width(Fill)
-        .height(Fill)
-        .into()
+    let page = container(form.view()).padding(24).width(Fill).height(Fill);
+    focus::scope("setup", page)
 }
 
 pub(crate) fn run(services: SharedSetup) -> iced::Result {
@@ -342,7 +377,7 @@ pub(crate) fn run(services: SharedSetup) -> iced::Result {
             .pick("Editor de vídeo", "Video editor")
             .to_owned()
     })
-    .theme(|_: &Form| style::theme())
+    .theme(|form: &Form| style::theme(form.values.theme))
     .window_size(WINDOW)
     .run()
 }
@@ -350,12 +385,14 @@ pub(crate) fn run(services: SharedSetup) -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts::{BoxStream, LanguageDto};
+    use contracts::{BoxStream, LanguageDto, ThemeDto};
     use iced_test::simulator;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     struct Fake(Mutex<Option<SetupDto>>);
 
+    #[async_trait::async_trait]
     impl SetupService for Fake {
         fn current(&self) -> SetupDto {
             SetupDto {
@@ -364,6 +401,10 @@ mod tests {
                 speech_model: None,
                 ollama_url: "http://localhost".into(),
                 panels: Vec::new(),
+                theme: ThemeDto::Dark,
+                shortcuts: BTreeMap::new(),
+                announce_versions: true,
+                light_copies_gb: 20,
             }
         }
 
@@ -386,6 +427,12 @@ mod tests {
         fn download_speech_model(&self, _: String) -> BoxStream<DownloadDto> {
             Box::pin(futures_util::stream::pending())
         }
+
+        async fn newer_version(&self) -> Option<String> {
+            None
+        }
+
+        fn show_newer_version(&self) {}
     }
 
     fn press(form: &mut Form, label: &str) {
@@ -412,6 +459,16 @@ mod tests {
         let saved = fake.0.lock().unwrap().clone().unwrap();
         assert_eq!(saved.data_folder, "mine");
         assert_eq!(saved.speech_model, None);
+    }
+
+    #[test]
+    fn the_space_for_light_copies_is_a_number_of_gigabytes() {
+        let mut form = Form::new(Arc::new(Fake(Mutex::default())), false);
+        drop(form.update(Message::Typed(Field::LightCopies, "50".into())));
+        assert_eq!(form.values.light_copies_gb, 50);
+        assert!(simulator(form.view()).find("50").is_ok());
+        drop(form.update(Message::Typed(Field::LightCopies, "many".into())));
+        assert_eq!(form.values.light_copies_gb, 0);
     }
 
     #[test]

@@ -13,6 +13,7 @@ futures-util.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+roxmltree = "0.21"
 sha2 = "0.10"
 tokio.workspace = true
 tokio-stream.workspace = true
@@ -20,6 +21,7 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+ai-providers.workspace = true
 contract-tests.workspace = true
 storage.workspace = true
 tempfile.workspace = true

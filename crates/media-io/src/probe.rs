@@ -1,3 +1,4 @@
+use crate::measure::check_size;
 use crate::video::is_hdr;
 use crate::{failed, is_cover_art, open, to_time};
 use domain::{FrameRate, MediaError, MediaInfo, MediaKind, MediaProbe, TimeCode};
@@ -39,6 +40,7 @@ impl MediaProbe for Probe {
         let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
             .and_then(|context| context.decoder().video())
             .map_err(failed("read the video format"))?;
+        check_size((decoder.width(), decoder.height()))?;
         let still = is_still(&stream, has_audio);
         Ok(MediaInfo {
             kind: if still {

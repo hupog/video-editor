@@ -3,7 +3,7 @@ set -euo pipefail
 [[ $# -ge 1 ]] || { printf 'usage: %s <powershell command>\n' "$(basename "$0")" >&2; exit 2; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/tools/environment.sh"
-mirror="$VE_WINDOWS_DIR/video-editor-source"
+mirror="$VE_WINDOWS_DIR/${VE_SOURCE:-video-editor-source}"
 mkdir -p "$mirror"
 [[ -n "${SKIP_SYNC:-}" ]] || rsync -a --delete --exclude target --exclude .git --exclude spikes --exclude graphify-out --exclude local.env "$root/" "$mirror/"
 cd "$mirror"

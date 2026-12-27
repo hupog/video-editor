@@ -1,13 +1,18 @@
+use crate::machine::is_this_computer;
 use ai_providers::Ollama;
-use contracts::{BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService};
+use contracts::{
+    BoxStream, DownloadDto, LanguageDto, SetupDto, SetupError, SetupService, ThemeDto,
+};
+use domain::SettingsFacts;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, PoisonError};
 use thiserror::Error;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio_stream::wrappers::UnboundedReceiverStream;
-use web_media::{RemoteFile, download};
+use web_media::{RemoteFile, download, latest_version};
 
 const FOLDER: &str = "video-editor";
 const SETTINGS_FILE: &str = "settings.json";
@@ -18,6 +23,16 @@ const SPEECH_MODEL: RemoteFile<'static> = RemoteFile {
     bytes: 574_041_195,
     sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
 };
+const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BROWSER: &str = if cfg!(windows) {
+    "explorer"
+} else if cfg!(target_os = "macos") {
+    "open"
+} else {
+    "xdg-open"
+};
+const GIGABYTE: u64 = 1_000_000_000;
 const OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -29,6 +44,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     pub speech_model: Option<PathBuf>,
     pub ollama_url: String,
+    pub light_copies_limit: u64,
+    pub facts: SettingsFacts,
 }
 
 impl Config {
@@ -67,7 +84,18 @@ fn suggested(variable: impl Fn(&str) -> Option<String>) -> SetupDto {
         speech_model: variable("VIDEO_EDITOR_SPEECH_MODEL"),
         ollama_url: variable("VIDEO_EDITOR_OLLAMA_URL").unwrap_or_else(|| OLLAMA_URL.into()),
         panels: Vec::new(),
+        theme: ThemeDto::Dark,
+        shortcuts: BTreeMap::new(),
+        announce_versions: true,
+        light_copies_gb: SetupDto::USUAL_LIGHT_COPIES_GB,
     }
+}
+
+fn is_newer(found: &str, current: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u32>> {
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    numbers(found).is_some_and(|found| Some(found) > numbers(current))
 }
 
 fn is_writable(folder: &Path) -> bool {
@@ -97,13 +125,34 @@ impl Setup {
         }
     }
 
+    pub fn start_again(&self, arguments: &[&str]) -> Result<(), SetupError> {
+        std::env::current_exe()
+            .and_then(|program| Command::new(program).args(arguments).spawn())
+            .map(drop)
+            .map_err(|error| {
+                tracing::error!(%error, "the application could not restart");
+                SetupError::NotRestarted
+            })
+    }
+
     pub fn is_ready(&self) -> bool {
         self.saved && is_writable(Path::new(&self.current().data_folder))
     }
 
     pub fn config(&self) -> Config {
         let current = self.current();
+        let facts = SettingsFacts {
+            has_speech_model: current
+                .speech_model
+                .as_ref()
+                .is_some_and(|model| Path::new(model).is_file()),
+            is_ollama_local: is_this_computer(&current.ollama_url),
+            announces_versions: current.announce_versions,
+            custom_shortcuts: current.shortcuts.len(),
+        };
         Config {
+            facts,
+            light_copies_limit: u64::from(current.light_copies_gb) * GIGABYTE,
             data_dir: current.data_folder.into(),
             speech_model: current.speech_model.map(PathBuf::from),
             ollama_url: current.ollama_url,
@@ -111,6 +160,7 @@ impl Setup {
     }
 }
 
+#[async_trait::async_trait]
 impl SetupService for Setup {
     fn current(&self) -> SetupDto {
         self.current
@@ -133,6 +183,9 @@ impl SetupService for Setup {
         {
             return Err(SetupError::OllamaUrl);
         }
+        if !(1..=SetupDto::MOST_LIGHT_COPIES_GB).contains(&setup.light_copies_gb) {
+            return Err(SetupError::LightCopies);
+        }
         let folder = self.file.parent().ok_or(SetupError::NotSaved)?;
         let written = std::fs::create_dir_all(folder).and_then(|()| {
             let mut file = tempfile::NamedTempFile::new_in(folder)?;
@@ -149,13 +202,7 @@ impl SetupService for Setup {
     }
 
     fn restart(&self) -> Result<(), SetupError> {
-        std::env::current_exe()
-            .and_then(|program| Command::new(program).spawn())
-            .map(drop)
-            .map_err(|error| {
-                tracing::error!(%error, "the application could not restart");
-                SetupError::NotRestarted
-            })
+        self.start_again(&[])
     }
 
     fn speech_model_bytes(&self) -> u64 {
@@ -190,6 +237,22 @@ impl SetupService for Setup {
         });
         Box::pin(UnboundedReceiverStream::new(receiver))
     }
+
+    async fn newer_version(&self) -> Option<String> {
+        latest_version(REPOSITORY)
+            .await
+            .inspect_err(|error| tracing::warn!(%error, "new versions could not be checked"))
+            .ok()
+            .flatten()
+            .filter(|found| is_newer(found, VERSION))
+    }
+
+    fn show_newer_version(&self) {
+        let page = format!("{REPOSITORY}/releases/latest");
+        if let Err(error) = Command::new(BROWSER).arg(page).spawn() {
+            tracing::error!(%error, "the download page could not be opened");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,6 +281,27 @@ mod tests {
     }
 
     #[test]
+    fn only_later_versions_are_announced() {
+        assert!(is_newer("0.10.0", "0.9.3"));
+        assert!(is_newer("1.0.0", "0.9.3"));
+        assert!(!is_newer("0.9.3", "0.9.3"));
+        assert!(!is_newer("0.9.2", "0.9.3"));
+        assert!(!is_newer("next", "0.9.3"));
+    }
+
+    #[test]
+    fn settings_of_an_earlier_version_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let content = r#"{"language":"spanish","data_folder":"/mine","speech_model":null,"ollama_url":"http://x"}"#;
+        std::fs::write(folder.path().join(SETTINGS_FILE), content).unwrap();
+        let current = Setup::at(folder.path(), |_| None).current();
+        assert_eq!(current.data_folder, "/mine");
+        assert_eq!(current.theme, ThemeDto::Dark);
+        assert!(current.announce_versions);
+        assert_eq!(current.light_copies_gb, 20);
+    }
+
+    #[test]
     fn unusable_values_are_refused_and_nothing_is_saved() {
         let folder = TempDir::new().unwrap();
         let setup = Setup::at(folder.path(), |_| None);
@@ -235,8 +319,13 @@ mod tests {
         };
         let no_address = SetupDto {
             ollama_url: "nothing".into(),
+            ..valid.clone()
+        };
+        let no_space = SetupDto {
+            light_copies_gb: 0,
             ..valid
         };
+        assert_eq!(setup.save(no_space), Err(SetupError::LightCopies));
         assert_eq!(setup.save(relative), Err(SetupError::DataFolder));
         assert_eq!(setup.save(no_model), Err(SetupError::SpeechModel));
         assert_eq!(setup.save(no_address), Err(SetupError::OllamaUrl));

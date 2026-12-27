@@ -1,9 +1,9 @@
 #![expect(clippy::unwrap_used, reason = "a failed setup must stop the test")]
 
 use domain::{
-    Analysis, Asset, AssetCatalog, AssetId, Canvas, EditCommand, History, HistoryChange, MediaInfo,
-    MediaKind, Origin, Project, ProjectId, ProjectRepository, Revision, SequenceId, StorageError,
-    TimeCode, Timeline, TrackId, TrackKind,
+    Analysis, Asset, AssetCatalog, AssetId, Canvas, Credit, EditCommand, History, HistoryChange,
+    LicenseTerms, MediaInfo, MediaKind, Origin, Project, ProjectId, ProjectRepository, Revision,
+    SequenceId, SettingsRepository, StorageError, TimeCode, Timeline, TrackId, TrackKind,
 };
 use storage::SqliteRepository;
 
@@ -50,6 +50,29 @@ fn reload(repository: &SqliteRepository, id: ProjectId) -> History {
         stored.steps,
         stored.cursor,
     )
+}
+
+#[test]
+fn a_long_history_keeps_its_order() {
+    const EDITS: usize = 300;
+    let repository = SqliteRepository::in_memory().unwrap();
+    let (project, _) = new_project(&repository);
+    let mut history = reload(&repository, project.id);
+    let mut seen = vec![history.timeline().clone()];
+    for number in 0..EDITS {
+        edit(&repository, project.id, &mut history, &number.to_string());
+        seen.push(history.timeline().clone());
+    }
+    let mut restored = reload(&repository, project.id);
+    for before in seen.iter().rev() {
+        assert_eq!(restored.timeline(), before);
+        restored.undo();
+    }
+    for after in &seen[1..] {
+        assert!(restored.redo());
+        assert_eq!(restored.timeline(), after);
+    }
+    assert!(!restored.redo());
 }
 
 #[test]
@@ -169,4 +192,24 @@ fn several_programs_can_open_a_new_database_at_once() {
             assert!(opening.join().unwrap());
         }
     });
+}
+
+#[test]
+fn the_credit_of_a_file_survives_and_files_without_one_have_none() {
+    let folder = tempfile::TempDir::new().unwrap();
+    let path = folder.path().join("projects.sqlite");
+    let credit = Credit {
+        title: "Olas".into(),
+        author: "Ana".into(),
+        license: "CC BY 4.0".into(),
+        license_url: "https://creativecommons.org/licenses/by/4.0".into(),
+        origin_url: "https://example.org/olas".into(),
+        terms: LicenseTerms::Attribution,
+    };
+    let first = SqliteRepository::open(&path).unwrap();
+    first.save_credit("abc", &credit).unwrap();
+    drop(first);
+    let second = SqliteRepository::open(&path).unwrap();
+    assert_eq!(second.credit("abc").unwrap(), Some(credit));
+    assert_eq!(second.credit("other").unwrap(), None);
 }

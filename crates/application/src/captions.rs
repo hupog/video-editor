@@ -1,14 +1,33 @@
-use domain::{Clip, ClipId, Content, StyleId, TimeCode, TimeRange, Transcript, Word};
+use domain::{
+    Clip, ClipId, Content, Direction, StyleId, TextStyle, TimeCode, TimeRange, Track, Transcript,
+    Word,
+};
 
-const MAX_CHARACTERS: usize = 24;
+const USUAL_LETTERS: usize = 24;
 const MAX_GAP: TimeCode = TimeCode::from_millis(600);
 const HOLD: TimeCode = TimeCode::from_millis(400);
+
+pub(crate) fn longest(style: &TextStyle) -> usize {
+    style.line_letters.map_or(USUAL_LETTERS, |letters| {
+        usize::from(letters) * usize::from(style.caption_lines)
+    })
+}
+
+pub(crate) fn moving_like(track: Option<&Track>, mut clips: Vec<Clip>) -> Vec<Clip> {
+    if let Some(first) = track.and_then(|track| track.clips.first()) {
+        for clip in &mut clips {
+            clip.graphic.entrance = first.graphic.entrance;
+            clip.graphic.exit = first.graphic.exit;
+        }
+    }
+    clips
+}
 
 pub(crate) fn for_segment(
     transcript: &Transcript,
     source: TimeRange,
     at: TimeCode,
-    style: &StyleId,
+    (style, longest): (&StyleId, usize),
 ) -> Vec<Clip> {
     let mut groups: Vec<Vec<(String, TimeRange)>> = Vec::new();
     for word in transcript.words_within(source) {
@@ -29,7 +48,7 @@ pub(crate) fn for_segment(
                 .sum::<usize>()
                 + text.chars().count();
             group.last().is_some_and(|(previous, last)| {
-                length <= MAX_CHARACTERS
+                length <= longest
                     && range.start() - last.end() <= MAX_GAP
                     && !previous.ends_with(['.', '?', '!', '…'])
             })
@@ -40,6 +59,10 @@ pub(crate) fn for_segment(
             _ => groups.push(vec![entry]),
         }
     }
+    groups.retain(|group| {
+        let mut words = group.iter();
+        words.any(|(word, _)| word.contains(char::is_alphanumeric))
+    });
     let mut result: Vec<Clip> = Vec::new();
     let mut previous_end = TimeCode::ZERO;
     for group in groups {
@@ -74,26 +97,45 @@ pub(crate) fn for_segment(
     result
 }
 
-pub(crate) fn for_clip(transcript: &Transcript, clip: &Clip, style: &StyleId) -> Vec<Clip> {
-    let (Content::Asset { speed, .. }, Some(source)) = (&clip.content, clip.source_range()) else {
+pub(crate) fn for_clip(
+    transcript: &Transcript,
+    clip: &Clip,
+    design: (&StyleId, usize),
+) -> Vec<Clip> {
+    let (Content::Asset { .. }, Some(source)) = (&clip.content, clip.source_range()) else {
         return Vec::new();
     };
-    let shown = |time: TimeCode| speed.source_to_timeline(time);
-    for_segment(transcript, source, TimeCode::ZERO, style)
+    if clip.pace.direction == Direction::Still {
+        return Vec::new();
+    }
+    let shown = |time: TimeCode| clip.elapsed_at(source.start() + time).unwrap_or_default();
+    let span = |start, end| {
+        let (start, end) = (shown(start), shown(end));
+        (
+            start.min(end).max(TimeCode::ZERO),
+            start.max(end).min(clip.duration),
+        )
+    };
+    let mut placed: Vec<_> = for_segment(transcript, source, TimeCode::ZERO, design)
         .into_iter()
         .filter_map(|mut caption| {
-            let end = (clip.start + shown(caption.end())).min(clip.end());
-            caption.start = clip.start + shown(caption.start);
-            caption.duration = end - caption.start;
+            let from = caption.start;
+            let (start, end) = span(from, caption.end());
+            caption.start = clip.start + start;
+            caption.duration = end - start;
             if let Content::Caption { words, .. } = &mut caption.content {
-                for word in words {
-                    word.start = shown(word.start);
-                    word.end = shown(word.end);
+                for word in words.iter_mut() {
+                    let (first, last) = span(from + word.start, from + word.end);
+                    word.start = first - start;
+                    word.end = last - start;
                 }
+                words.sort_by_key(|word| word.start);
             }
             (caption.duration > TimeCode::ZERO).then_some(caption)
         })
-        .collect()
+        .collect();
+    placed.sort_by_key(|caption| caption.start);
+    placed
 }
 
 fn hold(captions: &mut [Clip], limit: TimeCode) {
@@ -160,7 +202,7 @@ mod tests {
             &source,
             range(1000, 3000),
             TimeCode::from_millis(5000),
-            &StyleId::new("block"),
+            (&StyleId::new("block"), USUAL_LETTERS),
         );
         assert_eq!(
             texts(&clips),
@@ -179,7 +221,7 @@ mod tests {
             &source,
             range(550, 1500),
             TimeCode::ZERO,
-            &StyleId::new("block"),
+            (&StyleId::new("block"), USUAL_LETTERS),
         );
         assert_eq!(texts(&clips), ["dos"]);
     }
@@ -198,7 +240,7 @@ mod tests {
             TimeCode::from_millis(1000),
             content,
         );
-        let clips = for_clip(&source, &clip, &StyleId::new("block"));
+        let clips = for_clip(&source, &clip, (&StyleId::new("block"), USUAL_LETTERS));
         assert_eq!(texts(&clips), ["uno.", "dos."]);
         assert_eq!(clips[0].start, TimeCode::from_millis(5000));
         assert_eq!(clips[1].start, TimeCode::from_millis(5500));

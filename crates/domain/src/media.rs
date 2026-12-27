@@ -79,4 +79,6 @@ pub struct Analysis {
     pub transcript: Transcript,
     pub silences: Vec<Span>,
     pub scene_cuts: Vec<TimeCode>,
+    #[serde(default)]
+    pub beats: Option<Vec<TimeCode>>,
 }

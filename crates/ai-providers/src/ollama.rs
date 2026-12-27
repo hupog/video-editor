@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use domain::{AiError, AiProvider, AssistantTurn, ChatMessage, ChatRequest, ToolCall, Usage};
+use reqwest::redirect::Policy;
 use reqwest::{Client, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -65,15 +66,29 @@ struct Function {
     arguments: Value,
 }
 
+fn is_local(address: &Url) -> bool {
+    matches!(
+        address.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]")
+    )
+}
+
+fn runs_in_the_cloud(model: &str) -> bool {
+    let name = model.trim().to_lowercase();
+    name.rsplit_once(':')
+        .is_some_and(|(_, tag)| tag == "cloud" || tag.ends_with("-cloud"))
+}
+
 impl Ollama {
     pub fn new(base: &str, model: String) -> Result<Self, AiError> {
         let endpoint = Url::parse(base)
             .and_then(|base| base.join("/api/chat"))
             .map_err(|error| AiError::Protocol(error.to_string()))?;
-        let client = Client::builder()
-            .timeout(TIMEOUT)
-            .build()
-            .map_err(|error| failure(&error))?;
+        let mut client = Client::builder().timeout(TIMEOUT).redirect(Policy::none());
+        if is_local(&endpoint) {
+            client = client.no_proxy();
+        }
+        let client = client.build().map_err(|error| failure(&error))?;
         Ok(Self {
             client,
             endpoint,
@@ -161,10 +176,7 @@ impl AiProvider for Ollama {
     }
 
     fn is_remote(&self) -> bool {
-        !matches!(
-            self.endpoint.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]")
-        )
+        !is_local(&self.endpoint) || runs_in_the_cloud(&self.model)
     }
 
     async fn converse(&self, request: &ChatRequest) -> Result<AssistantTurn, AiError> {
@@ -214,5 +226,63 @@ impl AiProvider for Ollama {
                 output_tokens: reply.eval_count,
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    fn answer(head: String, body: &'static str) -> (String, JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 4096]).unwrap();
+            let length = body.len();
+            write!(
+                stream,
+                "HTTP/1.1 {head}\r\nconnection: close\r\ncontent-length: {length}\r\n\r\n{body}"
+            )
+            .unwrap();
+        });
+        (address, served)
+    }
+
+    #[test]
+    fn a_model_that_runs_in_the_cloud_or_another_computer_is_remote() {
+        let is_remote = |base: &str, model: &str| {
+            let provider = Ollama::new(base, model.into()).unwrap();
+            provider.is_remote()
+        };
+        let own = "http://localhost:11434";
+        for model in ["gpt-oss:120b-cloud", "glm-4.6:cloud", "Kimi-K2:1T-Cloud"] {
+            assert!(is_remote(own, model), "{model}");
+        }
+        for model in ["gpt-oss:20b", "qwen3", "cloud-poet:7b"] {
+            assert!(!is_remote(own, model), "{model}");
+        }
+        assert!(is_remote("http://192.168.1.20:11434", "qwen3"));
+    }
+
+    #[tokio::test]
+    async fn the_material_is_never_forwarded_to_another_address() {
+        let (elsewhere, reached) = answer("200 OK".into(), r#"{"message":{"content":""}}"#);
+        let (local, _) = answer(
+            format!("307 Temporary Redirect\r\nlocation: {elsewhere}/api/chat"),
+            "",
+        );
+        let provider = Ollama::new(&local, "model".into()).unwrap();
+        assert!(!provider.is_remote());
+        let request = ChatRequest {
+            system: String::new(),
+            tools: Vec::new(),
+            messages: vec![ChatMessage::User("private transcript".into())],
+        };
+        assert!(provider.converse(&request).await.is_err());
+        assert!(!reached.is_finished());
     }
 }
