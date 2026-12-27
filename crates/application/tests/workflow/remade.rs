@@ -88,7 +88,7 @@ fn edited(clip: &ClipDto, kind: &str) -> Do {
             volume: VolumeDto {
                 gain_db: -7.0,
                 effects: SoundEffectsDto::default(),
-                ..clip.volume.clone()
+                ..clip.volume
             },
         },
         "title" | "caption" => Do::SetText {
@@ -281,9 +281,9 @@ async fn everything_that_a_draft_puts_on_a_clip_is_changed_and_taken_off_by_hand
         at_ticks: keyframe.at_ticks,
     };
     tried(&setup, "keyframe removed", vec![removed]).await;
-    let moving = find(|clip| clip.graphic.entrance.is_some());
+    let animated = find(|clip| clip.graphic.entrance.is_some());
     let still = Do::SetMotion {
-        clip: moving.id,
+        clip: animated.id,
         entrance: None,
         exit: None,
         whole_track: false,
@@ -293,7 +293,12 @@ async fn everything_that_a_draft_puts_on_a_clip_is_changed_and_taken_off_by_hand
     let volume = VolumeDto::default();
     let clip = sound.id;
     tried(&setup, "sound reset", vec![Do::SetVolume { clip, volume }]).await;
+}
 
+#[tokio::test]
+async fn a_marker_of_a_draft_is_moved_and_removed_by_hand() {
+    let (setup, _) = drafted().await;
+    let draft = setup.core.snapshot(setup.project).await.unwrap();
     let marker = draft.markers[0].id;
     let changed = MontageDto::SetMarker {
         marker,
@@ -322,7 +327,7 @@ async fn a_whole_draft_is_thrown_away_and_made_again_by_hand() {
     commands.extend(markers.map(|marker| Do::RemoveMarker { marker: marker.id }));
     let empty = core.apply(project, draft.revision, commands).await.unwrap();
     assert_eq!((empty.tracks.len(), empty.duration_ticks), (0, 0));
-    assert!(empty.markers.is_empty());
+    assert_eq!(empty.markers, []);
 
     let asset = core.assets(project).await.unwrap()[0].id;
     let place = Do::PlaceAsset {
