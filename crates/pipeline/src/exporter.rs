@@ -458,6 +458,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        target_os = "macos",
+        ignore = "macOS always draws with the graphics card"
+    )]
     fn the_system_renderer_draws_the_same_picture() {
         let folder = tempfile::TempDir::new().unwrap();
         let source = flashing_source(folder.path(), 2);
