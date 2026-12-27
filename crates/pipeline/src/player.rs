@@ -376,9 +376,9 @@ impl Engine {
         let Some(gpu) = &self.gpu else {
             return;
         };
-        let painter = self
-            .painter
-            .get_or_insert_with(|| Painter::new(gpu.clone(), size, &self.fonts));
+        let painter = self.painter.get_or_insert_with(|| {
+            Painter::new(gpu.clone(), size, &self.fonts).leaving_out_unreadable_clips()
+        });
         let started = Instant::now();
         let viewed = self.viewed.get_or_insert_default();
         if let Err(error) = painter.compose(&timeline, &assets, frame, viewed) {

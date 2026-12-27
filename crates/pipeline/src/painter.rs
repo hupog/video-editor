@@ -51,6 +51,7 @@ pub(crate) struct Painter {
     cubes: HashMap<String, Option<Cube>>,
     readers: HashMap<ClipId, Opened>,
     warming: HashSet<ClipId>,
+    unreadable: Option<HashSet<ClipId>>,
     ready: Sender<Prepared>,
     prepared: Receiver<Prepared>,
 }
@@ -66,8 +67,16 @@ impl Painter {
             cubes: HashMap::new(),
             readers: HashMap::new(),
             warming: HashSet::new(),
+            unreadable: None,
             ready,
             prepared,
+        }
+    }
+
+    pub(crate) fn leaving_out_unreadable_clips(self) -> Self {
+        Self {
+            unreadable: Some(HashSet::new()),
+            ..self
         }
     }
 
@@ -188,7 +197,8 @@ impl Painter {
             if let LayerSource::Media { asset, time, .. } = layer.source
                 && let Some(asset) = assets.get(&asset)
             {
-                self.advance(layer.clip, asset, time)?;
+                let read = self.advance(layer.clip, asset, time);
+                self.leave_out(layer.clip, read)?;
             }
         }
         for path in every.iter().filter_map(|layer| Some(&layer.lut?.path)) {
@@ -212,6 +222,19 @@ impl Painter {
         };
         let drawings = ready.drawings(&mut self.compositor, &layers);
         finish(&mut self.compositor, &drawings)
+    }
+
+    fn leave_out(&mut self, clip: ClipId, read: Result<(), MediaError>) -> Result<(), MediaError> {
+        match (&mut self.unreadable, read) {
+            (Some(known), Err(error)) => {
+                self.readers.remove(&clip);
+                if known.insert(clip) {
+                    tracing::warn!(%error, "a clip is left out of the picture");
+                }
+                Ok(())
+            }
+            (_, read) => read,
+        }
     }
 
     fn advance(&mut self, clip: ClipId, asset: &Asset, time: TimeCode) -> Result<(), MediaError> {

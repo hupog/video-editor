@@ -4,9 +4,9 @@ mod common;
 
 use common::{flashing_source, ms, request, sized_source};
 use domain::{
-    Animated, AssetCatalog, CancelFlag, Clip, ClipId, ColorStep, Content, EditCommand, Effect,
-    EffectKind, LightCopies, Placement, PlaybackEngine, Speed, TimeCode, Tone, TrackId, TrackKind,
-    VideoExporter, apply,
+    Animated, Asset, AssetCatalog, AssetId, CancelFlag, Clip, ClipId, ColorStep, Content,
+    EditCommand, Effect, EffectKind, LightCopies, Placement, PlaybackEngine, Speed, TimeCode, Tone,
+    TrackId, TrackKind, VideoExporter, apply,
 };
 use pipeline::{GpuExporter, Player};
 use render::headless_gpu;
@@ -101,6 +101,45 @@ fn the_picture_comes_from_the_light_copy_when_there_is_one() {
     wait_for(Duration::from_secs(5), || player.latest_sample().is_some());
     assert!(brightest() < 10);
     show(light);
+    wait_for(Duration::from_secs(5), || brightest() > 200);
+}
+
+#[test]
+fn a_moved_file_leaves_a_gap_and_the_rest_of_the_edit_is_still_seen() {
+    let folder = TempDir::new().unwrap();
+    let source = flashing_source(folder.path(), 2);
+    let cuts = [(0, 1000), (1000, 1900)];
+    let request = request(&source, folder.path().join("unused.mp4"), &cuts);
+    let own = request.assets.values().next().unwrap().clone();
+    let lost = Asset {
+        id: AssetId::generate(),
+        path: folder.path().join("moved.mp4"),
+        ..own.clone()
+    };
+    let second = request.timeline.tracks()[0].clips[1].clone();
+    let moved = EditCommand::SetSource {
+        clip: second.id,
+        asset: lost.id,
+        source_start: ms(1000),
+    };
+    let catalog = [&own, &lost].map(|asset| (asset.id, asset.facts())).into();
+    let timeline = apply(&request.timeline, &[moved], &catalog).unwrap();
+    let player = Player::default();
+    player.attach(headless_gpu().unwrap());
+    player.watch_colors(true);
+    let brightest = || {
+        let sample = player.latest_sample();
+        sample.map_or(0, |sample| {
+            let red = sample.rgba.iter().step_by(4);
+            red.copied().max().unwrap_or(0)
+        })
+    };
+    let assets = [own, lost].map(|asset| (asset.id, asset)).into();
+    player.show(Arc::new(timeline), assets, LightCopies::new());
+    wait_for(Duration::from_secs(5), || brightest() > 200);
+    player.seek(ms(1050));
+    wait_for(Duration::from_secs(5), || brightest() < 10);
+    player.seek(ms(0));
     wait_for(Duration::from_secs(5), || brightest() > 200);
 }
 
