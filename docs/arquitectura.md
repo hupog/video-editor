@@ -1,6 +1,6 @@
 # Arquitectura
 
-Estado: **propuesta, pendiente de aprobación**. Fecha: 2026-12-24.
+Estado: **en uso**. Escrita el 24-12-2026, antes del código; las secciones 2 a 16 mezclan lo construido y el diseño previsto.
 Requisitos de origen: `../video-editor-prompt.md`. Plan: `plan-iteraciones.md`. Spike: `plan-spike.md`.
 
 ## 1. Decisiones ya tomadas
@@ -9,11 +9,11 @@ Requisitos de origen: `../video-editor-prompt.md`. Plan: `plan-iteraciones.md`. 
 |---|---|
 | Equipos de referencia | Sobremesa: Ryzen 7 8700F, RTX 5060 Ti 16 GB, Windows 11. Portátil: MacBook Air M3 |
 | Edición manual | Editor completo al estilo de Premiere o DaVinci. La IA solo crea el punto de partida |
-| macOS | Iteración 4. Hasta entonces, solo Windows |
+| macOS | Hay `.dmg` para Apple Silicon, compilado y probado en GitHub; falta probar la ventana en un Mac |
 | IA en portátiles | Principalmente en la nube |
 | LLM local | Se evalúa en el sobremesa y se descarta si no cumple los criterios de `plan-spike.md` |
 | Datos a la nube | Solo texto y números, con aviso antes del primer envío. Nunca vídeo ni audio completos |
-| Claves | Una por usuario, en el llavero del sistema |
+| Claves | En la variable `ANTHROPIC_API_KEY`; el editor no guarda ninguna |
 | Objetivo de 60 s | Desde "Generar", con el análisis terminado |
 | Exportación sin GPU compatible | H.264 de Media Foundation. Sin x264 |
 | YouTube, Instagram, TikTok | No se descarga de ellos |
@@ -359,10 +359,12 @@ Las preferencias aprendidas se guardan en `setting`.
 Cada edición es una transacción. Guarda el timeline completo y el paso de deshacer, así que tras un cierre inesperado se abre la última edición confirmada, con su historial. La diferencia entre `ai_draft` y `export` es la señal de aprendizaje, y se guarda desde el primer día.
 
 ```
-%LOCALAPPDATA%\VideoEditor\        macOS: ~/Library/Application Support/VideoEditor/
-  library.db   settings.toml   media/   models/   logs/
-  projects/<id>/{thumbnails,exports}
-  cache/{proxies,waveforms}         regenerable, 20 GB por defecto, borra lo menos usado
+<carpeta de los proyectos>          %LOCALAPPDATA%\video-editor si no se cambia
+  projects.sqlite                   proyectos, historial, ajustes de la IA y versiones
+  web-media/   brand/   models/     originales: no se borran solos
+  light-copies/                     regenerable, 20 GB por defecto, borra lo menos usado
+  logs/
+<carpeta de configuración>/video-editor/settings.json
 ```
 
 Los originales no se copian: se guarda ruta y hash, y se avisa si desaparecen. Se copian solo los medios descargados.
