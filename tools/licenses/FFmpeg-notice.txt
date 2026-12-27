@@ -1,0 +1,28 @@
+ESPAÑOL
+Este programa usa FFmpeg (https://ffmpeg.org) con la licencia LGPL. El texto de la
+licencia está en FFmpeg.txt, y el de la GPL a la que se refiere, en GPL-3.0.txt.
+FFmpeg no es obra de los autores de este programa.
+
+- Windows: compilación compartida LGPL de https://github.com/FFmpeg-Builds/FFmpeg-Builds
+- macOS: FFmpeg sin modificar, compilado con tools/ffmpeg-macos.sh
+- Código fuente: https://ffmpeg.org/releases/ y https://git.ffmpeg.org/ffmpeg.git
+- La versión exacta, sus sumas de comprobación y la forma de compilarla están en
+  https://github.com/hupog/video-editor (.github/workflows/release.yml y tools/)
+
+FFmpeg va en archivos aparte. Puedes cambiarlos por tu propia versión compatible: las
+DLL están junto al programa en Windows, y los .dylib, en Contents/Frameworks en macOS.
+
+ENGLISH
+This program uses FFmpeg (https://ffmpeg.org) under the LGPL. The text of the license
+is in FFmpeg.txt, and the text of the GPL it refers to, in GPL-3.0.txt. FFmpeg is not
+the work of the authors of this program.
+
+- Windows: LGPL shared build from https://github.com/FFmpeg-Builds/FFmpeg-Builds
+- macOS: unmodified FFmpeg, built with tools/ffmpeg-macos.sh
+- Source code: https://ffmpeg.org/releases/ and https://git.ffmpeg.org/ffmpeg.git
+- The exact version, its checksums and how to build it are in
+  https://github.com/hupog/video-editor (.github/workflows/release.yml and tools/)
+
+FFmpeg is shipped as separate files. You can replace them with your own compatible
+version: the DLL files are next to the program on Windows, and the .dylib files, in
+Contents/Frameworks on macOS.

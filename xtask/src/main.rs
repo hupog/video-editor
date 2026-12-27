@@ -5,20 +5,23 @@ mod paths;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
+    let mut arguments = std::env::args().skip(1);
+    match arguments.next().as_deref() {
         Some("arch") => check(),
-        Some("licenses") => match licenses::collect() {
-            Ok(text) => {
-                print!("{text}");
-                ExitCode::SUCCESS
+        Some("licenses") => {
+            match licenses::collect(&arguments.next().unwrap_or_else(|| licenses::WINDOWS.into())) {
+                Ok(text) => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
             }
-            Err(error) => {
-                eprintln!("{error}");
-                ExitCode::FAILURE
-            }
-        },
+        }
         _ => {
-            eprintln!("usage: cargo xtask <arch|licenses>");
+            eprintln!("usage: cargo xtask <arch|licenses [platform]>");
             ExitCode::FAILURE
         }
     }

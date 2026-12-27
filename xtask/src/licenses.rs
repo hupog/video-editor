@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const PLATFORM: &str = "x86_64-pc-windows-msvc";
+pub(crate) const WINDOWS: &str = "x86_64-pc-windows-msvc";
 const NAMES: [&str; 5] = ["license", "licence", "copying", "notice", "unlicense"];
 
 fn license_files(folder: &Path, depth: usize) -> Vec<PathBuf> {
@@ -30,7 +30,7 @@ fn license_files(folder: &Path, depth: usize) -> Vec<PathBuf> {
     found
 }
 
-pub(crate) fn collect() -> Result<String, String> {
+pub(crate) fn collect(platform: &str) -> Result<String, String> {
     let output = Command::new(env!("CARGO"))
         .args([
             "metadata",
@@ -38,7 +38,7 @@ pub(crate) fn collect() -> Result<String, String> {
             "--format-version",
             "1",
             "--filter-platform",
-            PLATFORM,
+            platform,
         ])
         .output()
         .map_err(|error| format!("cargo metadata could not run: {error}"))?;
@@ -82,4 +82,21 @@ pub(crate) fn collect() -> Result<String, String> {
         );
     }
     Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_system_lists_the_software_it_ships() {
+        let mac = collect("aarch64-apple-darwin").unwrap();
+        let windows = collect(WINDOWS).unwrap();
+        for (list, own, other) in [
+            (&mac, "\nmetal ", "\nwindows-sys "),
+            (&windows, "\nwindows-sys ", "\nmetal "),
+        ] {
+            assert!(list.contains(own) && !list.contains(other), "{own}");
+        }
+    }
 }
