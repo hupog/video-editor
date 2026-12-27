@@ -5,6 +5,7 @@ use contracts::{
     ServiceError,
 };
 use domain::CancelFlag;
+use futures_util::{StreamExt, stream};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use tokio::sync::{Semaphore, watch};
@@ -148,7 +149,14 @@ impl Jobs {
 
     pub(crate) fn watch(&self, id: JobId) -> Result<BoxStream<JobStatusDto>> {
         self.with(id, |job| {
-            Box::pin(WatchStream::new(job.status.subscribe())) as BoxStream<_>
+            let updates = WatchStream::new(job.status.subscribe());
+            let until_final = stream::unfold(Some(updates), |updates| async {
+                let mut updates = updates?;
+                let status = updates.next().await?;
+                let more = (!status.state.is_final()).then_some(updates);
+                Some((status, more))
+            });
+            Box::pin(until_final) as BoxStream<_>
         })
     }
 }
