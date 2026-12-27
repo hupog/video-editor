@@ -2,11 +2,26 @@
 
 Editor de escritorio en Rust para vídeos verticales cortos. La IA prepara un borrador y después se edita a mano en un timeline profesional.
 
-## Abrir la aplicación
-`tools/package.sh` crea la carpeta con `video-editor-desktop.exe`. La primera vez, la aplicación pregunta la carpeta de los proyectos, el modelo de voz y la dirección de Ollama; después se cambian en la pestaña **Ajustes**. La IA de cada tarea se elige en **Ajustes de IA**.
+## Instalar
+Descarga el programa de la [última versión publicada](https://github.com/hupog/video-editor/releases/latest). Aún no está firmado, así que el sistema avisa la primera vez.
+
+- **Windows 10 (1809 o posterior) y Windows 11, de 64 bits:** abre el archivo `…-setup.exe`. Si sale «Windows protegió su PC», pulsa **Más información** y **Ejecutar de todas formas**. No pide permisos de administrador. El `.zip` lleva lo mismo sin instalar: descomprímelo y abre `video-editor-desktop.exe`.
+- **macOS 13 o posterior, con chip de Apple:** abre el `.dmg` y arrastra **Video Editor** a Aplicaciones. Si no se deja abrir, ve a **Ajustes del Sistema → Privacidad y seguridad** y pulsa **Abrir igualmente**.
+
+La primera vez, la aplicación pregunta tres cosas, que después se cambian en la pestaña **Ajustes**:
+
+1. **Carpeta de los proyectos.**
+2. **Modelo de voz,** para los subtítulos y para que la IA sepa qué se dice. Se descarga desde esa pantalla (574 MB) o se deja vacío.
+3. **Dirección de Ollama,** solo si vas a usar la IA en tu equipo.
+
+Para editar a mano no hace falta ninguna IA. Si la quieres, elígela en **Ajustes de IA** ([opciones](#elegir-la-ia)).
+
+**Si mueves o cambias de nombre un vídeo,** el editor lo marca con «No se encuentra el archivo». Devuélvelo a su sitio o impórtalo desde la carpeta nueva: el montaje sigue igual.
+
+**Desinstalar** no borra la carpeta de los proyectos.
 
 ## Desarrollo
-La aplicación es nativa de Windows y no necesita WSL. WSL solo es el entorno de desarrollo actual: el código se edita ahí y se compila en Windows. Las carpetas de cada equipo se detectan solas; hace falta el SDK de Vulkan 1.4.328.1, porque Whisper no enlaza con versiones más nuevas. Lo que no se encuentre se indica en `tools/local.env` (plantilla: `tools/local.env.example`), que no se guarda en git. No se admiten rutas de un equipo concreto en el repositorio: `cargo xtask arch` falla si encuentra alguna.
+`tools/package.sh` crea la carpeta con `video-editor-desktop.exe`. La aplicación es nativa de Windows y no necesita WSL. WSL solo es el entorno de desarrollo actual: el código se edita ahí y se compila en Windows. Las carpetas de cada equipo se detectan solas; hace falta el SDK de Vulkan 1.4.328.1, porque Whisper no enlaza con versiones más nuevas. Lo que no se encuentre se indica en `tools/local.env` (plantilla: `tools/local.env.example`), que no se guarda en git. No se admiten rutas de un equipo concreto en el repositorio: `cargo xtask arch` falla si encuentra alguna.
 
 | Tarea | Orden |
 |---|---|
@@ -65,8 +80,11 @@ Las suscripciones usan el programa oficial instalado, en Windows o en WSL. El ed
 | Ctrl+Z, Ctrl+Mayús+Z | deshacer, rehacer |
 | Ctrl+C, Ctrl+X, Ctrl+V | copiar, cortar, pegar en el cabezal |
 | Ctrl+D, Ctrl+A, Esc | duplicar, seleccionar todo, quitar la selección |
-| I, O | entrada y salida en el visor de origen |
+| I, O | entrada y salida, en el visor de origen o en el montaje |
 | , . | insertar o sobrescribir en el cabezal el tramo del visor de origen |
+| ; ' | levantar o extraer lo que hay entre las marcas del montaje |
+| F, Mayús+F | buscar el clip en su origen, congelar la imagen del cabezal |
+| Ctrl+G, Ctrl+Alt+V | agrupar o desagrupar, pegar ajustes |
 | M, D | marcador, activar o desactivar clip |
 | 1 a 9 | cámara que se ve desde el cabezal, en una multicámara |
 | +, −, Mayús+Z, Ctrl+rueda | zoom, ajustar a la ventana |
