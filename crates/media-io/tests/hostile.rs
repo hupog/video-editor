@@ -340,3 +340,20 @@ fn a_small_file_that_opens_as_a_huge_picture_is_refused_before_decoding() {
         Err(MediaError::TooLarge)
     ));
 }
+
+#[test]
+fn a_percent_sign_in_the_name_of_a_picture_is_only_a_name() {
+    let folder = TempDir::new().unwrap();
+    let saved = |name: &str, side: u32| {
+        let path = folder.path().join(name);
+        picture(&path, side);
+        path
+    };
+    let wanted = saved("oferta 20%dto.png", 32);
+    assert_eq!(Probe.probe(&wanted).unwrap().width, 32);
+    saved("oferta 201to.png", 64);
+    assert_eq!(Probe.probe(&wanted).unwrap().width, 32);
+    let mut reader = VideoReader::open(&wanted).unwrap();
+    let picture = reader.picture_at(TimeCode::ZERO).unwrap().unwrap();
+    assert_eq!(picture.width(), 32);
+}
